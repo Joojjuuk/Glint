@@ -6,6 +6,7 @@ mod esquema;
 mod exportar;
 mod formato;
 mod impressao;
+mod importar;
 mod imagem;
 mod mcp;
 mod previa;
@@ -35,7 +36,8 @@ const USO: &str = "uso: glint check <arquivo>
      glint ref show <nome>
      glint export <efeito.glint> --luau <saida.luau>
      glint export <efeito.glint> --rbxmx <saida.rbxmx>
-     glint mcp                         (servidor MCP por stdio)
+     glint import <modelo.rbxmx> [-o <saida.glint>]
+     glint mcp                        (servidor MCP por stdio)
      glint criacao receita <tipo> [--style <estilo>]
      glint criacao principio <id>
      glint criacao estilo <nome>
@@ -86,6 +88,8 @@ fn main() {
         ["ref", resto @ ..] => ref_cmd(resto),
         ["export", arq, "--luau", saida] => exportar_luau(arq, saida),
         ["export", arq, "--rbxmx", saida] => exportar_rbxmx(arq, saida),
+        ["import", arq] => importar_rbxmx(arq, None),
+        ["import", arq, "-o", saida] => importar_rbxmx(arq, Some(saida)),
         ["run", resto @ ..] => rodar(resto),
         ["mcp"] => mcp::servir(),
         _ => {
@@ -788,6 +792,52 @@ fn exportar_luau(arquivo: &str, saida: &str) -> i32 {
 /// `glint export <efeito.glint> --rbxmx <saida.rbxmx>`: mesmas checagens do --luau, grava o modelo XML.
 fn exportar_rbxmx(arquivo: &str, saida: &str) -> i32 {
     gravar_export(arquivo, saida, "rbxmx", exportar::gerar_rbxmx)
+}
+
+/// `glint import <modelo.rbxmx> [-o <saida.glint>]`: lê o .rbxmx do export e escreve o .glint.
+/// Avisos vão para stderr, então sem `-o` o stdout é só o .glint.
+/// 0 = escrito (com ou sem aviso), 1 = o .rbxmx não lê, tem nome que não é identificador ou o
+/// .glint sairia com Erro do check (nada é gravado), 2 = arquivo ilegível ou não gravável.
+fn importar_rbxmx(arquivo: &str, saida: Option<&str>) -> i32 {
+    let f = match std::fs::File::open(arquivo) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("glint: não consegui ler {arquivo}: {e}");
+            return 2;
+        }
+    };
+    let dom = match rbx_xml::from_reader_default(f) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("glint: {arquivo} não é um .rbxmx legível: {e}");
+            return 1;
+        }
+    };
+    let nome = Path::new(arquivo).file_stem().and_then(|s| s.to_str()).unwrap_or("efeito");
+    let (texto, avisos) = match importar::glint(&dom, nome) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("glint: {arquivo} recusado: {e}");
+            return 1;
+        }
+    };
+    for aviso in &avisos {
+        eprintln!("aviso: {aviso}");
+    }
+    match saida {
+        None => {
+            print!("{texto}");
+            0
+        }
+        Some(s) => {
+            if let Err(e) = std::fs::write(s, texto) {
+                eprintln!("glint: não consegui gravar {s}: {e}");
+                return 2;
+            }
+            println!("importado: {s}");
+            0
+        }
+    }
 }
 
 /// Check, id de textura, gerar e gravar. `rotulo` vai na saída de sucesso.

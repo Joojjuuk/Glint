@@ -400,14 +400,14 @@ impl Gerador<'_> {
 
 /// Props de referência a objeto (tipo Ref do banco, fora do laço geral): viram `O["nome"]`.
 /// Mesmas do check (`classe_ref`), que é privada lá.
-fn e_referencia(classe: &str, prop: &str) -> bool {
+pub fn e_referencia(classe: &str, prop: &str) -> bool {
     matches!((classe, prop), ("Beam" | "Trail", "Attachment0" | "Attachment1") | ("Highlight", "Adornee"))
 }
 
 /// Props a escrever na classe, subindo pela cadeia de superclasses (sem repetir nome). Cada nível
 /// vem de esquema::props (escrevíveis e não obsoletas), menos as de `A_PARTE`, FlipbookIncompatible
 /// e tipos que o Glint não aceita. LightInfluence entra sempre.
-fn propriedades(classe: &str) -> Vec<(String, Tipo)> {
+pub fn propriedades(classe: &str) -> Vec<(String, Tipo)> {
     let db = get_bundled();
     let mut v: Vec<(String, Tipo)> = Vec::new();
     let mut atual = Some(classe);

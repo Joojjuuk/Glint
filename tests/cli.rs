@@ -1,5 +1,5 @@
-use rbx_dom_weak::types::Variant;
-use rbx_dom_weak::{Instance, WeakDom};
+use rbx_dom_weak::types::{Ref, Variant};
+use rbx_dom_weak::{Instance, InstanceBuilder, WeakDom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -798,6 +798,250 @@ fn export_rbxmx_textura_sem_id_sai_1_e_nao_grava() {
     let o = glint(&["export", texto(&glint_arq), "--rbxmx", texto(&saida)]);
     assert_eq!(codigo(&o), 1, "{}", stdout(&o));
     assert!(stdout(&o).contains("textura `corte` sem id: rode glint assets ligar"), "{}", stdout(&o));
+    assert!(!saida.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Linha do .glint que começa por `prefixo`.
+fn linha_de<'a>(fonte: &'a str, prefixo: &str) -> &'a str {
+    fonte.lines().find(|l| l.starts_with(prefixo)).unwrap_or_else(|| panic!("falta `{prefixo}`:\n{fonte}"))
+}
+
+#[test]
+fn import_marco2_volta_com_check_limpo_e_props_fora_do_padrao() {
+    let dir = pasta_temp("import-marco2");
+    let rbxmx = dir.join("marco2.rbxmx");
+    let o = glint(&["export", texto(&do_repo("exemplos/marco2.glint")), "--rbxmx", texto(&rbxmx)]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    let saida = dir.join("marco2_volta.glint");
+    let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
+    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let aviso = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        aviso.contains("textura rbxassetid://1: sem arquivo para a prévia; ligue uma textura com glint assets ligar"),
+        "{aviso}"
+    );
+
+    let c = glint(&["check", texto(&saida)]);
+    assert_eq!(codigo(&c), 0, "{}", stdout(&c));
+    assert!(!stdout(&c).contains("ERRO"), "{}", stdout(&c));
+
+    let fonte = std::fs::read_to_string(&saida).unwrap();
+    assert!(fonte.starts_with("effect marco2\nstyle livre\n"), "{fonte}");
+    assert!(fonte.contains("# linha do tempo: veja o ModuleScript Efeito (não importada)"), "{fonte}");
+    assert!(!fonte.contains("Ancora_"), "{fonte}");
+    // Âncoras vêm das Parts Ancora_ (hand, weapon.tip, root) ou viram world, com a posição.
+    assert!(linha_de(&fonte, "Attachment mao").starts_with("Attachment mao on hand at (0, 0, 0)"), "{fonte}");
+    assert!(linha_de(&fonte, "Attachment ponta").starts_with("Attachment ponta on weapon.tip at"), "{fonte}");
+    assert!(linha_de(&fonte, "Part centro").starts_with("Part centro on world at (0, 1.5, -3)"), "{fonte}");
+    // Props fora do padrão voltam; as iguais ao padrão do banco (Segments, Scale, Size do Bloom...) não.
+    let beam = linha_de(&fonte, "Beam feixe in mao");
+    for trecho in ["Width0 = 0.2", "Color = [0:#FFFFFF, 1:#7FD4FF]", "Transparency = [0:0, 1:0.5]", "Attachment1 = ponta"] {
+        assert!(beam.contains(trecho), "{beam}");
+    }
+    assert!(!beam.contains("Segments") && !beam.contains("LightInfluence"), "{beam}");
+    assert_eq!(linha_de(&fonte, "Highlight destaque"), "Highlight destaque on target", "{fonte}");
+    let cor = linha_de(&fonte, "ColorCorrectionEffect cor on camera");
+    for trecho in ["Brightness = 0.05", "Contrast = 0.1", "Saturation = 0.1"] {
+        assert!(cor.contains(trecho), "{cor}");
+    }
+    let bloom = linha_de(&fonte, "BloomEffect brilho on camera");
+    assert!(bloom.contains("Intensity = 0.5") && bloom.contains("Threshold = 0.9"), "{bloom}");
+    assert!(linha_de(&fonte, "SpecialMesh esfera in centro").contains("MeshType = Sphere"), "{fonte}");
+    assert!(linha_de(&fonte, "Decal marca in centro").contains("Texture = rbxassetid://1"), "{fonte}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn import_classe_desconhecida_vira_comentario_e_aviso() {
+    let dir = pasta_temp("import-desconhecida");
+    let rbxmx = dir.join("x.rbxmx");
+    let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
+    let raiz = dom.root_ref();
+    let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
+    let modelo = dom.insert(pasta, InstanceBuilder::new("Folder").with_name("Modelo"));
+    let ancora = dom.insert(modelo, InstanceBuilder::new("Part").with_name("Ancora_root"));
+    dom.insert(ancora, InstanceBuilder::new("Sound").with_name("passos"));
+    let mut f = std::fs::File::create(&rbxmx).unwrap();
+    rbx_xml::to_writer_default(&mut f, &dom, &[pasta]).unwrap();
+    drop(f);
+
+    let saida = dir.join("x.glint");
+    let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
+    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let fonte = std::fs::read_to_string(&saida).unwrap();
+    assert!(fonte.starts_with("effect x\n"), "{fonte}");
+    assert!(fonte.contains("# ignorado: Sound passos\n"), "{fonte}");
+    let aviso = String::from_utf8_lossy(&o.stderr);
+    assert!(aviso.contains("classe Sound não é aceita pelo Glint; passos ficou de fora"), "{aviso}");
+    let c = glint(&["check", texto(&saida)]);
+    assert_eq!(codigo(&c), 0, "{}", stdout(&c));
+    assert!(!stdout(&c).contains("ERRO"), "{}", stdout(&c));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn import_nome_com_espaco_recusa_sem_gravar() {
+    let dir = pasta_temp("import-nome-invalido");
+    let rbxmx = dir.join("marco2.rbxmx");
+    let o = glint(&["export", texto(&do_repo("exemplos/marco2.glint")), "--rbxmx", texto(&rbxmx)]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    // Renomeia a Attachment `mao` para `mao cheia` no modelo.
+    let mut dom = rbx_xml::from_reader_default(std::fs::File::open(&rbxmx).unwrap()).unwrap();
+    let mao = dom.descendants().find(|i| i.name == "mao").unwrap().referent();
+    dom.get_by_ref_mut(mao).unwrap().name = "mao cheia".to_string();
+    let mut f = std::fs::File::create(&rbxmx).unwrap();
+    rbx_xml::to_writer_default(&mut f, &dom, dom.root().children()).unwrap();
+    drop(f);
+
+    let saida = dir.join("volta.glint");
+    let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
+    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+    let erro = String::from_utf8_lossy(&o.stderr);
+    assert!(erro.contains("Attachment `mao cheia` não é identificador"), "{erro}");
+    assert!(!saida.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn import_particula_em_ancora_ganha_attachment_de_apoio() {
+    let dir = pasta_temp("import-ancora-particula");
+    let rbxmx = dir.join("x.rbxmx");
+    let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
+    let raiz = dom.root_ref();
+    let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
+    let ancora = dom.insert(pasta, InstanceBuilder::new("Part").with_name("Ancora_root"));
+    // Emissor direto na Part de âncora ganha um Attachment de apoio no mesmo lugar (aviso avisa).
+    dom.insert(ancora, InstanceBuilder::new("ParticleEmitter").with_name("fumaca"));
+    let ponta = dom.insert(ancora, InstanceBuilder::new("Attachment").with_name("ponta"));
+    dom.insert(ponta, InstanceBuilder::new("ParticleEmitter").with_name("brilho"));
+    let mut f = std::fs::File::create(&rbxmx).unwrap();
+    rbx_xml::to_writer_default(&mut f, &dom, &[pasta]).unwrap();
+    drop(f);
+
+    let saida = dir.join("x.glint");
+    let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
+    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let aviso = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        aviso.contains("ParticleEmitter fumaca: pai Ancora_root não é Attachment; Attachment fumaca_ponto criado para ele"),
+        "{aviso}"
+    );
+
+    let fonte = std::fs::read_to_string(&saida).unwrap();
+    assert_eq!(linha_de(&fonte, "Attachment fumaca_ponto"), "Attachment fumaca_ponto on root at (0, 0, 0)", "{fonte}");
+    assert_eq!(linha_de(&fonte, "layer fumaca:"), "layer fumaca: ParticleEmitter in fumaca_ponto", "{fonte}");
+    assert!(linha_de(&fonte, "Attachment ponta").starts_with("Attachment ponta on root at"), "{fonte}");
+    assert!(linha_de(&fonte, "layer brilho:").starts_with("layer brilho: ParticleEmitter in ponta"), "{fonte}");
+
+    let c = glint(&["check", texto(&saida)]);
+    assert_eq!(codigo(&c), 0, "{}", stdout(&c));
+    assert!(!stdout(&c).contains("ERRO"), "{}", stdout(&c));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Monta um .rbxmx com `dom` (já montado) e devolve o caminho.
+fn grava_rbxmx(dir: &Path, dom: &WeakDom, pastas: &[Ref]) -> PathBuf {
+    let caminho = dir.join("x.rbxmx");
+    let mut f = std::fs::File::create(&caminho).unwrap();
+    rbx_xml::to_writer_default(&mut f, dom, pastas).unwrap();
+    caminho
+}
+
+/// Roda `import -o` e confere que o .glint gravado não tem Erro no check. Devolve o texto.
+fn importa_limpo(rbxmx: &Path, saida: &Path) -> String {
+    let o = glint(&["import", texto(rbxmx), "-o", texto(saida)]);
+    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let c = glint(&["check", texto(saida)]);
+    assert!(!stdout(&c).contains("ERRO"), "{}", stdout(&c));
+    std::fs::read_to_string(saida).unwrap()
+}
+
+#[test]
+fn import_filho_de_objeto_ignorado_tambem_fica_de_fora() {
+    let dir = pasta_temp("import-filho-ignorado");
+    let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
+    let raiz = dom.root_ref();
+    let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
+    // Model não é Folder: a Part sai, e o SpecialMesh dentro dela não pode apontar para a Part.
+    let modelo = dom.insert(pasta, InstanceBuilder::new("Model").with_name("Modelo"));
+    let centro = dom.insert(modelo, InstanceBuilder::new("Part").with_name("centro"));
+    dom.insert(centro, InstanceBuilder::new("SpecialMesh").with_name("esfera"));
+    let rbxmx = grava_rbxmx(&dir, &dom, &[pasta]);
+
+    let saida = dir.join("x.glint");
+    let fonte = importa_limpo(&rbxmx, &saida);
+    assert!(fonte.contains("# ignorado: Part centro\n"), "{fonte}");
+    assert!(fonte.contains("# ignorado: SpecialMesh esfera\n"), "{fonte}");
+    assert!(!fonte.contains("in centro"), "{fonte}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn import_ancora_fora_da_lista_fica_de_fora_com_aviso() {
+    let dir = pasta_temp("import-ancora-fora");
+    let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
+    let raiz = dom.root_ref();
+    let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
+    let ancora = dom.insert(pasta, InstanceBuilder::new("Part").with_name("Ancora_foo"));
+    dom.insert(ancora, InstanceBuilder::new("Attachment").with_name("a"));
+    let rbxmx = grava_rbxmx(&dir, &dom, &[pasta]);
+
+    let saida = dir.join("x.glint");
+    let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
+    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let aviso = String::from_utf8_lossy(&o.stderr);
+    assert!(aviso.contains("Ancora_foo não é âncora do Glint"), "{aviso}");
+    let fonte = std::fs::read_to_string(&saida).unwrap();
+    assert!(fonte.contains("# ignorado: Attachment a\n"), "{fonte}");
+    assert!(!fonte.contains("on foo"), "{fonte}");
+    let c = glint(&["check", texto(&saida)]);
+    assert_eq!(codigo(&c), 0, "{}", stdout(&c));
+    assert!(!stdout(&c).contains("ERRO"), "{}", stdout(&c));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn import_particula_em_part_ganha_attachment_no_lugar_da_part() {
+    let dir = pasta_temp("import-particula-part");
+    let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
+    let raiz = dom.root_ref();
+    let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
+    let modelo = dom.insert(pasta, InstanceBuilder::new("Folder").with_name("Modelo"));
+    let p = dom.insert(modelo, InstanceBuilder::new("Part").with_name("p"));
+    dom.insert(p, InstanceBuilder::new("ParticleEmitter").with_name("e"));
+    let rbxmx = grava_rbxmx(&dir, &dom, &[pasta]);
+
+    let saida = dir.join("x.glint");
+    let fonte = importa_limpo(&rbxmx, &saida);
+    assert_eq!(linha_de(&fonte, "Attachment e_ponto"), "Attachment e_ponto on world at (0, 0, 0)", "{fonte}");
+    assert_eq!(linha_de(&fonte, "layer e:"), "layer e: ParticleEmitter in e_ponto", "{fonte}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn import_beam_com_attachment_que_ficou_de_fora_recusa() {
+    let dir = pasta_temp("import-beam-recusa");
+    let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
+    let raiz = dom.root_ref();
+    let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
+    // O Attachment `a` está num Model (fica de fora); o Beam dele aponta para `a` e não tem como ficar válido.
+    let modelo = dom.insert(pasta, InstanceBuilder::new("Model").with_name("Modelo"));
+    let a = dom.insert(modelo, InstanceBuilder::new("Attachment").with_name("a"));
+    let p = dom.insert(pasta, InstanceBuilder::new("Part").with_name("p"));
+    dom.insert(
+        p,
+        InstanceBuilder::new("Beam")
+            .with_name("b")
+            .with_property("Attachment0", Variant::Ref(a))
+            .with_property("Attachment1", Variant::Ref(a)),
+    );
+    let rbxmx = grava_rbxmx(&dir, &dom, &[pasta]);
+
+    let saida = dir.join("x.glint");
+    let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
+    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("Beam b sem Attachment0"), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!saida.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
