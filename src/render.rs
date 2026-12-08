@@ -1,5 +1,7 @@
 //! Rasterizador de CPU mínimo para a prévia: chão, caixas, triângulos e quads com textura.
 
+use std::f64::consts::PI;
+
 use crate::imagem::Imagem;
 
 pub type V3 = [f64; 3];
@@ -66,6 +68,7 @@ impl Camera {
 }
 
 /// Quadro de cor linear (0..1) e profundidade por pixel.
+#[derive(Clone)]
 pub struct Quadro {
     pub w: u32,
     pub h: u32,
@@ -121,17 +124,20 @@ pub fn chao(q: &mut Quadro, cam: &Camera, altura: f64) {
     }
 }
 
-/// Caixa alinhada aos eixos, sombreada por face.
+/// Caixa alinhada aos eixos, opaca e sombreada por face.
 pub fn caixa(q: &mut Quadro, cam: &Camera, centro: V3, tam: V3, cor: [f32; 3]) {
+    caixa_material(q, cam, centro, tam, cor, 1.0, true);
+}
+
+/// Caixa com material. `opacidade` < 1 a deixa translúcida (sem escrever profundidade).
+/// `sombreado` falso é Neon: cor chapada (🟡).
+pub fn caixa_material(q: &mut Quadro, cam: &Camera, centro: V3, tam: V3, cor: [f32; 3], opacidade: f32, sombreado: bool) {
     let meio = escala(tam, 0.5);
-    let luz = norm([0.4, 1.0, 0.3]);
     for a in 0..3 {
         let (b, c) = ((a + 1) % 3, (a + 2) % 3);
         for s in [-1.0, 1.0] {
             let mut n = [0.0; 3];
             n[a] = s;
-            let k = 0.55 + 0.45 * dot(n, luz).max(0.0) as f32;
-            let sombra = [cor[0] * k, cor[1] * k, cor[2] * k];
             let canto = |sb: f64, sc: f64| {
                 let mut p = centro;
                 p[a] += s * meio[a];
@@ -139,11 +145,106 @@ pub fn caixa(q: &mut Quadro, cam: &Camera, centro: V3, tam: V3, cor: [f32; 3]) {
                 p[c] += sc * meio[c];
                 p
             };
-            let (p0, p1, p2, p3) = (canto(-1.0, -1.0), canto(1.0, -1.0), canto(1.0, 1.0), canto(-1.0, 1.0));
-            triangulo(q, cam, p0, p1, p2, sombra);
-            triangulo(q, cam, p0, p2, p3, sombra);
+            let cantos = [canto(-1.0, -1.0), canto(1.0, -1.0), canto(1.0, 1.0), canto(-1.0, 1.0)];
+            face(q, cam, cantos, n, sombra(cor, n, sombreado), opacidade);
         }
     }
+}
+
+/// Esfera, ou elipsoide com raio por eixo, em quads de 16 meridianos x 12 paralelos.
+/// 🟡 Malha grosseira: a prévia não tem a esfera exata do Roblox. Sombreada por quad.
+pub fn esfera(q: &mut Quadro, cam: &Camera, centro: V3, raio: V3, cor: [f32; 3], opacidade: f32, sombreado: bool) {
+    const MERIDIANOS: usize = 16;
+    const PARALELOS: usize = 12;
+    if raio.iter().any(|r| *r <= 0.0) {
+        return;
+    }
+    let ponto = |i: usize, j: usize| -> V3 {
+        let th = PI * i as f64 / PARALELOS as f64;
+        let ph = 2.0 * PI * (j % MERIDIANOS) as f64 / MERIDIANOS as f64;
+        soma(centro, [raio[0] * th.sin() * ph.cos(), raio[1] * th.cos(), raio[2] * th.sin() * ph.sin()])
+    };
+    for i in 0..PARALELOS {
+        for j in 0..MERIDIANOS {
+            let cantos = [ponto(i, j), ponto(i, j + 1), ponto(i + 1, j + 1), ponto(i + 1, j)];
+            let meio = escala(cantos.iter().fold([0.0; 3], |s, p| soma(s, *p)), 0.25);
+            let n = norm(sub(meio, centro));
+            face(q, cam, cantos, n, sombra(cor, n, sombreado), opacidade);
+        }
+    }
+}
+
+/// Cor de uma face: sombreada pela luz (de 0.55 a 1), ou chapada se `sombreado` é falso.
+fn sombra(cor: [f32; 3], n: V3, sombreado: bool) -> [f32; 3] {
+    if !sombreado {
+        return cor;
+    }
+    let luz = norm([0.4, 1.0, 0.3]);
+    let k = 0.55 + 0.45 * dot(n, luz).max(0.0) as f32;
+    cor.map(|c| c * k)
+}
+
+/// Face de quatro cantos com normal externa `n`. Opaca: dois triângulos com teste de profundidade.
+/// Translúcida: quad com mistura, sem escrever profundidade, e só se a câmera vê a face
+/// (🟡: sem isso o interior de uma caixa translúcida soma várias vezes).
+fn face(q: &mut Quadro, cam: &Camera, cantos: [V3; 4], n: V3, cor: [f32; 3], opacidade: f32) {
+    if opacidade >= 1.0 {
+        triangulo(q, cam, cantos[0], cantos[1], cantos[2], cor);
+        triangulo(q, cam, cantos[0], cantos[2], cantos[3], cor);
+    } else if dot(n, sub(cam.pos, cantos[0])) > 0.0 {
+        quad_texturizado(q, cam, cantos, [[0.0; 2]; 4], &|_, _| 1.0, cor, opacidade, 0.0);
+    }
+}
+
+/// ColorCorrectionEffect 🟡, por pixel: (cor + Brightness), contraste em torno de 0.5 com (1 + Contrast),
+/// saturação como lerp entre o cinza (luma) e a cor com (1 + Saturation), vezes TintColor; clamp.
+pub fn correcao_cor(q: &mut Quadro, brilho: f32, contraste: f32, saturacao: f32, tom: [f32; 3]) {
+    for c in q.cor.iter_mut() {
+        let v = c.map(|x| (x + brilho - 0.5) * (1.0 + contraste) + 0.5);
+        let luma = 0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2];
+        for k in 0..3 {
+            c[k] = ((luma + (v[k] - luma) * (1.0 + saturacao)) * tom[k]).clamp(0.0, 1.0);
+        }
+    }
+}
+
+/// BloomEffect 🟡: pixels com luma > `limiar` formam o brilho; o brilho passa por um blur de caixa de raio
+/// `raio` px (separável) e soma `intensidade` ao quadro; clamp.
+pub fn bloom(q: &mut Quadro, limiar: f32, raio: usize, intensidade: f32) {
+    let (w, h) = (q.w as usize, q.h as usize);
+    let brilho: Vec<[f32; 3]> = q
+        .cor
+        .iter()
+        .map(|c| if 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > limiar { *c } else { [0.0; 3] })
+        .collect();
+    let borrado = desfoque(&desfoque(&brilho, w, h, raio, true), w, h, raio, false);
+    for (c, b) in q.cor.iter_mut().zip(&borrado) {
+        for k in 0..3 {
+            c[k] = (c[k] + b[k] * intensidade).clamp(0.0, 1.0);
+        }
+    }
+}
+
+/// Média de caixa de raio `r` ao longo das linhas (horizontal) ou das colunas. Na borda, média só dos pixels que existem.
+fn desfoque(src: &[[f32; 3]], w: usize, h: usize, r: usize, horizontal: bool) -> Vec<[f32; 3]> {
+    let (comp, n) = if horizontal { (w, h) } else { (h, w) };
+    let idx = |linha: usize, k: usize| if horizontal { linha * w + k } else { k * w + linha };
+    let mut out = vec![[0.0; 3]; src.len()];
+    for linha in 0..n {
+        for k in 0..comp {
+            let (lo, hi) = (k.saturating_sub(r), (k + r).min(comp - 1));
+            let mut soma = [0.0f32; 3];
+            for j in lo..=hi {
+                let c = src[idx(linha, j)];
+                for t in 0..3 {
+                    soma[t] += c[t];
+                }
+            }
+            let cnt = (hi - lo + 1) as f32;
+            out[idx(linha, k)] = soma.map(|s| s / cnt);
+        }
+    }
+    out
 }
 
 /// Triângulo opaco com teste de profundidade. Triângulo com vértice atrás da câmera é descartado.
@@ -374,6 +475,27 @@ mod testes {
         q.prof[50 * 100 + 50] = 1.0; // algo mais perto já está ali
         quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| 1.0, [1.0; 3], 1.0, 0.0);
         assert_eq!(q.cor[50 * 100 + 50], FUNDO);
+    }
+
+    #[test]
+    fn caixa_translucida_nao_escreve_profundidade() {
+        let mut q = Quadro::novo(100, 100, FUNDO);
+        caixa_material(&mut q, &cam_frente(), [0.0; 3], [2.0; 3], [1.0, 0.0, 0.0], 0.5, true);
+        assert!(q.prof.iter().all(|p| p.is_infinite()));
+        // O centro é misturado com o fundo, não pintado.
+        let c = q.cor[50 * 100 + 50];
+        assert!(c[0] > FUNDO[0] && c[1] < FUNDO[1], "centro {c:?}");
+    }
+
+    #[test]
+    fn bloom_aumenta_brilho_perto_de_pixel_branco() {
+        let mut q = Quadro::novo(20, 20, [0.2; 3]);
+        q.cor[10 * 20 + 10] = [1.0; 3];
+        bloom(&mut q, 0.9, 3, 0.5);
+        let perto = q.cor[10 * 20 + 12][0];
+        assert!(perto > 0.2 + 1e-4, "perto do branco {perto}");
+        // Longe do pixel branco (fora do raio), nada muda.
+        assert_eq!(q.cor[0][0], 0.2);
     }
 
     #[test]

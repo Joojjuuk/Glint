@@ -23,10 +23,16 @@ pub struct Saida {
 
 const FUNDO: [f32; 3] = [0.55, 0.62, 0.72];
 const CHAO_Y: f64 = -3.0;
+/// Caixa do alvo da cena: é também o Adornee do Highlight.
+const ALVO_CENTRO: V3 = [0.0, 0.0, -10.0];
+const ALVO_TAM: V3 = [2.0, 5.0, 2.0];
 
 pub fn simular(e: &Efeito, texturas: &HashMap<String, Imagem>, dur: f64, fps: f64, w: u32, h: u32) -> Saida {
     let cam = Camera { pos: [2.5, 4.0, 6.0], alvo: [0.0, 1.5, -3.5], fov_y: 70.0, w, h };
     let (base, chao) = cena_base(&cam);
+    for aviso in nao_simulados(e) {
+        println!("{aviso}");
+    }
     let mut sim = Sim::nova(e);
     // Direção de emissão base de cada emissor (a prop não fica no Emissor de sim.rs).
     let dirs: HashMap<String, V3> =
@@ -40,13 +46,105 @@ pub fn simular(e: &Efeito, texturas: &HashMap<String, Imagem>, dur: f64, fps: f6
         }
         let mut q = Quadro { w, h, cor: base.cor.clone(), prof: base.prof.clone() };
         luzes(&mut q, &chao, &sim.luzes());
-        fitas(&mut q, &cam, &sim, texturas);
-        particulas(&mut q, &cam, &sim, texturas, &dirs);
-        s.cobertura.push(cobertura(&base, &q));
+        // Cobertura igual à de antes das Parts: só luzes, fitas e partículas sobre a cena base.
+        // Quadro à parte, para Part parada não contar como efeito. Custa refazer fitas e partículas.
+        let mut so_efeitos = q.clone();
+        efeitos(&mut so_efeitos, &cam, &sim, texturas, &dirs);
+        s.cobertura.push(cobertura(&base, &so_efeitos));
+        partes(&mut q, &cam, &sim);
+        destaques(&mut q, &cam, &sim);
+        efeitos(&mut q, &cam, &sim, texturas, &dirs);
+        // Efeitos de tela por último: mexem em todos os pixels.
+        telas(&mut q, &sim);
         s.quadros.push(q.para_imagem());
         s.tempos.push(i as f64 * dt);
     }
     s
+}
+
+/// Fitas e partículas: o que a cobertura mede (e que vai por cima das Parts).
+fn efeitos(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Imagem>, dirs: &HashMap<String, V3>) {
+    fitas(q, cam, sim, texturas);
+    particulas(q, cam, sim, texturas, dirs);
+}
+
+/// 🔴 Decal e FileMesh não são simulados: a prévia avisa no stdout uma vez por chamada e segue.
+fn nao_simulados(e: &Efeito) -> Vec<&'static str> {
+    let mut avisos = Vec::new();
+    if e.objetos.iter().any(|o| o.classe == "Decal") {
+        avisos.push("🔴 Decal não simulado na prévia");
+    }
+    // Mesma leitura de MeshType que a Part usa em sim.rs: SpecialMesh filho da Part, com paleta.
+    let arquivo = e.objetos.iter().filter(|o| o.classe == "Part").any(|o| sim::tipo_malha(e, o).as_deref() == Some("FileMesh"));
+    if arquivo {
+        avisos.push("🔴 FileMesh não simulado na prévia (desenhado como caixa)");
+    }
+    avisos
+}
+
+/// Parts: opacas primeiro (escrevem profundidade); translúcidas depois, de trás para frente.
+/// Caixa, ou esfera com SpecialMesh Sphere. Material Neon fica sem sombra (🟡).
+fn partes(q: &mut Quadro, cam: &Camera, sim: &Sim) {
+    let (frente, _, _) = eixos(cam);
+    let profundidade = |p: &sim::Parte| dot(sub(p.pos, cam.pos), frente);
+    let mut lista: Vec<&sim::Parte> = sim.partes().iter().collect();
+    lista.sort_by(|a, b| (a.transp > 0.0).cmp(&(b.transp > 0.0)).then(profundidade(b).total_cmp(&profundidade(a))));
+    for p in lista {
+        let cor = p.cor.map(|c| c as f32 / 255.0);
+        let opacidade = (1.0 - p.transp).clamp(0.0, 1.0) as f32;
+        match p.forma {
+            sim::Forma::Caixa => render::caixa_material(q, cam, p.pos, p.tamanho, cor, opacidade, !p.neon),
+            sim::Forma::Esfera => {
+                // Raio = menor lado do Size / 2, vezes a Scale do SpecialMesh (🟡).
+                let raio = p.tamanho.iter().fold(f64::INFINITY, |m, x| m.min(*x)) / 2.0;
+                render::esfera(q, cam, p.pos, p.escala.map(|s| raio * s), cor, opacidade, !p.neon);
+            }
+        }
+    }
+}
+
+/// Highlight 🟡: o alvo da cena é o único Adornee. Onde o alvo está mais perto que o já desenhado,
+/// a silhueta leva FillColor com FillTransparency, e uma borda de 2 px leva OutlineColor.
+/// DepthMode não é lido: vale sempre como AlwaysOnTop.
+fn destaques(q: &mut Quadro, cam: &Camera, sim: &Sim) {
+    let (w, h) = (q.w as i64, q.h as i64);
+    for d in sim.destaques().iter().filter(|d| d.ativo) {
+        // Silhueta do alvo sozinho: onde ele aparece na tela.
+        let mut silhueta = Quadro::novo(q.w, q.h, [0.0; 3]);
+        render::caixa_material(&mut silhueta, cam, ALVO_CENTRO, ALVO_TAM, [0.0; 3], 1.0, false);
+        let dentro = |x: i64, y: i64| {
+            x >= 0 && y >= 0 && x < w && y < h && silhueta.prof[(y * w + x) as usize].is_finite()
+        };
+        let cor_de = |c: [u8; 3]| c.map(|x| x as f32 / 255.0);
+        let (fundo, a_fundo) = (cor_de(d.cor_fundo), (1.0 - d.transp_fundo).clamp(0.0, 1.0) as f32);
+        let (contorno, a_contorno) = (cor_de(d.cor_contorno), (1.0 - d.transp_contorno).clamp(0.0, 1.0) as f32);
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) as usize;
+                if !dentro(x, y) || silhueta.prof[i] > q.prof[i] + 1e-4 {
+                    continue;
+                }
+                let borda = (-2..=2).any(|dy| (-2..=2).any(|dx| !dentro(x + dx, y + dy)));
+                let (c, a) = if borda { (contorno, a_contorno) } else { (fundo, a_fundo) };
+                for k in 0..3 {
+                    q.cor[i][k] = q.cor[i][k] * (1.0 - a) + c[k] * a;
+                }
+            }
+        }
+    }
+}
+
+/// Efeitos de tela 🟡, depois do quadro pronto. Só valem com Enabled.
+/// ColorCorrection: cor + Brightness, contraste, saturação e TintColor. Bloom: raio = Size / 4 px.
+fn telas(q: &mut Quadro, sim: &Sim) {
+    for c in sim.cores().iter().filter(|c| c.ativo) {
+        let tom = c.tom.map(|x| x as f32 / 255.0);
+        render::correcao_cor(q, c.brilho as f32, c.contraste as f32, c.saturacao as f32, tom);
+    }
+    for b in sim.blooms().iter().filter(|b| b.ativo) {
+        let raio = (b.tamanho / 4.0).round().max(0.0) as usize;
+        render::bloom(q, b.limiar as f32, raio, b.intensidade as f32);
+    }
 }
 
 /// Cena sem partículas nem luzes, desenhada uma vez. Devolve também os pixels de chão visíveis
@@ -67,7 +165,7 @@ fn cena_base(cam: &Camera) -> (Quadro, Vec<(usize, V3)>) {
         render::caixa(&mut q, cam, [x, -2.0, 0.0], [1.0, 2.0, 1.0], cinza); // pernas
     }
     // Alvo.
-    render::caixa(&mut q, cam, [0.0, 0.0, -10.0], [2.0, 5.0, 2.0], [0.45, 0.12, 0.12]);
+    render::caixa(&mut q, cam, ALVO_CENTRO, ALVO_TAM, [0.45, 0.12, 0.12]);
 
     // Chão visível: o teste de profundidade do chão ainda vale (prof não mudou por caixa na frente).
     let mut chao = Vec::new();
@@ -455,6 +553,66 @@ mod testes {
         assert!(cobertura_max(FEIXE) > 0.0);
         let desligado = format!("{FEIXE}timeline {{\n0.00 set f.Enabled = false\n}}\n");
         assert_eq!(cobertura_max(&desligado), 0.0);
+    }
+
+    fn quadros(fonte: &str) -> Saida {
+        simular(&crate::formato::ler(fonte).expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90)
+    }
+
+    fn pixels_iguais(s: &Saida, cor: [u8; 4]) -> usize {
+        s.quadros[0].rgba.chunks(4).filter(|p| *p == cor).count()
+    }
+
+    #[test]
+    fn part_esfera_neon_aparece() {
+        let s = quadros("effect t\nPart p on root at (0, 5, -4) { Size = (2, 2, 2), Material = Neon, Color = #00FF00 }\nSpecialMesh m in p { MeshType = Sphere }\n");
+        // Neon é cor chapada: o verde puro tem que aparecer sem sombra.
+        assert!(pixels_iguais(&s, [0, 255, 0, 255]) > 0);
+    }
+
+    #[test]
+    fn highlight_muda_cor_do_alvo() {
+        let sem = quadros("effect t\nAttachment a on root\n");
+        let com = quadros("effect t\nHighlight h on target { FillColor = #00FF00, FillTransparency = 0 }\n");
+        assert_eq!(pixels_iguais(&sem, [0, 255, 0, 255]), 0);
+        assert!(pixels_iguais(&com, [0, 255, 0, 255]) > 0, "alvo não ficou verde");
+    }
+
+    #[test]
+    fn color_correction_saturacao_menos_um_deixa_cinza() {
+        let s = quadros("effect t\nColorCorrectionEffect cor on camera { Saturation = -1 }\n");
+        for q in &s.quadros {
+            for p in q.rgba.chunks(4) {
+                assert!(p[0] == p[1] && p[1] == p[2], "pixel colorido {p:?}");
+            }
+        }
+        // Sem o efeito, a cena tem cor (o alvo é avermelhado).
+        let colorida = quadros("effect t\nAttachment a on root\n");
+        assert!(colorida.quadros[0].rgba.chunks(4).any(|p| p[0] != p[1]));
+    }
+
+    fn avisos(fonte: &str) -> Vec<&'static str> {
+        nao_simulados(&crate::formato::ler(fonte).expect("lê"))
+    }
+
+    #[test]
+    fn decal_e_filemesh_avisam_que_nao_sao_simulados() {
+        let decal = avisos("effect t\nPart p on root\nDecal d in p { Transparency = 0.5 }\n");
+        assert_eq!(decal, ["🔴 Decal não simulado na prévia"]);
+        let arquivo = avisos("effect t\nPart p on root\nSpecialMesh m in p { MeshType = FileMesh }\n");
+        assert_eq!(arquivo, ["🔴 FileMesh não simulado na prévia (desenhado como caixa)"]);
+        // FileMesh solto (fora de Part) não é desenhado como Part, então não avisa.
+        assert!(avisos("effect t\nAttachment a on root\nSpecialMesh m in a { MeshType = FileMesh }\n").is_empty());
+        // Esfera e caixa são simuladas: sem aviso.
+        assert!(avisos("effect t\nPart p on root\nSpecialMesh m in p { MeshType = Sphere }\n").is_empty());
+    }
+
+    #[test]
+    fn part_parada_nao_conta_como_cobertura() {
+        // Sem fitas nem partículas, a cobertura é zero em todo quadro, mesmo com a Part na tela.
+        let s = quadros("effect t\nPart p on root at (0, 5, -4) { Size = (2, 2, 2), Material = Neon, Color = #00FF00 }\n");
+        assert!(s.quadros[0].rgba.chunks(4).any(|p| p == [0, 255, 0, 255]), "Part não apareceu");
+        assert!(s.cobertura.iter().all(|c| *c == 0.0), "cobertura {:?}", s.cobertura);
     }
 
     #[test]

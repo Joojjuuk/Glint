@@ -77,11 +77,11 @@ struct Luz {
     alcance: f64,
 }
 
-/// Valores de um tween: número (campo animável) ou posição (Attachment.Position).
+/// Valores de um tween: número (campo animável) ou vetor (Attachment.Position e Part.Size).
 #[derive(Clone, Copy)]
 enum Valores {
     Num(f64, f64),
-    Pos([f64; 3], [f64; 3]),
+    Vetor([f64; 3], [f64; 3]),
 }
 
 struct Tween {
@@ -157,6 +157,59 @@ pub struct Rastro {
     ultimo: ([f64; 3], [f64; 3]),
 }
 
+/// Forma de uma Part na prévia: caixa, ou esfera quando o SpecialMesh filho é Sphere.
+#[derive(Clone, Copy)]
+pub enum Forma {
+    Caixa,
+    Esfera,
+}
+
+/// Part já lida. `transp` é animável (tween e set). `escala` é a Scale do SpecialMesh filho (1, 1, 1 sem ele).
+#[derive(Clone)]
+pub struct Parte {
+    pub nome: String,
+    pub pos: [f64; 3],
+    pub tamanho: [f64; 3],
+    pub transp: f64,
+    pub cor: [u8; 3],
+    /// Material Neon: cor chapada, sem sombreamento (🟡).
+    pub neon: bool,
+    pub forma: Forma,
+    pub escala: [f64; 3],
+}
+
+/// Highlight já lido. A prévia só tem um alvo (o `target` da cena), que é o Adornee.
+#[derive(Debug, Clone)]
+pub struct Destaque {
+    pub nome: String,
+    pub ativo: bool,
+    pub cor_fundo: [u8; 3],
+    pub transp_fundo: f64,
+    pub cor_contorno: [u8; 3],
+    pub transp_contorno: f64,
+}
+
+/// ColorCorrectionEffect já lido. Brightness, Contrast e Saturation são animáveis como números.
+#[derive(Debug, Clone)]
+pub struct CorTela {
+    pub nome: String,
+    pub ativo: bool,
+    pub brilho: f64,
+    pub contraste: f64,
+    pub saturacao: f64,
+    pub tom: [u8; 3],
+}
+
+/// BloomEffect já lido. Threshold, Size e Intensity são animáveis como números.
+#[derive(Debug, Clone)]
+pub struct BloomTela {
+    pub nome: String,
+    pub ativo: bool,
+    pub limiar: f64,
+    pub tamanho: f64,
+    pub intensidade: f64,
+}
+
 /// xorshift64 (13, 7, 17). Gerador próprio, sem crate.
 struct Rng(u64);
 
@@ -192,6 +245,10 @@ pub struct Sim {
     atts: Vec<Att>,
     feixes: Vec<Feixe>,
     rastros: Vec<Rastro>,
+    partes: Vec<Parte>,
+    destaques: Vec<Destaque>,
+    cores: Vec<CorTela>,
+    blooms: Vec<BloomTela>,
     trilha: Vec<Posicao>,
     trilha_feita: Vec<bool>,
 }
@@ -222,6 +279,10 @@ impl Sim {
             atts: Vec::new(),
             feixes: Vec::new(),
             rastros: Vec::new(),
+            partes: Vec::new(),
+            destaques: Vec::new(),
+            cores: Vec::new(),
+            blooms: Vec::new(),
             trilha_feita: vec![false; trilha.len()],
             trilha,
         };
@@ -230,6 +291,10 @@ impl Sim {
                 "Attachment" => sim.atts.push(Att { nome: o.nome.clone(), pos: pos_attachment(o) }),
                 "Beam" => sim.feixes.push(feixe(e, o)),
                 "Trail" => sim.rastros.push(rastro(e, o)),
+                "Part" => sim.partes.push(parte(e, o)),
+                "Highlight" => sim.destaques.push(destaque(e, o)),
+                "ColorCorrectionEffect" => sim.cores.push(cor_tela(e, o)),
+                "BloomEffect" => sim.blooms.push(bloom_tela(e, o)),
                 "ParticleEmitter" => {
                     let pos = pos_do_pai(e, o);
                     sim.fontes.push(fonte(e, o, pos));
@@ -325,6 +390,22 @@ impl Sim {
         &self.rastros
     }
 
+    pub fn partes(&self) -> &[Parte] {
+        &self.partes
+    }
+
+    pub fn destaques(&self) -> &[Destaque] {
+        &self.destaques
+    }
+
+    pub fn cores(&self) -> &[CorTela] {
+        &self.cores
+    }
+
+    pub fn blooms(&self) -> &[BloomTela] {
+        &self.blooms
+    }
+
     /// Posição atual de um Attachment (zero se não existe).
     pub fn posicao(&self, nome: &str) -> [f64; 3] {
         pos_att(&self.atts, nome)
@@ -348,14 +429,14 @@ impl Sim {
                 }
                 Acao::Set { obj, prop, valor: txt } => self.set(&obj, &prop, &txt),
                 Acao::Tween { obj, prop, de, para, dur, estilo, direcao } => {
-                    // 🟡 só números (Brightness, Range, Rate) e Position; tween de cor é ignorado aqui.
-                    let valores = if prop == "Position" {
+                    // 🟡 só números (Brightness, Range, Rate, Transparency...) e vetores (Position, Size); tween de cor é ignorado aqui.
+                    let valores = if self.prop_vetor(&obj, &prop) {
                         let (Ok(Valor::V3(de)), Ok(Valor::V3(para))) =
                             (valor::ler(&Tipo::Vector3, &de), valor::ler(&Tipo::Vector3, &para))
                         else {
                             continue;
                         };
-                        Valores::Pos(de, para)
+                        Valores::Vetor(de, para)
                     } else {
                         let (Ok(Valor::Num(de)), Ok(Valor::Num(para))) =
                             (valor::ler(&Tipo::Numero, &de), valor::ler(&Tipo::Numero, &para))
@@ -387,10 +468,24 @@ impl Sim {
             if let Some(f) = self.feixes.iter_mut().find(|f| f.nome == alvo) {
                 f.ativo = ativo;
             }
+            if let Some(d) = self.destaques.iter_mut().find(|d| d.nome == alvo) {
+                d.ativo = ativo;
+            }
+            if let Some(c) = self.cores.iter_mut().find(|c| c.nome == alvo) {
+                c.ativo = ativo;
+            }
+            if let Some(b) = self.blooms.iter_mut().find(|b| b.nome == alvo) {
+                b.ativo = ativo;
+            }
         } else if prop == "Position" {
             let v = v3(lerv(&Tipo::Vector3, txt, &self.paletas));
             if let Some(p) = self.att_mut(alvo) {
                 *p = v;
+            }
+        } else if prop == "Size" && self.prop_vetor(alvo, prop) {
+            let v = v3(lerv(&Tipo::Vector3, txt, &self.paletas));
+            if let Some(p) = self.parte_mut(alvo) {
+                p.tamanho = v;
             }
         } else if prop == "Color" {
             if let Some(l) = self.luzes.iter_mut().find(|l| l.nome == alvo) {
@@ -401,12 +496,37 @@ impl Sim {
         }
     }
 
-    /// Campo numérico animável: Brightness e Range de PointLight, Rate de ParticleEmitter.
+    /// Position (Attachment) e Size de Part são Vector3; o resto, inclusive BloomEffect.Size, é número.
+    fn prop_vetor(&self, alvo: &str, prop: &str) -> bool {
+        prop == "Position" || (prop == "Size" && self.partes.iter().any(|p| p.nome == alvo))
+    }
+
+    /// Campo numérico animável: Brightness e Range de PointLight, Rate de ParticleEmitter,
+    /// Transparency de Part, Brightness/Contrast/Saturation de ColorCorrection, Threshold/Size/Intensity de Bloom.
     fn campo(&mut self, alvo: &str, prop: &str) -> Option<&mut f64> {
         if let Some(l) = self.luzes.iter_mut().find(|l| l.nome == alvo) {
             return match prop {
                 "Brightness" => Some(&mut l.brilho),
                 "Range" => Some(&mut l.alcance),
+                _ => None,
+            };
+        }
+        if let Some(p) = self.partes.iter_mut().find(|p| p.nome == alvo) {
+            return if prop == "Transparency" { Some(&mut p.transp) } else { None };
+        }
+        if let Some(c) = self.cores.iter_mut().find(|c| c.nome == alvo) {
+            return match prop {
+                "Brightness" => Some(&mut c.brilho),
+                "Contrast" => Some(&mut c.contraste),
+                "Saturation" => Some(&mut c.saturacao),
+                _ => None,
+            };
+        }
+        if let Some(b) = self.blooms.iter_mut().find(|b| b.nome == alvo) {
+            return match prop {
+                "Threshold" => Some(&mut b.limiar),
+                "Size" => Some(&mut b.tamanho),
+                "Intensity" => Some(&mut b.intensidade),
                 _ => None,
             };
         }
@@ -429,9 +549,14 @@ impl Sim {
                         *c = de + (para - de) * k;
                     }
                 }
-                Valores::Pos(de, para) => {
-                    if let Some(pos) = self.att_mut(&tw.alvo) {
-                        *pos = std::array::from_fn(|i| de[i] + (para[i] - de[i]) * k);
+                Valores::Vetor(de, para) => {
+                    let v: [f64; 3] = std::array::from_fn(|i| de[i] + (para[i] - de[i]) * k);
+                    if tw.prop == "Size" {
+                        if let Some(p) = self.parte_mut(&tw.alvo) {
+                            p.tamanho = v;
+                        }
+                    } else if let Some(pos) = self.att_mut(&tw.alvo) {
+                        *pos = v;
                     }
                 }
             }
@@ -456,6 +581,10 @@ impl Sim {
 
     fn att_mut(&mut self, nome: &str) -> Option<&mut [f64; 3]> {
         self.atts.iter_mut().find(|a| a.nome == nome).map(|a| &mut a.pos)
+    }
+
+    fn parte_mut(&mut self, nome: &str) -> Option<&mut Parte> {
+        self.partes.iter_mut().find(|p| p.nome == nome)
     }
 
     /// Trail: grava um ponto quando algum Attachment andou >= MinLength desde o último ponto gravado.
@@ -683,6 +812,80 @@ fn rastro(e: &Efeito, o: &Objeto) -> Rastro {
         max_comp: num(p("MaxLength", "0")),
         pontos: Vec::new(),
         ultimo: ([0.0; 3], [0.0; 3]),
+    }
+}
+
+/// Part com os padrões do banco (Roblox 741): Size (4, 1.2, 2), Color #A3A2A5, Transparency 0, Material Plastic.
+/// O SpecialMesh filho decide a forma: Sphere é esfera; o resto (Brick, Cylinder, FileMesh, ...) vira caixa (🟡).
+fn parte(e: &Efeito, o: &Objeto) -> Parte {
+    let pal = &e.paletas;
+    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
+    let forma = match tipo_malha(e, o).as_deref() {
+        Some("Sphere") => Forma::Esfera,
+        _ => Forma::Caixa,
+    };
+    let escala = malha_da(e, o).map_or([1.0; 3], |m| v3(ler_prop(m, "Scale", "(1, 1, 1)", pal)));
+    Parte {
+        nome: o.nome.clone(),
+        pos: pos_attachment(o),
+        tamanho: v3(p("Size", "(4, 1.2, 2)")),
+        transp: num(p("Transparency", "0")),
+        cor: cor(p("Color", "#A3A2A5")),
+        neon: texto(p("Material", "Plastic")) == "Neon",
+        forma,
+        escala,
+    }
+}
+
+/// SpecialMesh filho direto da Part, se houver.
+fn malha_da<'a>(e: &'a Efeito, parte: &Objeto) -> Option<&'a Objeto> {
+    e.objetos.iter().find(|m| m.classe == "SpecialMesh" && m.pai == Pai::Objeto(parte.nome.clone()))
+}
+
+/// MeshType do SpecialMesh filho da Part, lido com paleta (padrão Head). None se a Part não tem SpecialMesh.
+/// Fonte única para a forma na prévia e para o aviso de FileMesh.
+pub fn tipo_malha(e: &Efeito, parte: &Objeto) -> Option<String> {
+    malha_da(e, parte).map(|m| texto(ler_prop(m, "MeshType", "Head", &e.paletas)))
+}
+
+/// Highlight com os padrões do banco: FillColor vermelho, FillTransparency 0.5, OutlineColor branco, OutlineTransparency 0.
+fn destaque(e: &Efeito, o: &Objeto) -> Destaque {
+    let pal = &e.paletas;
+    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
+    Destaque {
+        nome: o.nome.clone(),
+        ativo: matches!(p("Enabled", "true"), Valor::Bool(true)),
+        cor_fundo: cor(p("FillColor", "#FF0000")),
+        transp_fundo: num(p("FillTransparency", "0.5")),
+        cor_contorno: cor(p("OutlineColor", "#FFFFFF")),
+        transp_contorno: num(p("OutlineTransparency", "0")),
+    }
+}
+
+/// ColorCorrectionEffect com os padrões do banco: Brightness, Contrast e Saturation 0, TintColor branco.
+fn cor_tela(e: &Efeito, o: &Objeto) -> CorTela {
+    let pal = &e.paletas;
+    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
+    CorTela {
+        nome: o.nome.clone(),
+        ativo: matches!(p("Enabled", "true"), Valor::Bool(true)),
+        brilho: num(p("Brightness", "0")),
+        contraste: num(p("Contrast", "0")),
+        saturacao: num(p("Saturation", "0")),
+        tom: cor(p("TintColor", "#FFFFFF")),
+    }
+}
+
+/// BloomEffect com os padrões do banco: Intensity 0.4, Size 24, Threshold 0.95.
+fn bloom_tela(e: &Efeito, o: &Objeto) -> BloomTela {
+    let pal = &e.paletas;
+    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
+    BloomTela {
+        nome: o.nome.clone(),
+        ativo: matches!(p("Enabled", "true"), Valor::Bool(true)),
+        limiar: num(p("Threshold", "0.95")),
+        tamanho: num(p("Size", "24")),
+        intensidade: num(p("Intensity", "0.4")),
     }
 }
 
@@ -1051,6 +1254,19 @@ mod testes {
     }
 
     #[test]
+    fn tween_size_e_transparency_de_part() {
+        let fonte = "effect t\nAttachment a on root\nPart p on root { Size = (2, 2, 2), Transparency = 0 }\ntimeline {\n0.10 tween p.Size (2, 2, 2) -> (4, 4, 4) 0.2\n0.10 tween p.Transparency 0 -> 0.5 0.2\n}\n";
+        let mut s = Sim::nova(&formato::ler(fonte).expect("lê"));
+        ate_exato(&mut s, 0.2);
+        let meio = &s.partes()[0];
+        assert!(meio.tamanho[0] > 2.0 && meio.tamanho[0] < 4.0 && meio.transp > 0.0 && meio.transp < 0.5);
+        ate_exato(&mut s, 0.5);
+        let fim = &s.partes()[0];
+        assert!(fim.tamanho.iter().all(|x| (x - 4.0).abs() < 1e-9), "tamanho {:?}", fim.tamanho);
+        assert!((fim.transp - 0.5).abs() < 1e-9, "transp {}", fim.transp);
+    }
+
+    #[test]
     fn trail_max_length_corta_os_mais_velhos() {
         let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, MaxLength = 0.5 }}{TRAIL_MOVIDO}");
         let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
@@ -1058,5 +1274,25 @@ mod testes {
         let pontos = &s.rastros()[0].pontos;
         assert!(comprimento(pontos) <= 0.5 + 1e-9, "comprimento {}", comprimento(pontos));
         assert!(pontos.len() >= 2);
+    }
+
+    const BLOOM: &str = "effect t\nBloomEffect b on camera { Size = 24 }\n";
+
+    #[test]
+    fn set_size_de_bloom_muda_raio() {
+        let fonte = format!("{BLOOM}timeline {{\n0.00 set b.Size = 10\n}}\n");
+        let s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        assert_eq!(s.blooms()[0].tamanho, 10.0);
+    }
+
+    #[test]
+    fn tween_size_de_bloom_chega_ao_fim() {
+        let fonte = format!("{BLOOM}timeline {{\n0.10 tween b.Size 24 -> 40 0.5\n}}\n");
+        let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        ate_exato(&mut s, 0.2);
+        let meio = s.blooms()[0].tamanho;
+        assert!(meio > 24.0 && meio < 40.0, "meio {meio}");
+        ate_exato(&mut s, 0.7);
+        assert!((s.blooms()[0].tamanho - 40.0).abs() < 1e-9, "fim {}", s.blooms()[0].tamanho);
     }
 }
