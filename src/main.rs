@@ -4,6 +4,7 @@ mod esquema;
 mod formato;
 mod imagem;
 mod textura;
+mod validar;
 mod valor;
 
 use esquema::Tipo;
