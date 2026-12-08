@@ -1,6 +1,7 @@
 mod check;
 mod esquema;
 mod formato;
+mod imagem;
 mod valor;
 
 use esquema::Tipo;
