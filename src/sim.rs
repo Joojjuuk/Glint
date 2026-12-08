@@ -35,11 +35,43 @@ pub struct Particula {
     pub env_squash: Vec<f64>,
 }
 
+/// Matriz 3x3 por linhas. Rotação de Attachment e de emissor.
+pub type M3 = [[f64; 3]; 3];
+
+/// Matriz de `rot` (graus) como `CFrame.fromOrientation`: Ry·Rx·Rz.
+pub fn giro(rot: [f64; 3]) -> M3 {
+    let [rx, ry, rz] = rot.map(f64::to_radians);
+    let rot_x = [[1.0, 0.0, 0.0], [0.0, rx.cos(), -rx.sin()], [0.0, rx.sin(), rx.cos()]];
+    let rot_y = [[ry.cos(), 0.0, ry.sin()], [0.0, 1.0, 0.0], [-ry.sin(), 0.0, ry.cos()]];
+    let rot_z = [[rz.cos(), -rz.sin(), 0.0], [rz.sin(), rz.cos(), 0.0], [0.0, 0.0, 1.0]];
+    mul(rot_y, mul(rot_x, rot_z))
+}
+
+/// Produto de matrizes.
+pub fn mul(a: M3, b: M3) -> M3 {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
+/// Vetor girado por `m`.
+pub fn girar(m: M3, v: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|i| (0..3).map(|k| m[i][k] * v[k]).sum())
+}
+
+/// Ângulos em graus (Z, X, Y como `giro`) de uma matriz Ry·Rx·Rz. Inversa de `giro` fora do gimbal lock.
+pub fn angulos(m: M3) -> [f64; 3] {
+    let rx = (-m[1][2]).clamp(-1.0, 1.0).asin();
+    let ry = m[0][2].atan2(m[2][2]);
+    let rz = m[1][0].atan2(m[1][1]);
+    [rx, ry, rz].map(f64::to_degrees)
+}
+
 /// Emissor já lido. `tamanho`, `transp` e `squash` são [tempo, valor, envelope].
 #[derive(Debug, Clone)]
 pub struct Emissor {
     pub nome: String,
     pub pos: [f64; 3],
+    /// Rotação do Attachment pai: gira a direção de emissão e o SpreadAngle.
+    pub giro: M3,
     pub tamanho: Vec<[f64; 3]>,
     pub transp: Vec<[f64; 3]>,
     pub squash: Vec<[f64; 3]>,
@@ -104,6 +136,7 @@ struct Tween {
 struct Att {
     nome: String,
     pos: [f64; 3],
+    giro: M3,
 }
 
 /// Posição de um Attachment num instante, dada de fora (trilha de movimento). Vale como `set` de Position.
@@ -294,7 +327,7 @@ impl Sim {
         };
         for o in &e.objetos {
             match o.classe.as_str() {
-                "Attachment" => sim.atts.push(Att { nome: o.nome.clone(), pos: pos_attachment(o) }),
+                "Attachment" => sim.atts.push(Att { nome: o.nome.clone(), pos: pos_attachment(o), giro: giro_attachment(o) }),
                 "Beam" => sim.feixes.push(feixe(e, o)),
                 "Trail" => sim.rastros.push(rastro(e, o)),
                 "Part" => sim.partes.push(parte(e, o)),
@@ -415,6 +448,11 @@ impl Sim {
     /// Posição atual de um Attachment (zero se não existe).
     pub fn posicao(&self, nome: &str) -> [f64; 3] {
         pos_att(&self.atts, nome)
+    }
+
+    /// Eixo X (RightVector) do Attachment `nome`, já girado. Sem rot, é +X.
+    pub fn eixo_x(&self, nome: &str) -> [f64; 3] {
+        self.atts.iter().find(|a| a.nome == nome).map_or([1.0, 0.0, 0.0], |a| girar(a.giro, [1.0, 0.0, 0.0]))
     }
 
     /// Dispara uma vez cada evento com t <= agora, na ordem do arquivo.
@@ -746,7 +784,7 @@ fn criar(f: &Fonte, rng: &mut Rng) -> Particula {
     // 🟢 medido: SpreadAngle em graus é ±valor, ângulos uniformes em [-s, s] em cada eixo.
     let ax = rng.uniforme(-aj.spread[0], aj.spread[0]).to_radians();
     let ay = rng.uniforme(-aj.spread[1], aj.spread[1]).to_radians();
-    let d = desviar(aj.direcao, ax, ay);
+    let d = girar(f.em.giro, desviar(aj.direcao, ax, ay));
     // 🟡 rotação inicial e velocidade de rotação uniformes nas faixas; a prévia só guarda o valor.
     let rot0 = rng.uniforme(aj.rot.0, aj.rot.1);
     let rotvel = rng.uniforme(aj.rotvel.0, aj.rotvel.1);
@@ -814,6 +852,14 @@ fn pos_attachment(a: &Objeto) -> [f64; 3] {
             std::array::from_fn(|i| base[i] + d[i])
         }
         Pai::Objeto(_) => [0.0; 3],
+    }
+}
+
+/// Rotação do Attachment `a` (`rot`); identidade se não tem.
+fn giro_attachment(a: &Objeto) -> M3 {
+    match &a.pai {
+        Pai::Ancora { rot: Some(t), .. } => giro(v3(lerv(&Tipo::Vector3, t, &[]))),
+        _ => giro([0.0; 3]),
     }
 }
 
@@ -983,10 +1029,16 @@ fn fonte(e: &Efeito, o: &Objeto, pos: [f64; 3]) -> Fonte {
         _ => [0.0, 1.0, 0.0], // Top
     };
     let spread = v2(p("SpreadAngle", "(0, 0)"));
+    // Attachment pai com rot gira a emissão. Sem pai Attachment, a identidade.
+    let giro_pai = match &o.pai {
+        Pai::Objeto(att) => e.objetos.iter().find(|x| x.nome == *att).map_or(giro([0.0; 3]), giro_attachment),
+        Pai::Ancora { .. } => giro([0.0; 3]),
+    };
     Fonte {
         em: Emissor {
             nome: o.nome.clone(),
             pos,
+            giro: giro_pai,
             tamanho: seq_num(p("Size", "[0:1, 1:1]")),
             transp: seq_num(p("Transparency", "[0:0, 1:0]")),
             squash: seq_num(p("Squash", "[0:0, 1:0]")),
@@ -1267,6 +1319,27 @@ mod testes {
         // Com (0, 30): Y gira em torno de Z (d × X), então z fica 0.
         let v = sorteios("(0, 30)");
         assert!(v.iter().all(|p| p[2].abs() < 1e-9));
+    }
+
+    #[test]
+    fn emissao_gira_com_o_attachment() {
+        // Rz de +90° leva +Y a -X, e o eixo X do Attachment a +Y.
+        let fonte = "effect t
+Attachment a on root at (0, 0, 0) rot (0, 0, 90)
+layer c: ParticleEmitter in a { Rate = 0, EmissionDirection = Top, SpreadAngle = (0, 0), Speed = 10..10 }
+timeline {
+0.00 emit c 5
+}
+";
+        let s = Sim::nova(&formato::ler(fonte).expect("lê"));
+        assert_eq!(s.vivas().len(), 5);
+        for p in s.vivas() {
+            let v = p.vel.map(|x| x / 10.0);
+            assert!((v[0] + 1.0).abs() < 1e-6 && v[1].abs() < 1e-6 && v[2].abs() < 1e-6, "{v:?}");
+        }
+        let x = s.eixo_x("a");
+        assert!(x[0].abs() < 1e-6 && (x[1] - 1.0).abs() < 1e-6 && x[2].abs() < 1e-6, "{x:?}");
+        assert_eq!(s.eixo_x("inexistente"), [1.0, 0.0, 0.0]);
     }
 
     #[test]

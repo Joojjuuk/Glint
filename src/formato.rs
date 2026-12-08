@@ -7,7 +7,7 @@ pub struct PropBruta {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pai {
-    Ancora { nome: String, pos: Option<String> },
+    Ancora { nome: String, pos: Option<String>, rot: Option<String> },
     Objeto(String),
 }
 
@@ -502,16 +502,23 @@ fn eh_classe(s: &str) -> bool {
     s.chars().next().map_or(false, |c| c.is_uppercase())
 }
 
-/// `<Classe> <nome> in <pai>` ou `<Classe> <nome> on <ancora> [at (x, y, z)]`.
-/// Só a forma `on` aceita `at`; quem decide se a classe pode ficar ali é o check.
+/// `<Classe> <nome> in <pai>` ou `<Classe> <nome> on <ancora> [at (x, y, z) [rot (rx, ry, rz)]]`.
+/// Só a forma `on` aceita `at`, e só `at` aceita `rot`; quem decide se a classe pode ficar ali é o check.
 fn ler_cabecalho_objeto(cab: &str) -> Option<(String, String, Pai)> {
-    let (resto, pos) = match cab.find(" at (") {
+    let (resto, pos, rot) = match cab.find(" at (") {
         Some(p) => {
             let ini = p + 4;
             let fim = ini + cab[ini..].find(')')? + 1;
-            (format!("{} {}", &cab[..p], &cab[fim..]), Some(cab[ini..fim].to_string()))
+            let depois = cab[fim..].trim_start();
+            let (rot, sobra) = if depois.starts_with("rot (") {
+                let f = depois.find(')')? + 1;
+                (Some(depois[4..f].to_string()), &depois[f..])
+            } else {
+                (None, depois)
+            };
+            (format!("{} {}", &cab[..p], sobra), Some(cab[ini..fim].to_string()), rot)
         }
-        None => (cab.to_string(), None),
+        None => (cab.to_string(), None, None),
     };
     match resto.split_whitespace().collect::<Vec<_>>().as_slice() {
         [classe, nome, "in", pai] if pos.is_none() => {
@@ -520,7 +527,7 @@ fn ler_cabecalho_objeto(cab: &str) -> Option<(String, String, Pai)> {
         [classe, nome, "on", ancora] => Some((
             classe.to_string(),
             nome.to_string(),
-            Pai::Ancora { nome: ancora.to_string(), pos },
+            Pai::Ancora { nome: ancora.to_string(), pos, rot },
         )),
         _ => None,
     }
@@ -659,7 +666,7 @@ mod testes {
         let centro = e.objetos.iter().find(|o| o.nome == "centro").unwrap();
         assert_eq!(
             centro.pai,
-            Pai::Ancora { nome: "root".into(), pos: Some("(0, 1.5, -3)".into()) }
+            Pai::Ancora { nome: "root".into(), pos: Some("(0, 1.5, -3)".into()), rot: None }
         );
         let core = e.objetos.iter().find(|o| o.nome == "core").unwrap();
         assert_eq!(core.papel.as_deref(), Some("core"));
@@ -939,7 +946,7 @@ mod testes {
         let e = ler("effect x\nPart p on camera at (0, 1, 0) { Size = (1, 1, 1) }").unwrap();
         let p = objeto(&e, "p");
         assert_eq!(p.classe, "Part");
-        assert_eq!(p.pai, Pai::Ancora { nome: "camera".into(), pos: Some("(0, 1, 0)".into()) });
+        assert_eq!(p.pai, Pai::Ancora { nome: "camera".into(), pos: Some("(0, 1, 0)".into()), rot: None });
         assert_eq!(prop(p, "Size").valor, "(1, 1, 1)");
     }
 
@@ -948,13 +955,31 @@ mod testes {
         let e = ler("effect x\nHighlight h on target { FillTransparency = 0.5 }").unwrap();
         let h = objeto(&e, "h");
         assert_eq!(h.classe, "Highlight");
-        assert_eq!(h.pai, Pai::Ancora { nome: "target".into(), pos: None });
+        assert_eq!(h.pai, Pai::Ancora { nome: "target".into(), pos: None, rot: None });
     }
 
     #[test]
     fn attachment_in_part() {
         let e = ler("effect x\nPart p on root\nAttachment a in p").unwrap();
         assert_eq!(objeto(&e, "a").pai, Pai::Objeto("p".into()));
+    }
+
+    #[test]
+    fn attachment_com_rot() {
+        let e = ler("effect x
+Attachment a on root at (1, 2, 3) rot (0, 0, 90)").unwrap();
+        let a = objeto(&e, "a");
+        assert_eq!(
+            a.pai,
+            Pai::Ancora { nome: "root".into(), pos: Some("(1, 2, 3)".into()), rot: Some("(0, 0, 90)".into()) }
+        );
+    }
+
+    #[test]
+    fn rot_sem_at_erra() {
+        let erros = ler("effect x
+Attachment a on root rot (0, 0, 90)").unwrap_err();
+        assert!(erros.iter().any(|e| e.linha == 2 && e.msg.contains("esperado")));
     }
 
     #[test]

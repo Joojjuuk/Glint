@@ -169,7 +169,7 @@ fn checar_pai(e: &Efeito, o: &Objeto, msgs: &mut Vec<Msg>) {
     };
     let conserto = conserto_pai(c, &r);
     match &o.pai {
-        Pai::Ancora { nome, pos } => {
+        Pai::Ancora { nome, pos, rot } => {
             if !ANCORAS.contains(&nome.as_str()) {
                 msgs.push(erro(o.linha, format!("âncora `{nome}` não existe"), Some(conserto.clone())));
             } else if !r.ancoras.contains(&nome.as_str()) {
@@ -180,6 +180,13 @@ fn checar_pai(e: &Efeito, o: &Objeto, msgs: &mut Vec<Msg>) {
                     msgs.push(erro(o.linha, format!("{c} não usa `at (x, y, z)`"), None));
                 } else if let Err(err) = valor::ler(&Tipo::Vector3, p) {
                     msgs.push(erro(o.linha, format!("posição de {}: {err}", o.nome), None));
+                }
+            }
+            if let Some(r) = rot {
+                if !matches!(c, "Attachment" | "Part") {
+                    msgs.push(erro(o.linha, format!("{c} não usa `rot (rx, ry, rz)`"), None));
+                } else if let Err(err) = valor::ler(&Tipo::Vector3, r) {
+                    msgs.push(erro(o.linha, format!("rotação de {}: {err}", o.nome), None));
                 }
             }
         }
@@ -743,6 +750,23 @@ mod testes {
     fn posicao_invalida() {
         let m = checar("effect x\nAttachment a on root at (1, 2)");
         assert!(tem(&m, Nivel::Erro, 2, "posição de a"));
+    }
+
+    #[test]
+    fn rotacao_invalida() {
+        let m = checar("effect x
+Attachment a on root at (1, 2, 3) rot (0, 90)");
+        assert!(tem(&m, Nivel::Erro, 2, "rotação de a"));
+        let m = checar("effect x
+Attachment a on root at (1, 2, 3) rot (0, 0, 90)");
+        assert!(!m.iter().any(|x| x.texto.contains("rotação")));
+    }
+
+    #[test]
+    fn rot_so_em_attachment_e_part() {
+        let m = checar("effect x
+Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
+        assert!(tem(&m, Nivel::Erro, 2, "Highlight não usa `rot (rx, ry, rz)`"));
     }
 
     #[test]

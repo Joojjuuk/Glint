@@ -17,6 +17,7 @@ use rbx_reflection_database::get_bundled;
 use crate::check;
 use crate::esquema::Tipo;
 use crate::exportar;
+use crate::sim::{self, M3};
 
 const ACEITAS: [&str; 11] = [
     "ParticleEmitter",
@@ -189,8 +190,8 @@ fn cabeca(
         return Ok(None);
     }
     let pos = posicao(i);
-    // Só Part e Attachment têm posição no .glint (`at (x, y, z)`).
-    let pos_txt = if matches!(classe, "Part" | "Attachment") { at(pos) } else { String::new() };
+    // Só Part e Attachment têm posição e rotação no .glint (`at (x, y, z) rot (rx, ry, rz)`).
+    let pos_txt = if matches!(classe, "Part" | "Attachment") { format!("{}{}", at(pos), rot_txt(giro_de(i))) } else { String::new() };
 
     // Emissor precisa de Attachment como pai. Se o pai é outro, ganha um Attachment de apoio no
     // lugar do pai, com nome livre.
@@ -234,7 +235,9 @@ fn cabeca(
         ("Part", _) if classe == "Attachment" => {
             let p = posicao(pai);
             let soma = [p[0] + pos[0], p[1] + pos[1], p[2] + pos[2]];
-            format!("{classe} {nome} on world{}", at(soma))
+            // A rotação do Attachment vem depois da do pai, como no CFrame do mundo.
+            let giro = sim::mul(giro_de(pai), giro_de(i));
+            format!("{classe} {nome} on world{}{}", at(soma), rot_txt(giro))
         }
         ("Part" | "Attachment", _) => format!("{classe} {nome} in {pai_nome}"),
         (outra, _) => {
@@ -254,6 +257,27 @@ fn posicao(i: &Instance) -> [f32; 3] {
     match i.properties.get(&ustr("CFrame")) {
         Some(Variant::CFrame(c)) => [c.position.x, c.position.y, c.position.z],
         _ => [0.0; 3],
+    }
+}
+
+/// Matriz de rotação do CFrame (Part e Attachment). Identidade se não tem CFrame.
+fn giro_de(i: &Instance) -> M3 {
+    match i.properties.get(&ustr("CFrame")) {
+        Some(Variant::CFrame(c)) => {
+            let linha = |v: rbx_dom_weak::types::Vector3| [v.x as f64, v.y as f64, v.z as f64];
+            [linha(c.orientation.x), linha(c.orientation.y), linha(c.orientation.z)]
+        }
+        _ => sim::giro([0.0; 3]),
+    }
+}
+
+/// ` rot (rx, ry, rz)` em graus, arredondado a 0.01°; vazio quando a rotação é identidade.
+fn rot_txt(m: M3) -> String {
+    let a = sim::angulos(m).map(|x| (x * 100.0).round() / 100.0 + 0.0);
+    if a.iter().all(|x| *x == 0.0) {
+        String::new()
+    } else {
+        format!(" rot ({}, {}, {})", a[0], a[1], a[2])
     }
 }
 
@@ -382,4 +406,26 @@ fn conteudo(s: &str) -> Option<String> {
 /// Canal 0..1 do banco para 0..255 (o inverso do `rgb` do export).
 fn canal(x: f32) -> u8 {
     (x * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Efeito com Attachment girado vai ao .rbxmx e volta: o rot tem que sair igual.
+    #[test]
+    fn rot_ida_e_volta() {
+        let fonte = "effect x
+Attachment a on root at (1, 2, 3) rot (10, 20, 90)
+Attachment b on root at (0, 0, 0)
+";
+        let e = crate::formato::ler(fonte).expect("lê");
+        let bytes = exportar::gerar_rbxmx(&e, &HashMap::new(), "x.glint").expect("gera");
+        let dom = rbx_xml::from_reader_default(bytes.as_slice()).expect("lê rbxmx");
+        let (glint, _) = glint(&dom, "x").expect("importa");
+        assert!(glint.contains("Attachment a on root at (1, 2, 3) rot (10, 20, 90)"), "{glint}");
+        assert!(glint.contains("Attachment b on root at (0, 0, 0)
+"), "{glint}");
+        assert!(!glint.contains("rot (0, 0, 0)"), "{glint}");
+    }
 }

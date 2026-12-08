@@ -60,8 +60,13 @@ pub fn simular(e: &Efeito, texturas: &HashMap<String, Imagem>, dur: f64, fps: f6
     }
     let mut sim = Sim::nova(e);
     // Direção de emissão base de cada emissor (a prop não fica no Emissor de sim.rs).
-    let dirs: HashMap<String, V3> =
-        e.objetos.iter().filter(|o| o.classe == "ParticleEmitter").map(|o| (o.nome.clone(), direcao_base(o))).collect();
+    // Girada pelo Attachment pai, como a velocidade das partículas em sim.rs.
+    let dirs: HashMap<String, V3> = e
+        .objetos
+        .iter()
+        .filter(|o| o.classe == "ParticleEmitter")
+        .map(|o| (o.nome.clone(), sim::girar(sim.emissor(&o.nome).giro, direcao_base(o))))
+        .collect();
     let dt = 1.0 / fps;
     let n = (dur * fps).round() as usize;
     let mut s = Saida {
@@ -286,11 +291,11 @@ fn fitas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Ima
     }
 }
 
-/// 🟡 Bézier cúbica da doc: P0 = A0, P1 = A0 + X*CurveSize0, P2 = A1 - X*CurveSize1, P3 = A1.
-/// X é o RightVector dos Attachments, +X, porque a cena não tem rotação.
-fn bezier(a0: V3, a1: V3, curva: [f64; 2], t: f64) -> V3 {
-    let p1 = soma(a0, [curva[0], 0.0, 0.0]);
-    let p2 = sub(a1, [curva[1], 0.0, 0.0]);
+/// 🟡 Bézier cúbica da doc: P0 = A0, P1 = A0 + X0*CurveSize0, P2 = A1 - X1*CurveSize1, P3 = A1.
+/// X0 e X1 são os eixos X (RightVector) dos Attachments, já girados pela rot.
+fn bezier(a0: V3, a1: V3, x0: V3, x1: V3, curva: [f64; 2], t: f64) -> V3 {
+    let p1 = soma(a0, escala(x0, curva[0]));
+    let p2 = sub(a1, escala(x1, curva[1]));
     let u = 1.0 - t;
     std::array::from_fn(|k| {
         u.powi(3) * a0[k] + 3.0 * u * u * t * p1[k] + 3.0 * u * t * t * p2[k] + t.powi(3) * a1[k]
@@ -302,8 +307,9 @@ fn bezier(a0: V3, a1: V3, curva: [f64; 2], t: f64) -> V3 {
 /// 🟡 Cor e transparência são as do ponto médio de cada quad.
 fn desenhar_feixe(q: &mut Quadro, cam: &Camera, sim: &Sim, f: &Feixe, texturas: &HashMap<String, Imagem>) {
     let (a0, a1) = (sim.posicao(&f.att0), sim.posicao(&f.att1));
+    let (x0, x1) = (sim.eixo_x(&f.att0), sim.eixo_x(&f.att1));
     let n = f.segmentos;
-    let pontos: Vec<V3> = (0..=n).map(|i| bezier(a0, a1, f.curva, i as f64 / n as f64)).collect();
+    let pontos: Vec<V3> = (0..=n).map(|i| bezier(a0, a1, x0, x1, f.curva, i as f64 / n as f64)).collect();
     // Comprimento acumulado ao longo da curva, para o UV de Wrap e Static.
     let mut acumulado = vec![0.0; n + 1];
     for i in 0..n {
@@ -721,13 +727,23 @@ mod testes {
     #[test]
     fn bezier_com_curva_zero_e_reta() {
         let (a0, a1) = ([0.0, 1.5, -3.0], [0.0, 1.5, -8.0]);
+        let x = [1.0, 0.0, 0.0];
         for i in 0..=10 {
-            let p = bezier(a0, a1, [0.0, 0.0], i as f64 / 10.0);
+            let p = bezier(a0, a1, x, x, [0.0, 0.0], i as f64 / 10.0);
             assert!(len(cross(sub(p, a0), sub(a1, a0))) < 1e-9, "fora da reta em t={i}/10: {p:?}");
         }
         // Com curva, o ponto em t = 0.25 sai da reta (P1 empurra para +X e P2 para -X).
-        let p = bezier(a0, a1, [2.0, 2.0], 0.25);
+        let p = bezier(a0, a1, x, x, [2.0, 2.0], 0.25);
         assert!(len(cross(sub(p, a0), sub(a1, a0))) > 1.0, "curva reta em {p:?}");
+    }
+
+    #[test]
+    fn bezier_segue_o_eixo_x_girado() {
+        // Com X girado para +Y, P1 e P2 saem para cima: a curva passa acima da reta (y > 0).
+        let (a0, a1) = ([0.0; 3], [0.0, 0.0, -5.0]);
+        let y = [0.0, 1.0, 0.0];
+        let p = bezier(a0, a1, y, y, [2.0, 2.0], 0.25);
+        assert!(p[1] > 0.5, "não seguiu o eixo girado: {p:?}");
     }
 
     #[test]

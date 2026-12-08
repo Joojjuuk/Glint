@@ -26,6 +26,7 @@ use rbx_reflection_database::get_bundled;
 use crate::assets;
 use crate::esquema::{self, Tipo};
 use crate::formato::{Acao, Efeito, Objeto, Pai, Paleta};
+use crate::sim::{self, M3};
 use crate::valor::{self, Valor};
 
 /// Props que não passam pelo laço geral: Name vem do objeto e Position vem do `at (...)` do Attachment.
@@ -155,17 +156,21 @@ impl Gerador<'_> {
                 continue;
             };
             let mut b = InstanceBuilder::new(o.classe.as_str()).with_name(o.nome.as_str());
-            if let Pai::Ancora { pos, .. } = &o.pai {
+            if let Pai::Ancora { pos, rot, .. } = &o.pai {
                 let p = match pos.as_ref().and_then(|t| self.valor_de(&Tipo::Vector3, t, o.linha)) {
                     Some(Valor::V3(v)) => v,
                     _ => [0.0; 3],
+                };
+                let m = match rot.as_ref().and_then(|t| self.valor_de(&Tipo::Vector3, t, o.linha)) {
+                    Some(Valor::V3(r)) => matriz3(sim::giro(r)),
+                    _ => Matrix3::identity(),
                 };
                 let [x, y, z] = p.map(|c| c as f32);
                 // Part e Attachment gravam CFrame: é a propriedade que o rbx_xml serializa (Position de
                 // Attachment some do .rbxmx). Âncoras ficam na origem, então a posição é a do `at`.
                 match o.classe.as_str() {
                     "Part" | "Attachment" => {
-                        b = b.with_property("CFrame", CFrame::new(Vector3::new(x, y, z), Matrix3::identity()));
+                        b = b.with_property("CFrame", CFrame::new(Vector3::new(x, y, z), m));
                     }
                     _ => {}
                 }
@@ -244,18 +249,28 @@ impl Gerador<'_> {
         // Comentário antes do Parent, quando o pai pede explicação.
         let mut cabeca = "";
         let pai = match &o.pai {
-            Pai::Ancora { nome, pos } => {
+            Pai::Ancora { nome, pos, rot } => {
                 let p = match pos.as_ref().and_then(|t| self.valor_de(&Tipo::Vector3, t, o.linha)) {
                     Some(Valor::V3(v)) => v,
                     _ => [0.0; 3],
+                };
+                // Rotação só quando o `rot` existe: sem ele, a saída é a de antes.
+                let orient = match rot.as_ref().and_then(|t| self.valor_de(&Tipo::Vector3, t, o.linha)) {
+                    Some(Valor::V3(r)) => format!(" * {}", orientacao_luau(r)),
+                    _ => String::new(),
                 };
                 let ancora = format!("ctx[{}]", luau_str(nome));
                 match o.classe.as_str() {
                     "Part" => {
                         let [x, y, z] = p.map(num);
-                        s += &format!("    o.CFrame = {ancora}.CFrame * CFrame.new({x}, {y}, {z})\n");
+                        s += &format!("    o.CFrame = {ancora}.CFrame * CFrame.new({x}, {y}, {z}){orient}\n");
                         cabeca = "    -- a Part é do efeito, não do personagem: fica no Workspace\n";
                         "workspace".to_string()
+                    }
+                    "Attachment" if !orient.is_empty() => {
+                        let [x, y, z] = p.map(num);
+                        s += &format!("    o.CFrame = CFrame.new({x}, {y}, {z}){orient}\n");
+                        ancora
                     }
                     "Attachment" => {
                         s += &format!("    o.Position = {}\n", luau(&Valor::V3(p), &Tipo::Vector3));
@@ -583,6 +598,18 @@ fn luau(v: &Valor, tipo: &Tipo) -> String {
 
 /// Número em Luau: até 6 casas, sem zeros à direita e sem ruído de ponto flutuante
 /// (1.14 sai como `1.14`, não `1.1400000000000001`). `-0` vira `0`.
+/// `CFrame.fromOrientation` com os graus de `rot` convertidos para radianos.
+fn orientacao_luau(r: [f64; 3]) -> String {
+    let [x, y, z] = r.map(|a| format!("math.rad({})", num(a)));
+    format!("CFrame.fromOrientation({x}, {y}, {z})")
+}
+
+/// Matrix3 do rbx a partir da matriz por linhas: `x` é a primeira linha (R00, R01, R02), como o rbx_xml lê.
+fn matriz3(m: M3) -> Matrix3 {
+    let linha = |i: usize| Vector3::new(m[i][0] as f32, m[i][1] as f32, m[i][2] as f32);
+    Matrix3::new(linha(0), linha(1), linha(2))
+}
+
 fn num(x: f64) -> String {
     let s = format!("{x:.6}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
@@ -694,6 +721,44 @@ mod testes {
         // Tween 0.04 + 0.20 = 0.24; maior Lifetime = sparks 0.8; + 0.1 = 1.14, sem ruído.
         assert!(l.contains("local fim = maxMarca + 1.14\n"), "{l}");
         assert!(!l.contains("00000"), "ruído de ponto flutuante: {l}");
+    }
+
+    #[test]
+    fn attachment_com_rot_usa_from_orientation() {
+        let l = luau_de("effect x\nAttachment a on root at (1, 2, 3) rot (0, 0, 90)\nAttachment b on root at (1, 2, 3)");
+        assert!(l.contains("o.CFrame = CFrame.new(1, 2, 3) * CFrame.fromOrientation(math.rad(0), math.rad(0), math.rad(90))\n"), "{l}");
+        // Sem rot, Attachment segue com Position, igual a antes.
+        assert!(l.contains("o.Position = Vector3.new(1, 2, 3)\n"), "{l}");
+    }
+
+    #[test]
+    fn part_com_rot_compoe_com_a_ancora() {
+        let l = luau_de("effect x\nPart p on root at (0, 1, 0) rot (10, 20, 30) { Size = (1, 1, 1) }");
+        assert!(l.contains("o.CFrame = ctx[\"root\"].CFrame * CFrame.new(0, 1, 0) * CFrame.fromOrientation(math.rad(10), math.rad(20), math.rad(30))\n"), "{l}");
+    }
+
+    /// Lê o .rbxmx de volta e devolve o eixo X (RightVector) e a posição do Attachment `nome`.
+    fn eixo_x_do_rbxmx(fonte: &str, nome: &str) -> ([f32; 3], [f32; 3]) {
+        let e = formato::ler(fonte).expect("lê");
+        let bytes = gerar_rbxmx(&e, &HashMap::new(), "x.glint").expect("gera");
+        let dom = rbx_xml::from_reader_default(bytes.as_slice()).expect("lê rbxmx");
+        let att = dom.descendants().find(|i| i.name == nome && i.class == "Attachment").expect("attachment");
+        match att.properties.get(&"CFrame".into()) {
+            Some(rbx_dom_weak::types::Variant::CFrame(c)) => {
+                // RightVector é a primeira coluna: (R00, R10, R20), não a primeira linha.
+                let o = c.orientation;
+                let (x, p) = ([o.x.x, o.y.x, o.z.x], c.position);
+                (x, [p.x, p.y, p.z])
+            }
+            outro => panic!("CFrame esperado, veio {outro:?}"),
+        }
+    }
+
+    #[test]
+    fn rbxmx_rot_z90_leva_o_eixo_x_para_y() {
+        let (x, p) = eixo_x_do_rbxmx("effect x\nAttachment a on root at (1, 2, 3) rot (0, 0, 90)", "a");
+        assert!(x[0].abs() < 1e-6 && (x[1] - 1.0).abs() < 1e-6 && x[2].abs() < 1e-6, "eixo X {x:?}");
+        assert_eq!(p, [1.0, 2.0, 3.0]);
     }
 
     #[test]
