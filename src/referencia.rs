@@ -1,6 +1,8 @@
 //! Impressão digital de vídeo de referência (PLANO.md §8, passos 1 e 2). Só cálculo, sem E/S:
 //! quem lê o vídeo é o ffmpeg, chamado em main.rs, que entrega aqui os quadros RGB prontos.
 
+use std::f64::consts::PI;
+
 use serde_json::{json, Value};
 
 use crate::imagem::Imagem;
@@ -238,6 +240,148 @@ fn ler_quadro(q: &Value) -> Result<QuadroRef, String> {
     })
 }
 
+/// Evento de efeito numa curva de brilho. Tempos em segundos.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Evento {
+    pub inicio: f64,
+    pub pico: f64,
+    pub fim: f64,
+    /// Tempo, depois de `fim`, até a curva cair abaixo de 5% do máximo.
+    pub sobra: f64,
+}
+
+/// Fração do máximo que define o trecho de um evento.
+const LIMIAR_EVENTO: f64 = 0.20;
+/// Fração do máximo abaixo da qual a curva já acabou (para `sobra`).
+const LIMIAR_SOBRA: f64 = 0.05;
+/// Trechos separados por menos quadros abaixo do limiar que isso se juntam.
+const LACUNA_MAX: usize = 3;
+/// Lado da forma usada em `mudanca_forma` (igual ao de `normalizar`).
+const LADO: usize = 32;
+/// Giros de 15° cobrem 0..345°, tudo que a busca precisa.
+const GIROS: usize = 24;
+
+/// Eventos de uma curva de brilho por quadro. Sem máximo positivo, não há evento.
+pub fn eventos(curva: &[f64], fps: f64) -> Vec<Evento> {
+    let max = curva.iter().copied().fold(0.0, f64::max);
+    if max <= 0.0 {
+        return Vec::new();
+    }
+    let limiar = LIMIAR_EVENTO * max;
+    // Trechos (primeiro, último quadro) acima do limiar; os de lacuna curta viram um só.
+    let mut trechos: Vec<(usize, usize)> = Vec::new();
+    for (i, &v) in curva.iter().enumerate() {
+        if v <= limiar {
+            continue;
+        }
+        match trechos.last_mut() {
+            Some(ult) if i - ult.1 - 1 < LACUNA_MAX => ult.1 = i,
+            _ => trechos.push((i, i)),
+        }
+    }
+    let t = |i: usize| i as f64 / fps;
+    let corte = LIMIAR_SOBRA * max;
+    trechos
+        .into_iter()
+        .map(|(ini, fim)| {
+            let pico = (ini..=fim).max_by(|&a, &b| curva[a].total_cmp(&curva[b])).unwrap_or(ini);
+            // Se a curva nunca cai abaixo de 5% até o fim do vídeo, a sobra vai até o último quadro:
+            // é a única medida honesta disponível (o pedido não diz o que fazer nesse caso).
+            let ate_cair = (fim..curva.len()).find(|&j| curva[j] < corte).unwrap_or(curva.len() - 1);
+            Evento { inicio: t(ini), pico: t(pico), fim: t(fim), sobra: (ate_cair - fim) as f64 / fps }
+        })
+        .collect()
+}
+
+/// Diferença de cor CIE76 (distância euclidiana em L*a*b*, branco D65).
+pub fn delta_e(a: [u8; 3], b: [u8; 3]) -> f64 {
+    let (la, lb) = (lab(a), lab(b));
+    ((la[0] - lb[0]).powi(2) + (la[1] - lb[1]).powi(2) + (la[2] - lb[2]).powi(2)).sqrt()
+}
+
+/// sRGB → linear → XYZ (D65) → L*a*b*.
+fn lab(rgb: [u8; 3]) -> [f64; 3] {
+    let linear = |c: u8| {
+        let c = c as f64 / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let (r, g, b) = (linear(rgb[0]), linear(rgb[1]), linear(rgb[2]));
+    let x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b;
+    let y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
+    let z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b;
+    let f = |t: f64| {
+        const D: f64 = 6.0 / 29.0;
+        if t > D * D * D { t.cbrt() } else { t / (3.0 * D * D) + 4.0 / 29.0 }
+    };
+    let (fx, fy, fz) = (f(x / 0.95047), f(y), f(z / 1.08883));
+    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+}
+
+/// Cor média dos quadros, ponderada pelo brilho. Sem brilho nenhum, [0,0,0].
+pub fn cor_dominante(qs: &[QuadroRef]) -> [u8; 3] {
+    let peso: f64 = qs.iter().map(|q| q.brilho).sum();
+    if peso <= 0.0 {
+        return [0; 3];
+    }
+    let mut soma = [0f64; 3];
+    for q in qs {
+        for c in 0..3 {
+            soma[c] += q.cor[c] as f64 * q.brilho;
+        }
+    }
+    soma.map(|s| (s / peso).round() as u8)
+}
+
+/// Média, sobre pares seguidos de formas não vazias, da menor (1 - IoU) entre a forma A e a forma B
+/// girada em todos os múltiplos de 15° e renormalizada pela caixa. Mover, escalar, girar e
+/// clarear não contam. Menos de um par válido dá 0.
+pub fn mudanca_forma(formas: &[Vec<bool>]) -> f64 {
+    let vazia = |f: &[bool]| !f.iter().any(|&b| b);
+    let (mut soma, mut pares) = (0.0, 0usize);
+    for par in formas.windows(2) {
+        let (a, b) = (&par[0], &par[1]);
+        if vazia(a) || vazia(b) {
+            continue;
+        }
+        let menor = (0..GIROS)
+            .map(|k| um_menos_iou(a, &normalizar(&girar(b, k as f64 * PI / 12.0), LADO, LADO)))
+            .fold(f64::INFINITY, f64::min);
+        soma += menor;
+        pares += 1;
+    }
+    if pares == 0 { 0.0 } else { soma / pares as f64 }
+}
+
+/// Gira uma máscara LADO x LADO em torno do centro, por `theta` radianos. Vizinho mais próximo;
+/// pixel de origem fora da máscara vira falso.
+fn girar(m: &[bool], theta: f64) -> Vec<bool> {
+    let c = (LADO as f64 - 1.0) / 2.0;
+    let (s, co) = theta.sin_cos();
+    let mut saida = vec![false; LADO * LADO];
+    for y in 0..LADO {
+        for x in 0..LADO {
+            let (dx, dy) = (x as f64 - c, y as f64 - c);
+            // Origem = R(-theta) · (dx, dy).
+            let sx = (co * dx + s * dy + c).round();
+            let sy = (-s * dx + co * dy + c).round();
+            let lado = LADO as f64;
+            if (0.0..lado).contains(&sx) && (0.0..lado).contains(&sy) {
+                saida[y * LADO + x] = m[sy as usize * LADO + sx as usize];
+            }
+        }
+    }
+    saida
+}
+
+/// 1 - IoU entre duas máscaras de mesmo tamanho. Duas vazias dão 0.
+fn um_menos_iou(a: &[bool], b: &[bool]) -> f64 {
+    let (inter, uniao) = a
+        .iter()
+        .zip(b)
+        .fold((0u32, 0u32), |(i, u), (p, q)| (i + (*p && *q) as u32, u + (*p || *q) as u32));
+    if uniao == 0 { 0.0 } else { 1.0 - inter as f64 / uniao as f64 }
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -389,5 +533,133 @@ mod testes {
         let qs = [q(0.0, 0.01), q(0.5, 0.2), q(1.0, 0.05)];
         assert_eq!(resumo("x", &qs), "ref x: 3 quadros, pico de cobertura 20,0% em t=0,50 s");
         assert_eq!(resumo("x", &[]), "ref x: 0 quadros");
+    }
+
+    fn perto(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn eventos_dois_picos_viram_dois_eventos_com_tempos_certos() {
+        // fps 10: pico 1 nos quadros 4..=6, pico 2 nos quadros 24..=26.
+        let mut curva = vec![0.0; 40];
+        curva[4..=6].copy_from_slice(&[0.5, 1.0, 0.5]);
+        curva[24..=26].copy_from_slice(&[0.5, 0.8, 0.5]);
+        let ev = eventos(&curva, 10.0);
+        assert_eq!(ev.len(), 2, "{ev:?}");
+        assert!(perto(ev[0].inicio, 0.4) && perto(ev[0].pico, 0.5) && perto(ev[0].fim, 0.6), "{ev:?}");
+        assert!(perto(ev[1].inicio, 2.4) && perto(ev[1].pico, 2.5) && perto(ev[1].fim, 2.6), "{ev:?}");
+        // Sobra: a curva cai abaixo de 5% um quadro depois do fim (0,1 s).
+        assert!(perto(ev[0].sobra, 0.1) && perto(ev[1].sobra, 0.1), "{ev:?}");
+    }
+
+    #[test]
+    fn eventos_lacuna_de_2_quadros_junta_e_de_3_separa() {
+        // Picos com 2 quadros abaixo do limiar entre eles: um evento só.
+        let mut juntos = vec![0.0; 12];
+        juntos[4..=5].copy_from_slice(&[0.5, 1.0]);
+        juntos[8..=9].copy_from_slice(&[0.9, 0.5]);
+        let ev = eventos(&juntos, 10.0);
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        // Pico é o maior valor do trecho inteiro: o quadro 5 (1,0), não o 8 (0,9).
+        assert!(perto(ev[0].inicio, 0.4) && perto(ev[0].fim, 0.9) && perto(ev[0].pico, 0.5), "{ev:?}");
+
+        // Com 3 quadros abaixo do limiar, são dois.
+        let mut longe = vec![0.0; 13];
+        longe[4..=5].copy_from_slice(&[0.5, 1.0]);
+        longe[9..=10].copy_from_slice(&[1.0, 0.5]);
+        assert_eq!(eventos(&longe, 10.0).len(), 2);
+    }
+
+    #[test]
+    fn eventos_sobra_para_quando_a_curva_cai_abaixo_de_5_por_cento() {
+        // Máximo 1; fim em 0,3 (quadro 2); cai abaixo de 0,05 no quadro 4 -> sobra 0,2 s.
+        let ev = eventos(&[1.0, 0.5, 0.3, 0.1, 0.0], 10.0);
+        assert_eq!(ev.len(), 1);
+        assert!(perto(ev[0].fim, 0.2) && perto(ev[0].sobra, 0.2), "{ev:?}");
+    }
+
+    #[test]
+    fn eventos_sobra_vai_ate_o_fim_se_a_curva_nunca_cai() {
+        // Fim em 0,1 (quadro 1); a curva fica entre 5% e 20% até o último quadro (0,4 s):
+        // sobra = (4 - 1) / 10 = 0,3 s, não infinita nem nula.
+        let ev = eventos(&[1.0, 0.5, 0.1, 0.1, 0.1], 10.0);
+        assert_eq!(ev.len(), 1);
+        assert!(perto(ev[0].fim, 0.1) && perto(ev[0].sobra, 0.3), "{ev:?}");
+    }
+
+    #[test]
+    fn eventos_curva_zerada_nao_tem_evento() {
+        assert!(eventos(&[0.0; 10], 30.0).is_empty());
+        assert!(eventos(&[], 30.0).is_empty());
+    }
+
+    #[test]
+    fn delta_e_preto_branco_e_igual() {
+        assert!((delta_e([0, 0, 0], [255, 255, 255]) - 100.0).abs() < 0.5);
+        assert_eq!(delta_e([10, 200, 30], [10, 200, 30]), 0.0);
+    }
+
+    #[test]
+    fn cor_dominante_pondera_pelo_brilho() {
+        let q = |brilho: f64, cor: [u8; 3]| QuadroRef {
+            t: 0.0,
+            cobertura: 0.0,
+            brilho,
+            cor,
+            caixa: [0; 4],
+            forma: Vec::new(),
+        };
+        // Pesos 1 e 3: (0 * 1 + 100 * 3) / 4 = 75.
+        assert_eq!(cor_dominante(&[q(1.0, [0; 3]), q(3.0, [100; 3])]), [75; 3]);
+        assert_eq!(cor_dominante(&[q(0.0, [9; 3])]), [0; 3]);
+    }
+
+    /// Máscara LADO x LADO com retângulo x0..=x1, y0..=y1.
+    fn retangulo(x0: usize, x1: usize, y0: usize, y1: usize) -> Vec<bool> {
+        (0..LADO * LADO).map(|p| (x0..=x1).contains(&(p % LADO)) && (y0..=y1).contains(&(p / LADO))).collect()
+    }
+
+    /// Disco de raio `r` centrado no meio da máscara.
+    fn disco(r: f64) -> Vec<bool> {
+        let c = (LADO as f64 - 1.0) / 2.0;
+        (0..LADO * LADO)
+            .map(|p| {
+                let (dx, dy) = ((p % LADO) as f64 - c, (p / LADO) as f64 - c);
+                dx * dx + dy * dy <= r * r
+            })
+            .collect()
+    }
+
+    #[test]
+    fn mudanca_forma_desconta_mover_escalar_girar() {
+        // Retângulo 20x8 e o mesmo girado 90°: depois de normalizar pela caixa, ambos são o quadrado cheio.
+        let a = normalizar(&retangulo(6, 25, 12, 19), LADO, LADO);
+        let girado = retangulo(12, 19, 6, 25);
+        assert!(mudanca_forma(&[a.clone(), girado]) < 0.1);
+
+        // Quadrado 4x4 no canto e 20x20 no meio: mesma forma, outro tamanho e lugar.
+        let pequeno = normalizar(&retangulo(2, 5, 2, 5), LADO, LADO);
+        let grande = normalizar(&retangulo(10, 29, 10, 29), LADO, LADO);
+        assert!(mudanca_forma(&[pequeno, grande]) < 1e-9);
+    }
+
+    #[test]
+    fn mudanca_forma_disco_x_anel_e_grande() {
+        // Retângulo x círculo daria só ~0,21: normalizado pela caixa, o retângulo vira quadrado cheio
+        // e o disco cobre π/4 dele. Disco x anel são formas diferentes de verdade.
+        let disco_cheio = normalizar(&disco(10.0), LADO, LADO);
+        let anel: Vec<bool> = disco(10.0).iter().zip(disco(7.0)).map(|(&a, b)| a && !b).collect();
+        let m = mudanca_forma(&[disco_cheio, normalizar(&anel, LADO, LADO)]);
+        assert!(m > 0.3, "mudança {m}");
+    }
+
+    #[test]
+    fn mudanca_forma_ignora_pares_com_forma_vazia() {
+        let a = retangulo(2, 5, 2, 5);
+        let vazia = vec![false; LADO * LADO];
+        assert_eq!(mudanca_forma(&[a.clone()]), 0.0);
+        assert_eq!(mudanca_forma(&[a.clone(), vazia.clone()]), 0.0);
+        assert_eq!(mudanca_forma(&[vazia, a]), 0.0);
     }
 }
