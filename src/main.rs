@@ -34,6 +34,7 @@ const USO: &str = "uso: glint check <arquivo>
      glint ref list
      glint ref show <nome>
      glint export <efeito.glint> --luau <saida.luau>
+     glint export <efeito.glint> --rbxmx <saida.rbxmx>
      glint mcp                         (servidor MCP por stdio)
      glint criacao receita <tipo> [--style <estilo>]
      glint criacao principio <id>
@@ -84,6 +85,7 @@ fn main() {
         ["assets", "ligar", resto @ ..] => ligar_asset(resto),
         ["ref", resto @ ..] => ref_cmd(resto),
         ["export", arq, "--luau", saida] => exportar_luau(arq, saida),
+        ["export", arq, "--rbxmx", saida] => exportar_rbxmx(arq, saida),
         ["run", resto @ ..] => rodar(resto),
         ["mcp"] => mcp::servir(),
         _ => {
@@ -779,8 +781,23 @@ fn decodificar(video: &str, trecho: Option<(f64, f64)>) -> Result<Vec<Vec<u8>>, 
 }
 
 /// `glint export <efeito.glint> --luau <saida.luau>`: check, confere o id de cada textura e grava o ModuleScript.
-/// 0 = gravado, 1 = erro no .glint ou textura sem id, 2 = arquivo ilegível ou não gravável.
 fn exportar_luau(arquivo: &str, saida: &str) -> i32 {
+    gravar_export(arquivo, saida, "luau", |e, ids, arq| exportar::gerar(e, ids, arq).map(String::into_bytes))
+}
+
+/// `glint export <efeito.glint> --rbxmx <saida.rbxmx>`: mesmas checagens do --luau, grava o modelo XML.
+fn exportar_rbxmx(arquivo: &str, saida: &str) -> i32 {
+    gravar_export(arquivo, saida, "rbxmx", exportar::gerar_rbxmx)
+}
+
+/// Check, id de textura, gerar e gravar. `rotulo` vai na saída de sucesso.
+/// 0 = gravado, 1 = erro no .glint ou textura sem id, 2 = arquivo ilegível ou não gravável.
+fn gravar_export(
+    arquivo: &str,
+    saida: &str,
+    rotulo: &str,
+    gerar: fn(&formato::Efeito, &HashMap<String, String>, &str) -> Result<Vec<u8>, Vec<(usize, String)>>,
+) -> i32 {
     let fonte = match std::fs::read_to_string(arquivo) {
         Ok(f) => f,
         Err(e) => {
@@ -801,7 +818,7 @@ fn exportar_luau(arquivo: &str, saida: &str) -> i32 {
     };
     let pasta = Path::new(arquivo).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let ids = assets::ler(pasta);
-    let luau = match exportar::gerar(&efeito, &ids, arquivo) {
+    let bytes = match gerar(&efeito, &ids, arquivo) {
         Ok(t) => t,
         Err(erros) => {
             for (linha, msg) in erros {
@@ -810,11 +827,11 @@ fn exportar_luau(arquivo: &str, saida: &str) -> i32 {
             return 1;
         }
     };
-    if let Err(e) = std::fs::write(saida, luau) {
+    if let Err(e) = std::fs::write(saida, bytes) {
         eprintln!("glint: não consegui gravar {saida}: {e}");
         return 2;
     }
-    println!("luau: {saida}");
+    println!("{rotulo}: {saida}");
     0
 }
 

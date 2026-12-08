@@ -1,3 +1,5 @@
+use rbx_dom_weak::types::Variant;
+use rbx_dom_weak::{Instance, WeakDom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -667,6 +669,135 @@ fn tex_importar_quadros_a_mais_sai_2() {
     let o = glint(&args);
     assert_eq!(codigo(&o), 2, "{}", stdout(&o));
     assert!(!String::from_utf8_lossy(&o.stderr).is_empty());
+    assert!(!saida.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Slash numa pasta temporária, com as três texturas ligadas a ids (`assets ligar`), como o --luau.
+fn slash_com_ids(dir: &Path) -> PathBuf {
+    let caminho = copia_do_slash(dir, "slash_rbx");
+    for (tex, id) in [("corte", "1001"), ("vento", "1002"), ("spec", "1003")] {
+        let o = glint(&["assets", "ligar", texto(&caminho), tex, id]);
+        assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    }
+    caminho
+}
+
+/// Lê o .rbxmx de volta com o rbx_xml (o mesmo leitor que o teste usa para conferir a ida e volta).
+fn le_rbxmx(p: &Path) -> WeakDom {
+    let f = std::fs::File::open(p).expect("o export gravou o .rbxmx");
+    rbx_xml::from_reader_default(f).expect("o .rbxmx lê de volta")
+}
+
+/// Valor de uma prop da instância (o banco indexa por Ustr).
+fn prop<'a>(i: &'a Instance, nome: &str) -> Option<&'a Variant> {
+    i.properties.get(&rbx_dom_weak::ustr(nome))
+}
+
+/// Instância pela classe e pelo nome, em qualquer nível do arquivo.
+fn acha<'a>(dom: &'a WeakDom, classe: &str, nome: &str) -> &'a Instance {
+    dom.descendants()
+        .find(|i| i.class.as_str() == classe && i.name == nome)
+        .unwrap_or_else(|| panic!("falta {classe} `{nome}` no .rbxmx"))
+}
+
+#[test]
+fn export_rbxmx_slash_volta_com_emissor_luz_e_modulo() {
+    let dir = pasta_temp("rbxmx-slash");
+    let glint_arq = slash_com_ids(&dir);
+    let saida = dir.join("slash.rbxmx");
+    let o = glint(&["export", texto(&glint_arq), "--rbxmx", texto(&saida)]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+
+    let dom = le_rbxmx(&saida);
+    let core = acha(&dom, "ParticleEmitter", "core");
+    assert_eq!(prop(core, "Rate"), Some(&Variant::Float32(0.0)));
+    let Some(Variant::NumberRange(vida)) = prop(core, "Lifetime") else {
+        panic!("Lifetime do core não é NumberRange: {:?}", prop(core, "Lifetime"));
+    };
+    assert!((vida.min - 0.25).abs() < 1e-6 && (vida.max - 0.3).abs() < 1e-6, "{vida:?}");
+
+    let flash = acha(&dom, "PointLight", "flash");
+    assert_eq!(prop(flash, "Range"), Some(&Variant::Float32(10.0)));
+    // Color3 (azul.2 = #7FD4FF) e Enum lidos de volta com o tipo do banco.
+    let Some(Variant::Color3(cor)) = prop(flash, "Color") else {
+        panic!("Color do flash não é Color3: {:?}", prop(flash, "Color"));
+    };
+    assert!((cor.r - 127.0 / 255.0).abs() < 1e-3 && (cor.g - 212.0 / 255.0).abs() < 1e-3 && cor.b > 0.99, "{cor:?}");
+    let orient = rbx_reflection_database::get_bundled()
+        .enums
+        .get("ParticleOrientation")
+        .and_then(|e| e.items.get("VelocityPerpendicular"))
+        .copied()
+        .expect("item do banco");
+    assert_eq!(prop(core, "Orientation"), Some(&Variant::Enum(rbx_dom_weak::types::Enum::from_u32(orient))));
+
+    // Attachment `centro` grava CFrame com o `at (0, 1.5, -3)`: Position não sobrevive ao .rbxmx.
+    let centro = acha(&dom, "Attachment", "centro");
+    let Some(Variant::CFrame(cf)) = prop(centro, "CFrame") else {
+        panic!("CFrame do centro não é CFrame: {:?}", prop(centro, "CFrame"));
+    };
+    let p = cf.position;
+    assert!(p.x.abs() < 1e-6 && (p.y - 1.5).abs() < 1e-6 && (p.z + 3.0).abs() < 1e-6, "{p:?}");
+
+    let modulo = acha(&dom, "ModuleScript", "Efeito");
+    let Some(Variant::String(fonte)) = prop(modulo, "Source") else {
+        panic!("Source do Efeito não é texto");
+    };
+    assert!(fonte.contains("function M.play"), "{fonte}");
+
+    // Âncora usada pelo efeito (root, onde está o centro): Part invisível e ancorada, dentro de Modelo.
+    let ancora = acha(&dom, "Part", "Ancora_root");
+    assert_eq!(prop(ancora, "Transparency"), Some(&Variant::Float32(1.0)));
+    assert_eq!(prop(ancora, "Anchored"), Some(&Variant::Bool(true)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_rbxmx_marco2_beam_aponta_para_o_attachment_mao() {
+    let dir = pasta_temp("rbxmx-marco2");
+    let saida = dir.join("marco2.rbxmx");
+    let o = glint(&["export", texto(&do_repo("exemplos/marco2.glint")), "--rbxmx", texto(&saida)]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+
+    let dom = le_rbxmx(&saida);
+    let feixe = acha(&dom, "Beam", "feixe");
+    let Some(Variant::Ref(a0)) = prop(feixe, "Attachment0") else {
+        panic!("Attachment0 do feixe não é Ref: {:?}", prop(feixe, "Attachment0"));
+    };
+    let alvo = dom.get_by_ref(*a0).expect("a Ref aponta para uma instância do arquivo");
+    assert_eq!((alvo.class.as_str(), alvo.name.as_str()), ("Attachment", "mao"));
+
+    // ColorSequence [0:#FFFFFF, 1:#7FD4FF] lida de volta: dois pontos, o último com o azul certo.
+    let Some(Variant::ColorSequence(cs)) = prop(feixe, "Color") else {
+        panic!("Color do feixe não é ColorSequence: {:?}", prop(feixe, "Color"));
+    };
+    assert_eq!(cs.keypoints.len(), 2);
+    let fim = cs.keypoints[1].color;
+    assert!((cs.keypoints[1].time - 1.0).abs() < 1e-6, "{:?}", cs.keypoints[1].time);
+    assert!((fim.r - 127.0 / 255.0).abs() < 1e-3 && (fim.g - 212.0 / 255.0).abs() < 1e-3, "{fim:?}");
+
+    // Part `centro` no `at (0, 1.5, -3)` como CFrame, como o Attachment.
+    let centro = acha(&dom, "Part", "centro");
+    let Some(Variant::CFrame(cf)) = prop(centro, "CFrame") else {
+        panic!("CFrame da Part não é CFrame: {:?}", prop(centro, "CFrame"));
+    };
+    assert!((cf.position.y - 1.5).abs() < 1e-6 && (cf.position.z + 3.0).abs() < 1e-6, "{:?}", cf.position);
+
+    // Efeito de tela fica na pasta Camera, dentro de Modelo.
+    acha(&dom, "Folder", "Camera");
+    acha(&dom, "ColorCorrectionEffect", "cor");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_rbxmx_textura_sem_id_sai_1_e_nao_grava() {
+    let dir = pasta_temp("rbxmx-sem-id");
+    let glint_arq = copia_do_slash(&dir, "sem_id");
+    let saida = dir.join("sem_id.rbxmx");
+    let o = glint(&["export", texto(&glint_arq), "--rbxmx", texto(&saida)]);
+    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+    assert!(stdout(&o).contains("textura `corte` sem id: rode glint assets ligar"), "{}", stdout(&o));
     assert!(!saida.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

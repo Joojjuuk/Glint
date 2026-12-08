@@ -2,15 +2,25 @@
 //! linha do tempo por marca (`task.delay` + `TweenService`) e limpa tudo no fim. Não depende de
 //! jogo nem de plugin.
 //!
-//! DÍVIDA: o padrão de cada propriedade sai do `Debug` de `Variant` do banco. `rbx_types` não é
-//! dependência direta (Cargo.toml está fora desta tarefa), então o tipo não é nomeado. Lemos só
-//! números e `true`/`false` desse texto, pulando os nomes. Se o banco mudar a ordem dos campos do
-//! `Debug`, os testes `padrao_*` quebram. Trocar por acesso tipado pede `rbx_types` no Cargo.toml.
+//! DÍVIDA: só `padrao` ainda lê o `Debug` de `Variant` do banco (valor padrão de cada prop). Lemos
+//! só números e `true`/`false` desse texto, pulando os nomes. Se o banco mudar a ordem dos campos
+//! do `Debug`, os testes `ausente_usa_padrao_do_banco` e os de timeline quebram. O resto usa
+//! `Variant` tipado (`variante`, via `rbx_dom_weak::types`).
+//!
+//! `gerar_rbxmx` (PLANO §9) é o mesmo Luau no `Source` de um ModuleScript `Efeito`, dentro de um
+//! Folder com o nome do efeito, mais o Folder `Modelo` com as Parts de âncora e os objetos já
+//! montados. As props saem do mesmo `valor_de` e viram `Variant` do tipo exato do banco.
 //!
 //! `com_paleta` é cópia de `sim::com_paleta` (privada lá).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
+use rbx_dom_weak::types::{
+    CFrame, Color3, ColorSequence, ColorSequenceKeypoint, Content, ContentId, Enum, Matrix3,
+    NumberRange, NumberSequence, NumberSequenceKeypoint, Ref, Variant, VariantType, Vector2, Vector3,
+};
+use rbx_dom_weak::{InstanceBuilder, WeakDom};
+use rbx_reflection::DataType;
 use rbx_reflection_database::get_bundled;
 
 use crate::assets;
@@ -48,6 +58,37 @@ pub fn gerar(
     ))
 }
 
+/// Parts, depois Attachments, depois o resto: cada objeto só aponta para quem já foi criado
+/// (Attachment `in` Part, Beam/Trail/SpecialMesh/Decal/PointLight para Attachment ou Part).
+fn ordem_de(objetos: &[Objeto]) -> Vec<&Objeto> {
+    let mut ordem: Vec<&Objeto> = objetos.iter().collect();
+    ordem.sort_by_key(|o| match o.classe.as_str() {
+        "Part" => 0,
+        "Attachment" => 1,
+        _ => 2,
+    });
+    ordem
+}
+
+/// Gera o .rbxmx (XML do banco de Roblox, abre no Studio por Inserir do arquivo). Mesmos erros de
+/// `gerar`; o Source é exatamente o texto de `gerar`.
+pub fn gerar_rbxmx(
+    efeito: &Efeito,
+    ids: &HashMap<String, String>,
+    arquivo: &str,
+) -> Result<Vec<u8>, Vec<(usize, String)>> {
+    let luau = gerar(efeito, ids, arquivo)?;
+    let mut g = Gerador { efeito, ids, erros: Vec::new() };
+    let (dom, pasta) = g.arvore(&luau);
+    if !g.erros.is_empty() {
+        return Err(g.erros);
+    }
+    let mut saida = Vec::new();
+    rbx_xml::to_writer_default(&mut saida, &dom, &[pasta])
+        .map_err(|e| vec![(0, format!("não consegui montar o .rbxmx: {e}"))])?;
+    Ok(saida)
+}
+
 struct Gerador<'a> {
     efeito: &'a Efeito,
     ids: &'a HashMap<String, String>,
@@ -55,18 +96,134 @@ struct Gerador<'a> {
 }
 
 impl Gerador<'_> {
+    /// Árvore do .rbxmx. Devolve o DOM e a pasta do efeito (o único item de topo).
+    /// Passo 1 cria tudo com as props por valor; passo 2 liga as Refs, porque o alvo pode vir depois.
+    fn arvore(&mut self, luau: &str) -> (WeakDom, Ref) {
+        let efeito = self.efeito;
+        let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
+        let raiz = dom.root_ref();
+        let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name(efeito.nome.as_str()));
+        let script = InstanceBuilder::new("ModuleScript")
+            .with_name("Efeito")
+            .with_property("Source", luau.to_string());
+        dom.insert(pasta, script);
+        let modelo = dom.insert(pasta, InstanceBuilder::new("Folder").with_name("Modelo"));
+
+        // Efeito de tela (on camera) não usa âncora: vai para a pasta Camera.
+        let eh_camera = |o: &Objeto| {
+            !matches!(o.classe.as_str(), "Part" | "Attachment")
+                && matches!(&o.pai, Pai::Ancora { nome, .. } if nome == "camera")
+        };
+        let nomes: BTreeSet<&str> = efeito
+            .objetos
+            .iter()
+            .filter(|o| !eh_camera(o))
+            .filter_map(|o| match &o.pai {
+                Pai::Ancora { nome, .. } => Some(nome.as_str()),
+                Pai::Objeto(_) => None,
+            })
+            .collect();
+        let mut ancoras: HashMap<&str, Ref> = HashMap::new();
+        for nome in nomes {
+            let b = InstanceBuilder::new("Part")
+                .with_name(format!("Ancora_{nome}"))
+                .with_property("Anchored", true)
+                .with_property("CanCollide", false)
+                .with_property("Transparency", 1f32)
+                .with_property("Size", Vector3::new(1., 1., 1.));
+            ancoras.insert(nome, dom.insert(modelo, b));
+        }
+        let camera = efeito
+            .objetos
+            .iter()
+            .any(eh_camera)
+            .then(|| dom.insert(modelo, InstanceBuilder::new("Folder").with_name("Camera")));
+
+        let mut refs: HashMap<&str, Ref> = HashMap::new();
+        let mut criados: Vec<(&Objeto, Ref)> = Vec::new();
+        for o in ordem_de(&efeito.objetos) {
+            let pai = match &o.pai {
+                Pai::Ancora { nome, .. } => match (o.classe.as_str(), camera) {
+                    ("Part", _) => Some(modelo),
+                    (_, Some(c)) if eh_camera(o) => Some(c),
+                    _ => ancoras.get(nome.as_str()).copied(),
+                },
+                Pai::Objeto(n) => refs.get(n.as_str()).copied(),
+            };
+            let Some(pai) = pai else {
+                self.erros.push((o.linha, format!("pai de `{}` não existe no modelo", o.nome)));
+                continue;
+            };
+            let mut b = InstanceBuilder::new(o.classe.as_str()).with_name(o.nome.as_str());
+            if let Pai::Ancora { pos, .. } = &o.pai {
+                let p = match pos.as_ref().and_then(|t| self.valor_de(&Tipo::Vector3, t, o.linha)) {
+                    Some(Valor::V3(v)) => v,
+                    _ => [0.0; 3],
+                };
+                let [x, y, z] = p.map(|c| c as f32);
+                // Part e Attachment gravam CFrame: é a propriedade que o rbx_xml serializa (Position de
+                // Attachment some do .rbxmx). Âncoras ficam na origem, então a posição é a do `at`.
+                match o.classe.as_str() {
+                    "Part" | "Attachment" => {
+                        b = b.with_property("CFrame", CFrame::new(Vector3::new(x, y, z), Matrix3::identity()));
+                    }
+                    _ => {}
+                }
+            }
+            for p in o.props.iter().filter(|p| !A_PARTE.contains(&p.nome.as_str()) && !e_referencia(&o.classe, &p.nome)) {
+                let Some(prop) = esquema::prop(&o.classe, &p.nome) else {
+                    continue;
+                };
+                let Some(v) = self.valor_de(&prop.tipo, &p.valor, p.linha) else {
+                    continue;
+                };
+                match variante(&o.classe, &p.nome, &v) {
+                    Some(x) => b = b.with_property(p.nome.as_str(), x),
+                    None => self.erros.push((p.linha, format!("{} não tem conversão para o tipo do banco", p.nome))),
+                }
+            }
+            // Mesmas travas de `objeto`, depois das props do .glint.
+            if o.classe == "Part" {
+                b = b
+                    .with_property("Anchored", true)
+                    .with_property("CanCollide", false)
+                    .with_property("CanQuery", false)
+                    .with_property("CanTouch", false);
+            }
+            let r = dom.insert(pai, b);
+            refs.insert(o.nome.as_str(), r);
+            criados.push((o, r));
+        }
+
+        // Passo 2: Refs. Beam/Trail/Highlight apontam para o objeto declarado; Highlight sem Adornee
+        // aponta para a própria âncora (o alvo), como no Luau.
+        for (o, r) in criados {
+            let mut ligar: Vec<(&str, Ref)> = Vec::new();
+            for p in o.props.iter().filter(|p| e_referencia(&o.classe, &p.nome)) {
+                match refs.get(p.valor.trim()) {
+                    Some(alvo) => ligar.push((p.nome.as_str(), *alvo)),
+                    None => self.erros.push((p.linha, format!("`{}` não é um objeto do efeito", p.valor.trim()))),
+                }
+            }
+            let sem_adornee = !o.props.iter().any(|p| p.nome == "Adornee");
+            if let Pai::Ancora { nome, .. } = &o.pai {
+                if o.classe == "Highlight" && sem_adornee {
+                    if let Some(a) = ancoras.get(nome.as_str()) {
+                        ligar.push(("Adornee", *a));
+                    }
+                }
+            }
+            for (nome, alvo) in ligar {
+                dom.get_by_ref_mut(r).expect("criado no passo 1").properties.insert(nome.into(), Variant::Ref(alvo));
+            }
+        }
+        (dom, pasta)
+    }
+
     fn corpo(&mut self) -> String {
         let efeito = self.efeito;
         let mut s = String::from(INICIO);
-        // Parts, depois Attachments, depois o resto: cada objeto só aponta para quem já foi criado
-        // (Attachment `in` Part, Beam/Trail/SpecialMesh/Decal/PointLight para Attachment ou Part).
-        let mut ordem: Vec<&Objeto> = efeito.objetos.iter().collect();
-        ordem.sort_by_key(|o| match o.classe.as_str() {
-            "Part" => 0,
-            "Attachment" => 1,
-            _ => 2,
-        });
-        for o in ordem {
+        for o in ordem_de(&efeito.objetos) {
             s += &self.objeto(o);
         }
         let (linhas, fim) = self.linha_do_tempo();
@@ -334,6 +491,63 @@ fn rgb(x: f64) -> u8 {
 fn tipo_da_prop(e: &Efeito, obj: &str, prop: &str) -> Tipo {
     let o = e.objetos.iter().find(|o| o.nome == obj).expect("objeto checado pelo check");
     esquema::prop(&o.classe, prop).expect("prop checada pelo check").tipo
+}
+
+/// `Valor` como `Variant` do tipo que o banco declara para `classe.prop` (Float32 e Float64 são
+/// tipos diferentes no Studio, então o tipo vem do banco, não do `Tipo` do Glint). None = sem conversão.
+fn variante(classe: &str, prop: &str, v: &Valor) -> Option<Variant> {
+    let db = get_bundled();
+    let mut atual = db.classes.get(classe);
+    let tipo = loop {
+        let c = atual?;
+        if let Some(p) = c.properties.get(prop) {
+            break &p.data_type;
+        }
+        atual = c.superclass.and_then(|s| db.classes.get(s));
+    };
+    Some(match (tipo, v) {
+        (DataType::Enum(nome), Valor::Enum(item)) => {
+            let e = db.enums.get(*nome)?;
+            Variant::Enum(Enum::from_u32(*e.items.get(item.as_str())?))
+        }
+        (DataType::Value(vt), v) => match (vt, v) {
+            (VariantType::Float32, Valor::Num(n)) => Variant::Float32(*n as f32),
+            (VariantType::Float64, Valor::Num(n)) => Variant::Float64(*n),
+            (VariantType::Int32, Valor::Num(n)) => Variant::Int32(*n as i32),
+            (VariantType::Int64, Valor::Num(n)) => Variant::Int64(*n as i64),
+            (VariantType::Bool, Valor::Bool(b)) => Variant::Bool(*b),
+            (VariantType::String, Valor::Texto(s)) => Variant::String(s.clone()),
+            (VariantType::ContentId, Valor::Texto(s)) => Variant::ContentId(ContentId::from(s.as_str())),
+            (VariantType::Content, Valor::Texto(s)) => Variant::Content(Content::from(s.as_str())),
+            (VariantType::Color3, Valor::Cor(c)) => Variant::Color3(cor_do_banco(*c)),
+            (VariantType::Vector3, Valor::V3([x, y, z])) => {
+                Variant::Vector3(Vector3::new(*x as f32, *y as f32, *z as f32))
+            }
+            (VariantType::Vector2, Valor::V2([x, y])) => Variant::Vector2(Vector2::new(*x as f32, *y as f32)),
+            (VariantType::NumberRange, Valor::Faixa(a, b)) => {
+                Variant::NumberRange(NumberRange::new(*a as f32, *b as f32))
+            }
+            (VariantType::NumberSequence, Valor::SeqNum(p)) => Variant::NumberSequence(NumberSequence {
+                keypoints: p
+                    .iter()
+                    .map(|[t, val, e]| NumberSequenceKeypoint::new(*t as f32, *val as f32, *e as f32))
+                    .collect(),
+            }),
+            (VariantType::ColorSequence, Valor::SeqCor(p)) => Variant::ColorSequence(ColorSequence {
+                keypoints: p
+                    .iter()
+                    .map(|(t, c)| ColorSequenceKeypoint::new(*t as f32, cor_do_banco(*c)))
+                    .collect(),
+            }),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// Cor 0..255 do .glint para o Color3 do banco (0..1).
+fn cor_do_banco([r, g, b]: [u8; 3]) -> Color3 {
+    Color3::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
 }
 
 /// Texto de um valor já lido, como expressão Luau.
