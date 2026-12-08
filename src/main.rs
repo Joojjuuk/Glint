@@ -1,4 +1,5 @@
 mod check;
+mod desenho;
 mod esquema;
 mod formato;
 mod imagem;
