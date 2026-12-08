@@ -22,7 +22,8 @@ use crate::valor::{self, Valor};
 const A_PARTE: [&str; 2] = ["Name", "Position"];
 
 /// Início de `M.play`: marcas, tabelas de objetos e fios, e o `handle` com `stop`.
-const INICIO: &str = "  local marcas = ctx.marks or {0}\n  local O = {}\n  local atts = {}\n  local fios = {}\n  local handle = {\n    stop = function(self)\n      for _, f in ipairs(fios) do pcall(task.cancel, f) end\n      for _, a in ipairs(atts) do a:Destroy() end\n    end,\n  }\n";
+/// `criados` guarda tudo que o efeito instancia (Parts e efeitos de tela também sobrevivem ao personagem).
+const INICIO: &str = "  local marcas = ctx.marks or {0}\n  local O = {}\n  local criados = {}\n  local fios = {}\n  local handle = {\n    stop = function(self)\n      for _, f in ipairs(fios) do pcall(task.cancel, f) end\n      for _, a in ipairs(criados) do a:Destroy() end\n    end,\n  }\n";
 
 /// Gera o ModuleScript. `ids` é o mapa de `assets.txt`; `arquivo` vai no cabeçalho.
 /// Erros são (linha, mensagem), por exemplo textura sem id.
@@ -57,11 +58,15 @@ impl Gerador<'_> {
     fn corpo(&mut self) -> String {
         let efeito = self.efeito;
         let mut s = String::from(INICIO);
-        // Attachments antes: os demais objetos apontam para eles em Parent.
-        for o in efeito.objetos.iter().filter(|o| o.classe == "Attachment") {
-            s += &self.objeto(o);
-        }
-        for o in efeito.objetos.iter().filter(|o| o.classe != "Attachment") {
+        // Parts, depois Attachments, depois o resto: cada objeto só aponta para quem já foi criado
+        // (Attachment `in` Part, Beam/Trail/SpecialMesh/Decal/PointLight para Attachment ou Part).
+        let mut ordem: Vec<&Objeto> = efeito.objetos.iter().collect();
+        ordem.sort_by_key(|o| match o.classe.as_str() {
+            "Part" => 0,
+            "Attachment" => 1,
+            _ => 2,
+        });
+        for o in ordem {
             s += &self.objeto(o);
         }
         let (linhas, fim) = self.linha_do_tempo();
@@ -71,21 +76,40 @@ impl Gerador<'_> {
         s
     }
 
-    /// Cria um objeto: props (com padrão do banco quando faltam) e, por último, Parent.
+    /// Cria um objeto: posição (Attachment ou Part), props (com padrão do banco quando faltam),
+    /// referências, e por último Parent. Tudo vai para `criados`, para a limpeza.
     fn objeto(&mut self, o: &Objeto) -> String {
         let mut s = format!(
             "  do\n    local o = Instance.new({})\n    o.Name = {}\n",
             luau_str(&o.classe),
             luau_str(&o.nome)
         );
+        // Comentário antes do Parent, quando o pai pede explicação.
+        let mut cabeca = "";
         let pai = match &o.pai {
             Pai::Ancora { nome, pos } => {
-                let p = pos
-                    .as_ref()
-                    .and_then(|t| self.valor_de(&Tipo::Vector3, t, o.linha))
-                    .unwrap_or(Valor::V3([0.0; 3]));
-                s += &format!("    o.Position = {}\n", luau(&p, &Tipo::Vector3));
-                format!("ctx[{}]", luau_str(nome))
+                let p = match pos.as_ref().and_then(|t| self.valor_de(&Tipo::Vector3, t, o.linha)) {
+                    Some(Valor::V3(v)) => v,
+                    _ => [0.0; 3],
+                };
+                let ancora = format!("ctx[{}]", luau_str(nome));
+                match o.classe.as_str() {
+                    "Part" => {
+                        let [x, y, z] = p.map(num);
+                        s += &format!("    o.CFrame = {ancora}.CFrame * CFrame.new({x}, {y}, {z})\n");
+                        cabeca = "    -- a Part é do efeito, não do personagem: fica no Workspace\n";
+                        "workspace".to_string()
+                    }
+                    "Attachment" => {
+                        s += &format!("    o.Position = {}\n", luau(&Valor::V3(p), &Tipo::Vector3));
+                        ancora
+                    }
+                    _ if nome == "camera" => {
+                        cabeca = "    -- efeito de tela: só existe no cliente\n";
+                        "workspace.CurrentCamera".to_string()
+                    }
+                    _ => ancora,
+                }
             }
             Pai::Objeto(nome) => format!("O[{}]", luau_str(nome)),
         };
@@ -98,11 +122,21 @@ impl Gerador<'_> {
                 s += &format!("    o.{nome} = {}\n", luau(&v, &tipo));
             }
         }
-        s += &format!("    o.Parent = {pai}\n    O[{}] = o\n", luau_str(&o.nome));
-        if o.classe == "Attachment" {
-            s += "    atts[#atts + 1] = o\n";
+        // Part do efeito: não colide, não é alvo de raio e não cai. Vem depois das props do .glint.
+        if o.classe == "Part" {
+            s += "    o.Anchored = true\n    o.CanCollide = false\n    o.CanQuery = false\n    o.CanTouch = false\n";
         }
-        s += "  end\n";
+        for p in o.props.iter().filter(|p| e_referencia(&o.classe, &p.nome)) {
+            s += &format!("    o.{} = O[{}]\n", p.nome, luau_str(p.valor.trim()));
+        }
+        // Highlight sem Adornee grava aponta para a própria âncora (o alvo).
+        let sem_adornee = !o.props.iter().any(|p| p.nome == "Adornee");
+        if o.classe == "Highlight" && sem_adornee && matches!(o.pai, Pai::Ancora { .. }) {
+            s += &format!("    o.Adornee = {pai}\n");
+        }
+        s += cabeca;
+        s += &format!("    o.Parent = {pai}\n    O[{}] = o\n", luau_str(&o.nome));
+        s += "    criados[#criados + 1] = o\n  end\n";
         s
     }
 
@@ -205,6 +239,12 @@ impl Gerador<'_> {
             }
         }
     }
+}
+
+/// Props de referência a objeto (tipo Ref do banco, fora do laço geral): viram `O["nome"]`.
+/// Mesmas do check (`classe_ref`), que é privada lá.
+fn e_referencia(classe: &str, prop: &str) -> bool {
+    matches!((classe, prop), ("Beam" | "Trail", "Attachment0" | "Attachment1") | ("Highlight", "Adornee"))
 }
 
 /// Props a escrever na classe, subindo pela cadeia de superclasses (sem repetir nome). Cada nível
@@ -440,6 +480,46 @@ mod testes {
         // Tween 0.04 + 0.20 = 0.24; maior Lifetime = sparks 0.8; + 0.1 = 1.14, sem ruído.
         assert!(l.contains("local fim = maxMarca + 1.14\n"), "{l}");
         assert!(!l.contains("00000"), "ruído de ponto flutuante: {l}");
+    }
+
+    #[test]
+    fn marco2_pais_e_referencias() {
+        let l = luau_de(include_str!("../exemplos/marco2.glint"));
+        // Part: CFrame a partir da âncora, no Workspace, e as travas do efeito.
+        assert!(l.contains("o.CFrame = ctx[\"root\"].CFrame * CFrame.new(0, 1.5, -3)\n"), "{l}");
+        assert!(l.contains("o.CanQuery = false\n"), "{l}");
+        // Attachment em âncora usa Position e Parent da âncora; Attachment em Part usa a Part.
+        assert!(l.contains("o.Parent = ctx[\"hand\"]\n"), "{l}");
+        assert!(l.contains("o.Parent = ctx[\"weapon.tip\"]\n"), "{l}");
+        // SpecialMesh e Decal ficam na Part; Beam e Trail apontam para os Attachments criados.
+        assert!(l.contains("o.Parent = O[\"centro\"]\n"), "{l}");
+        assert!(l.contains("o.Attachment0 = O[\"mao\"]\n"), "{l}");
+        assert!(l.contains("o.Attachment1 = O[\"ponta\"]\n"), "{l}");
+        assert!(l.contains("o.Parent = O[\"ponta\"]\n"), "{l}");
+        // Highlight aponta Adornee e Parent para o alvo; efeitos de tela vão para a câmera.
+        assert!(l.contains("o.Adornee = ctx[\"target\"]\n    o.Parent = ctx[\"target\"]\n"), "{l}");
+        assert!(l.contains("-- efeito de tela: só existe no cliente\n    o.Parent = workspace.CurrentCamera\n"), "{l}");
+        assert_eq!(l.matches("o.Parent = workspace.CurrentCamera").count(), 2, "{l}");
+        // Limpeza: tudo entra em `criados`, e o stop destrói essa lista.
+        assert!(l.contains("criados[#criados + 1] = o\n"), "{l}");
+        assert!(l.contains("for _, a in ipairs(criados) do a:Destroy() end"), "{l}");
+    }
+
+    #[test]
+    fn part_e_criada_antes_do_attachment_que_esta_nela() {
+        let l = luau_de("effect x\nAttachment a in p\nPart p on root");
+        let part = l.find("o.Name = \"p\"").expect("Part criada");
+        let att = l.find("o.Name = \"a\"").expect("Attachment criado");
+        assert!(part < att, "{l}");
+        assert!(l.contains("o.Parent = O[\"p\"]\n"), "{l}");
+    }
+
+    #[test]
+    fn highlight_com_adornee_declarado_usa_o_objeto() {
+        let l = luau_de("effect x\nPart p on root\nHighlight h on target { Adornee = p }");
+        assert!(l.contains("o.Adornee = O[\"p\"]\n"), "{l}");
+        assert!(!l.contains("o.Adornee = ctx[\"target\"]"), "{l}");
+        assert!(l.contains("o.Parent = ctx[\"target\"]\n"), "{l}");
     }
 
     #[test]

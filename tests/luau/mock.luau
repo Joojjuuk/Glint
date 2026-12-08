@@ -32,12 +32,31 @@ function MetaInst:Destroy()
 	self.Parent = nil
 end
 
+-- CFrame de mentira: só posição, sem rotação. Basta para `ctx.<ancora>.CFrame * CFrame.new(x, y, z)`.
+local CFrame = {}
+local MetaCFrame = {}
+MetaCFrame.__index = MetaCFrame
+MetaCFrame.__mul = function(a, b)
+	return CFrame.new(a.X + b.X, a.Y + b.Y, a.Z + b.Z)
+end
+function CFrame.new(x, y, z)
+	return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0 }, MetaCFrame)
+end
+
 local Instance = {}
 function Instance.new(classe)
 	local inst = setmetatable({ ClassName = classe }, MetaInst)
 	table.insert(instancias, inst)
 	return inst
 end
+
+-- Âncora do personagem ou o CurrentCamera: existe antes do efeito, então não entra em `instancias`.
+local function ancora(nome)
+	return setmetatable({ Name = nome, CFrame = CFrame.new() }, MetaInst)
+end
+
+local workspace = ancora("Workspace")
+workspace.CurrentCamera = ancora("CurrentCamera")
 
 local tweens = 0
 local TweenService = {}
@@ -68,7 +87,9 @@ local Enum = setmetatable({}, {
 
 local env = setmetatable({
 	game = { GetService = function(_, nome) return nome == "TweenService" and TweenService or nil end },
+	workspace = workspace,
 	Instance = Instance,
+	CFrame = CFrame,
 	Vector3 = construtor("Vector3"),
 	Vector2 = construtor("Vector2"),
 	Color3 = { fromRGB = function(...) return { tipo = "Color3", args = { ... } } end },
@@ -85,9 +106,21 @@ local env = setmetatable({
 local ok, erro = pcall(function()
 	local fonte = fs.readFile(caminho)
 	local M = luau.load(fonte, { environment = env })()
-	M.play({ root = Instance.new("Part"), marks = { 0, 0.3 } })
+	M.play({
+		root = ancora("root"),
+		hand = ancora("hand"),
+		["weapon.base"] = ancora("weapon.base"),
+		["weapon.tip"] = ancora("weapon.tip"),
+		target = ancora("target"),
+		marks = { 0, 0.3 },
+	})
 	task.wait(2.5)
 end)
+
+local vivas = 0
+for _, inst in ipairs(instancias) do
+	if not inst._destruida then vivas += 1 end
+end
 
 local nomes = {}
 for nome in pairs(emits) do table.insert(nomes, nome) end
@@ -96,5 +129,7 @@ for _, nome in ipairs(nomes) do
 	print(string.format("emit.%s=%d", nome, emits[nome]))
 end
 print(string.format("tweens=%d", tweens))
+print(string.format("criadas=%d", #instancias))
 print(string.format("destruidas=%d", destruidas))
+print(string.format("vivas=%d", vivas))
 print("erro=" .. (ok and "nenhum" or tostring(erro)))
