@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn glint(args: &[&str]) -> Output {
@@ -77,4 +78,105 @@ fn comando_desconhecido_sai_2() {
     let o = glint(&["nada"]);
     assert_eq!(codigo(&o), 2);
     assert!(!String::from_utf8_lossy(&o.stderr).is_empty());
+}
+
+/// Diretório temporário próprio do teste, vazio.
+fn pasta_temp(nome: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("glint-cli-{}-{nome}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&p);
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}
+
+fn texto(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+#[test]
+fn tex_gera_folha_por_out_e_valida() {
+    let dir = pasta_temp("tex-ok");
+    let fonte = dir.join("t.glint");
+    std::fs::write(
+        &fonte,
+        "tex t 128 grid 2x2\n\
+         shape a = arc(r = 0.3, width = 0.08 -> 0.02, taper = both) | sweep(angle = 0 -> 90)\n\
+         out body = a\n",
+    )
+    .unwrap();
+    let saida = dir.join("saida");
+    let o = glint(&["tex", texto(&fonte), "--saida", texto(&saida)]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    let s = stdout(&o);
+    assert!(s.contains("mudança de forma"), "{s}");
+
+    let png = saida.join("t_body.png");
+    assert!(png.exists(), "falta {}", png.display());
+
+    // A folha que saiu do `glint tex` também passa no `glint tex validar`.
+    let o = glint(&["tex", "validar", texto(&png), "--grid", "2x2"]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    assert!(stdout(&o).contains("mudança de forma"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tex_com_erro_de_sintaxe_sai_1() {
+    let dir = pasta_temp("tex-erro");
+    let fonte = dir.join("ruim.glint");
+    std::fs::write(&fonte, "tex t 128 grid 2x2\nshape a = arc(r = 0.3\nout body = a\n").unwrap();
+    let o = glint(&["tex", texto(&fonte), "--saida", texto(&dir.join("saida"))]);
+    assert_eq!(codigo(&o), 1);
+    assert!(stdout(&o).contains("ERRO"), "{}", stdout(&o));
+    assert!(!dir.join("saida").exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tex_sem_arquivo_sai_2() {
+    let o = glint(&["tex"]);
+    assert_eq!(codigo(&o), 2);
+    assert!(!String::from_utf8_lossy(&o.stderr).is_empty());
+}
+
+#[test]
+fn tex_validar_png_30x30_sai_1() {
+    let dir = pasta_temp("tex-validar");
+    let png = dir.join("trigo.png");
+    let arq = std::fs::File::create(&png).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(arq), 30, 30);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(&vec![255u8; 30 * 30 * 4]).unwrap();
+
+    // 30 não divide em 4x4 quadros inteiros: erro de grade.
+    let o = glint(&["tex", "validar", texto(&png), "--grid", "4x4"]);
+    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+    assert!(stdout(&o).contains("ERRO"), "{}", stdout(&o));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tex_validar_achado_de_quadro_nao_repete_o_numero() {
+    let dir = pasta_temp("tex-quadro");
+    let png = dir.join("borda.png");
+    // 64x64 em 2x2: pixel (1, 1) no quadro 1 (primeiro), a 1 px da borda.
+    let mut rgba = vec![0u8; 64 * 64 * 4];
+    let i = (1 * 64 + 1) * 4;
+    rgba[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+    let arq = std::fs::File::create(&png).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(arq), 64, 64);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(&rgba).unwrap();
+
+    let o = glint(&["tex", "validar", texto(&png), "--grid", "2x2"]);
+    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+    let s = stdout(&o);
+    assert!(s.contains("quadro 1 encosta na borda"), "{s}");
+    assert!(!s.contains("quadro 1: quadro 1"), "número repetido:\n{s}");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -3,13 +3,17 @@ mod desenho;
 mod esquema;
 mod formato;
 mod imagem;
+mod render;
+mod sim;
 mod textura;
 mod validar;
 mod valor;
 
+use std::path::Path;
+
 use esquema::Tipo;
 
-const USO: &str = "uso: glint check <arquivo>\n     glint spec [--topic particle]\n";
+const USO: &str = "uso: glint check <arquivo>\n     glint spec [--topic particle]\n     glint tex <arquivo.glint> [--saida <pasta>]\n     glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]\n";
 
 const SPEC_FORMATO: &str = "\
 Formato (marco 0):
@@ -41,6 +45,8 @@ fn main() {
             print!("{}", spec_particle());
             0
         }
+        ["tex", "validar", resto @ ..] => validar_png(resto),
+        ["tex", resto @ ..] => gerar_tex(resto),
         _ => {
             eprint!("{USO}");
             2
@@ -64,6 +70,115 @@ fn checar_arquivo(caminho: &str) -> i32 {
     }
     print!("{}", check::formatar(caminho, &msgs));
     if msgs.iter().any(|m| m.nivel == check::Nivel::Erro) { 1 } else { 0 }
+}
+
+/// `glint tex <arquivo> [--saida <pasta>]`: lê, desenha, salva uma folha por `out` e valida.
+/// 0 = sem Erro, 1 = erro no arquivo ou em alguma folha, 2 = uso ou arquivo ilegível.
+fn gerar_tex(args: &[&str]) -> i32 {
+    let (arquivo, saida) = match args {
+        [arq] => (*arq, ".glint/tex"),
+        [arq, "--saida", pasta] => (*arq, *pasta),
+        _ => {
+            eprint!("{USO}");
+            return 2;
+        }
+    };
+    let fonte = match std::fs::read_to_string(arquivo) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("glint: não consegui ler {arquivo}: {e}");
+            return 2;
+        }
+    };
+    let tex = match textura::ler(&fonte) {
+        Ok(t) => t,
+        Err(erros) => {
+            for (linha, msg) in erros {
+                println!("ERRO  {arquivo}:{linha}  {msg}");
+            }
+            return 1;
+        }
+    };
+    let folhas = match desenho::desenhar(&tex) {
+        Ok(f) => f,
+        Err(msg) => {
+            println!("ERRO  {arquivo}  {msg}");
+            return 1;
+        }
+    };
+    let mut erro = false;
+    for (nome, img) in &folhas {
+        let png = Path::new(saida).join(format!("{}_{nome}.png", tex.nome));
+        if let Err(e) = imagem::salvar_png(img, &png) {
+            eprintln!("glint: {e}");
+            return 2;
+        }
+        let rotulo = png.display().to_string();
+        let achados = validar::validar(img, tex.colunas, tex.linhas, true);
+        erro |= imprimir_achados(&rotulo, &achados);
+        let mudanca = validar::mudanca_forma(img, tex.colunas, tex.linhas);
+        println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
+    }
+    if erro { 1 } else { 0 }
+}
+
+/// `glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]`: confere uma folha pronta.
+/// 0 = sem Erro, 1 = há Erro, 2 = uso ou PNG ilegível.
+fn validar_png(args: &[&str]) -> i32 {
+    let (arquivo, grade, tingida) = match args {
+        [arq, "--grid", g] => (*arq, *g, true),
+        [arq, "--grid", g, "--sem-tinta"] => (*arq, *g, false),
+        _ => {
+            eprint!("{USO}");
+            return 2;
+        }
+    };
+    let Some((colunas, linhas)) = grade_de(grade) else {
+        eprint!("{USO}");
+        return 2;
+    };
+    let img = match imagem::abrir_png(Path::new(arquivo)) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("glint: {e}");
+            return 2;
+        }
+    };
+    let achados = validar::validar(&img, colunas, linhas, tingida);
+    let erro = imprimir_achados(arquivo, &achados);
+    let mudanca = validar::mudanca_forma(&img, colunas, linhas);
+    println!("folha: {arquivo} · mudança de forma {mudanca:.2}");
+    if erro { 1 } else { 0 }
+}
+
+/// `<c>x<l>` com c e l maiores que 0.
+fn grade_de(s: &str) -> Option<(u32, u32)> {
+    let (c, l) = s.split_once('x')?;
+    let (c, l) = (c.parse::<u32>().ok()?, l.parse::<u32>().ok()?);
+    (c > 0 && l > 0).then_some((c, l))
+}
+
+/// Imprime os achados de uma folha. Devolve true se algum é Erro.
+fn imprimir_achados(png: &str, achados: &[validar::Achado]) -> bool {
+    let mut erro = false;
+    for a in achados {
+        let grav = match a.gravidade {
+            validar::Gravidade::Erro => {
+                erro = true;
+                "ERRO"
+            }
+            validar::Gravidade::Aviso => "AVISO",
+        };
+        // validar.rs já escreve "quadro N ..." (N = índice + 1) nos achados de margem; nesses,
+        // não repete o prefixo. Os demais (ex.: "primeiro quadro vazio") ganham "quadro N: ".
+        let texto = match a.quadro {
+            Some(q) if !a.texto.starts_with("quadro ") => format!("quadro {}: {}", q + 1, a.texto),
+            _ => a.texto.clone(),
+        };
+        println!("{grav:<5} {png}  {texto}");
+        println!("      fonte: {}", a.fonte);
+    }
+    erro
 }
 
 fn cabecalho() -> String {

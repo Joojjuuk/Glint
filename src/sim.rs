@@ -1,0 +1,748 @@
+//! Simulação das partículas e da linha do tempo, para a prévia.
+//!
+//! Cena genérica, não é medida do Roblox: as âncoras são números de prévia.
+//! Os pontos marcados 🟡 são aproximações a calibrar no Studio.
+
+// A prévia (tarefa seguinte) consome esta API; até lá ela só é usada nos testes.
+#![allow(dead_code)]
+
+use std::f64::consts::PI;
+
+use crate::esquema::{self, Tipo};
+use crate::formato::{Acao, Efeito, Evento, Objeto, Pai, Paleta};
+use crate::valor::{self, Valor};
+
+/// Semente fixa: a mesma entrada gera sempre a mesma simulação.
+const SEMENTE: u64 = 1;
+
+/// Uma partícula viva. `env_size` e `env_transp` têm um envelope por ponto das
+/// sequências de Size e de Transparency, sorteado na emissão.
+#[derive(Debug, Clone)]
+pub struct Particula {
+    pub emissor: String,
+    pub pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub idade: f64,
+    pub vida: f64,
+    pub rot0: f64,
+    pub rotvel: f64,
+    pub env_size: Vec<f64>,
+    pub env_transp: Vec<f64>,
+}
+
+/// Emissor já lido. `tamanho` e `transp` são [tempo, valor, envelope].
+#[derive(Debug, Clone)]
+pub struct Emissor {
+    pub nome: String,
+    pub pos: [f64; 3],
+    pub tamanho: Vec<[f64; 3]>,
+    pub transp: Vec<[f64; 3]>,
+    pub cor: Vec<(f64, [u8; 3])>,
+    pub emissao_luz: f64,
+    pub brilho: f64,
+    pub orientacao: String,
+    pub textura: Option<String>,
+    pub grade: (u32, u32),
+    pub modo_flip: String,
+    pub fps_flip: (f64, f64),
+    pub zoffset: f64,
+}
+
+/// Props de emissão e de movimento. Ficam fora de `Emissor` porque a prévia não as desenha.
+struct Ajustes {
+    rate: f64,
+    ativo: bool,
+    vida: (f64, f64),
+    velocidade: (f64, f64),
+    direcao: [f64; 3],
+    spread: [f64; 2], // graus 🟡
+    drag: f64,
+    aceleracao: [f64; 3],
+    rot: (f64, f64),
+    rotvel: (f64, f64),
+    escala_tempo: f64,
+}
+
+struct Fonte {
+    em: Emissor,
+    aj: Ajustes,
+    acumulo: f64,
+}
+
+struct Luz {
+    nome: String,
+    pos: [f64; 3],
+    cor: [u8; 3],
+    brilho: f64,
+    alcance: f64,
+}
+
+struct Tween {
+    alvo: String,
+    prop: String,
+    de: f64,
+    para: f64,
+    ini: f64,
+    dur: f64,
+    estilo: String,
+    dir: String,
+}
+
+/// xorshift64 (13, 7, 17). Gerador próprio, sem crate.
+struct Rng(u64);
+
+impl Rng {
+    fn prox(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    /// Uniforme em [a, b).
+    fn uniforme(&mut self, a: f64, b: f64) -> f64 {
+        let u = (self.prox() >> 11) as f64 / (1u64 << 53) as f64;
+        a + (b - a) * u
+    }
+}
+
+pub struct Sim {
+    agora: f64,
+    /// Lido do formato: `per hit` (um golpe por vez; marcas ficam para o export, m1-13).
+    pub por_golpe: bool,
+    rng: Rng,
+    paletas: Vec<Paleta>,
+    fontes: Vec<Fonte>,
+    luzes: Vec<Luz>,
+    vivas: Vec<Particula>,
+    linha: Vec<Evento>,
+    feitos: Vec<bool>,
+    tweens: Vec<Tween>,
+}
+
+impl Sim {
+    /// Cria a simulação em t = 0 e já dispara os eventos com t <= 0.
+    /// A linha do tempo roda uma vez a partir de t = 0, com ou sem `per hit`.
+    /// Com `per hit` (`por_golpe`), isso é um golpe; as marcas (vários golpes) ficam para o export (m1-13).
+    pub fn nova(e: &Efeito) -> Sim {
+        let pal = &e.paletas;
+        let mut sim = Sim {
+            agora: 0.0,
+            por_golpe: e.por_golpe,
+            rng: Rng(SEMENTE),
+            paletas: e.paletas.clone(),
+            fontes: Vec::new(),
+            luzes: Vec::new(),
+            vivas: Vec::new(),
+            linha: e.timeline.clone(),
+            feitos: vec![false; e.timeline.len()],
+            tweens: Vec::new(),
+        };
+        for o in &e.objetos {
+            match o.classe.as_str() {
+                "ParticleEmitter" => {
+                    let pos = pos_do_pai(e, o);
+                    sim.fontes.push(fonte(e, o, pos));
+                }
+                "PointLight" => sim.luzes.push(Luz {
+                    nome: o.nome.clone(),
+                    pos: pos_do_pai(e, o),
+                    cor: cor(ler_prop(o, "Color", "#FFFFFF", pal)),
+                    brilho: num(ler_prop(o, "Brightness", "1", pal)),
+                    alcance: num(ler_prop(o, "Range", "8", pal)),
+                }),
+                _ => {} // Attachment só dá posição aos filhos
+            }
+        }
+        sim.eventos();
+        sim.avancar_tweens();
+        sim
+    }
+
+    /// Avança `dt` segundos: eventos, emissão contínua, partículas, tweens.
+    pub fn passo(&mut self, dt: f64) {
+        self.agora += dt;
+        self.eventos();
+        for f in self.fontes.iter_mut() {
+            if !(f.aj.ativo && f.aj.rate > 0.0) {
+                continue;
+            }
+            f.acumulo += f.aj.rate * dt;
+            let n = f.acumulo.floor();
+            f.acumulo -= n;
+            for _ in 0..n as usize {
+                self.vivas.push(criar(f, &mut self.rng));
+            }
+        }
+        let fontes = &self.fontes;
+        self.vivas.retain_mut(|p| {
+            let aj = &fontes.iter().find(|f| f.em.nome == p.emissor).expect("emissor da partícula").aj;
+            p.idade += dt * aj.escala_tempo;
+            if p.idade >= p.vida {
+                return false;
+            }
+            // 🟡 aproximação, a calibrar no Studio: Euler explícito (vel += a*dt, depois pos += vel*dt).
+            for k in 0..3 {
+                p.vel[k] += aj.aceleracao[k] * dt;
+            }
+            // 🟡 doc: Drag é "taxa, em segundos, em que a partícula perde metade da velocidade".
+            // Lido aqui como fator 2^(-Drag*dt) por passo; a calibrar no Studio.
+            let fator = 2f64.powf(-aj.drag * dt);
+            for k in 0..3 {
+                p.vel[k] *= fator;
+                p.pos[k] += p.vel[k] * dt;
+            }
+            true
+        });
+        self.avancar_tweens();
+    }
+
+    pub fn agora(&self) -> f64 {
+        self.agora
+    }
+
+    pub fn vivas(&self) -> &[Particula] {
+        &self.vivas
+    }
+
+    /// (posição, cor, brilho, alcance) de cada PointLight, no estado atual.
+    pub fn luzes(&self) -> Vec<([f64; 3], [f32; 3], f64, f64)> {
+        self.luzes
+            .iter()
+            .map(|l| (l.pos, l.cor.map(|c| c as f32 / 255.0), l.brilho, l.alcance))
+            .collect()
+    }
+
+    pub fn emissor(&self, nome: &str) -> &Emissor {
+        &self.fontes.iter().find(|f| f.em.nome == nome).expect("emissor não existe").em
+    }
+
+    /// Dispara uma vez cada evento com t <= agora, na ordem do arquivo.
+    fn eventos(&mut self) {
+        for i in 0..self.linha.len() {
+            if self.feitos[i] || self.linha[i].t > self.agora {
+                continue;
+            }
+            self.feitos[i] = true;
+            let t = self.linha[i].t;
+            match self.linha[i].acao.clone() {
+                Acao::Emit { obj, n } => {
+                    if let Some(f) = self.fontes.iter().find(|f| f.em.nome == obj) {
+                        for _ in 0..n.max(0) {
+                            self.vivas.push(criar(f, &mut self.rng));
+                        }
+                    }
+                }
+                Acao::Set { obj, prop, valor: txt } => self.set(&obj, &prop, &txt),
+                Acao::Tween { obj, prop, de, para, dur, estilo, direcao } => {
+                    // 🟡 só números (Brightness, Range, Rate); tween de cor é ignorado aqui.
+                    let (Ok(Valor::Num(de)), Ok(Valor::Num(para))) =
+                        (valor::ler(&Tipo::Numero, &de), valor::ler(&Tipo::Numero, &para))
+                    else {
+                        continue;
+                    };
+                    self.tweens.push(Tween {
+                        alvo: obj,
+                        prop,
+                        de,
+                        para,
+                        ini: t,
+                        dur,
+                        estilo: estilo.unwrap_or_else(|| "Quad".into()),
+                        dir: direcao.unwrap_or_else(|| "Out".into()),
+                    });
+                }
+            }
+        }
+    }
+
+    fn set(&mut self, alvo: &str, prop: &str, txt: &str) {
+        if prop == "Enabled" {
+            if let Some(f) = self.fontes.iter_mut().find(|f| f.em.nome == alvo) {
+                f.aj.ativo = matches!(lerv(&Tipo::Bool, txt, &[]), Valor::Bool(true));
+            }
+        } else if prop == "Color" {
+            if let Some(l) = self.luzes.iter_mut().find(|l| l.nome == alvo) {
+                l.cor = cor(lerv(&Tipo::Color3, txt, &self.paletas));
+            }
+        } else if let Some(c) = self.campo(alvo, prop) {
+            *c = num(lerv(&Tipo::Numero, txt, &[]));
+        }
+    }
+
+    /// Campo numérico animável: Brightness e Range de PointLight, Rate de ParticleEmitter.
+    fn campo(&mut self, alvo: &str, prop: &str) -> Option<&mut f64> {
+        if let Some(l) = self.luzes.iter_mut().find(|l| l.nome == alvo) {
+            return match prop {
+                "Brightness" => Some(&mut l.brilho),
+                "Range" => Some(&mut l.alcance),
+                _ => None,
+            };
+        }
+        let f = self.fontes.iter_mut().find(|f| f.em.nome == alvo)?;
+        match prop {
+            "Rate" => Some(&mut f.aj.rate),
+            _ => None,
+        }
+    }
+
+    fn avancar_tweens(&mut self) {
+        let agora = self.agora;
+        let mut tweens = std::mem::take(&mut self.tweens);
+        tweens.retain(|tw| {
+            let p = if tw.dur <= 0.0 { 1.0 } else { ((agora - tw.ini) / tw.dur).clamp(0.0, 1.0) };
+            let v = tw.de + (tw.para - tw.de) * easing(&tw.estilo, &tw.dir, p);
+            if let Some(c) = self.campo(&tw.alvo, &tw.prop) {
+                *c = v;
+            }
+            p < 1.0
+        });
+        self.tweens = tweens;
+    }
+}
+
+/// Curva do TweenService: `estilo` (Quad se ausente) e `dir` (Out se ausente).
+/// 🟡 estilos sem fórmula aqui (Bounce, Elastic, ...) caem para Linear.
+fn easing(estilo: &str, dir: &str, p: f64) -> f64 {
+    let entra = |q: f64| -> f64 {
+        match estilo {
+            "Quad" => q * q,
+            "Cubic" => q.powi(3),
+            "Quart" => q.powi(4),
+            "Quint" => q.powi(5),
+            "Sine" => 1.0 - (q * PI / 2.0).cos(),
+            "Circular" => 1.0 - (1.0 - q * q).max(0.0).sqrt(),
+            "Exponential" if q == 0.0 => 0.0,
+            "Exponential" => 2f64.powf(10.0 * (q - 1.0)),
+            "Back" => 2.70158 * q.powi(3) - 1.70158 * q * q,
+            _ => q, // Linear, e os estilos sem curva aqui (ponytail)
+        }
+    };
+    match dir {
+        "In" => entra(p),
+        "InOut" if p < 0.5 => entra(2.0 * p) / 2.0,
+        "InOut" => 1.0 - entra(2.0 - 2.0 * p) / 2.0,
+        _ => 1.0 - entra(1.0 - p), // Out, padrão
+    }
+}
+
+/// Valor da sequência de números em `t` (0..1). Cada ponto vale `valor + envelope sorteado`.
+pub fn avaliar_seq(seq: &[[f64; 3]], env: &[f64], t: f64) -> f64 {
+    let pts: Vec<(f64, f64)> = seq
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p[0], p[1] + env.get(i).copied().unwrap_or(0.0)))
+        .collect();
+    if pts.is_empty() {
+        return 0.0;
+    }
+    if t <= pts[0].0 {
+        return pts[0].1;
+    }
+    for w in pts.windows(2) {
+        let ((t0, v0), (t1, v1)) = (w[0], w[1]);
+        if t <= t1 {
+            let k = if t1 > t0 { (t - t0) / (t1 - t0) } else { 1.0 };
+            return v0 + (v1 - v0) * k;
+        }
+    }
+    pts[pts.len() - 1].1
+}
+
+/// Cor da sequência de cores em `t` (0..1), interpolada canal a canal, em 0..1.
+pub fn avaliar_cor(seq: &[(f64, [u8; 3])], t: f64) -> [f32; 3] {
+    let norm = |c: [u8; 3]| c.map(|x| x as f32 / 255.0);
+    if seq.is_empty() {
+        return [0.0; 3];
+    }
+    if t <= seq[0].0 {
+        return norm(seq[0].1);
+    }
+    for w in seq.windows(2) {
+        let ((t0, c0), (t1, c1)) = (w[0], w[1]);
+        if t <= t1 {
+            let k = (if t1 > t0 { (t - t0) / (t1 - t0) } else { 1.0 }) as f32;
+            let (a, b) = (norm(c0), norm(c1));
+            return std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k);
+        }
+    }
+    norm(seq[seq.len() - 1].1)
+}
+
+/// Cria uma partícula de `f`, sorteando vida, velocidade, spread, rotação e envelopes.
+/// 🟡 Emissão: aproximação, a calibrar no Studio (sorteios uniformes, spread em ±metade do ângulo).
+fn criar(f: &Fonte, rng: &mut Rng) -> Particula {
+    let aj = &f.aj;
+    // 🟡 aproximação, a calibrar no Studio: vida, velocidade e direção sorteadas uniformes nas faixas.
+    let vida = rng.uniforme(aj.vida.0, aj.vida.1);
+    let velocidade = rng.uniforme(aj.velocidade.0, aj.velocidade.1);
+    // 🟡 SpreadAngle em graus, ângulos uniformes em [-s/2, s/2] em cada eixo.
+    let ax = rng.uniforme(-aj.spread[0] / 2.0, aj.spread[0] / 2.0).to_radians();
+    let ay = rng.uniforme(-aj.spread[1] / 2.0, aj.spread[1] / 2.0).to_radians();
+    let d = desviar(aj.direcao, ax, ay);
+    // 🟡 rotação inicial e velocidade de rotação uniformes nas faixas; a prévia só guarda o valor.
+    let rot0 = rng.uniforme(aj.rot.0, aj.rot.1);
+    let rotvel = rng.uniforme(aj.rotvel.0, aj.rotvel.1);
+    Particula {
+        emissor: f.em.nome.clone(),
+        pos: f.em.pos,
+        vel: d.map(|x| x * velocidade),
+        idade: 0.0,
+        vida,
+        rot0,
+        rotvel,
+        // 🟡 envelope: uniforme em [-e, e] por ponto da sequência.
+        env_size: f.em.tamanho.iter().map(|p| rng.uniforme(-p[2], p[2])).collect(),
+        env_transp: f.em.transp.iter().map(|p| rng.uniforme(-p[2], p[2])).collect(),
+    }
+}
+
+/// Gira `d` por `ax` em torno de um eixo perpendicular u e depois por `ay` em torno de v.
+fn desviar(d: [f64; 3], ax: f64, ay: f64) -> [f64; 3] {
+    let ajuda = if d[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let c = cruz(d, ajuda);
+    let n = produto(c, c).sqrt();
+    let u = c.map(|x| x / n);
+    let v = cruz(d, u);
+    rodriga(rodriga(d, u, ax), v, ay)
+}
+
+/// Rotação de `x` em torno do eixo unitário `k`, ângulo `th` em radianos (Rodrigues).
+fn rodriga(x: [f64; 3], k: [f64; 3], th: f64) -> [f64; 3] {
+    let (c, s) = (th.cos(), th.sin());
+    let kx = cruz(k, x);
+    let kd = produto(k, x);
+    std::array::from_fn(|i| x[i] * c + kx[i] * s + k[i] * kd * (1.0 - c))
+}
+
+fn cruz(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn produto(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Posição de um Attachment: âncora + offset. Sem rotação.
+fn pos_do_pai(e: &Efeito, o: &Objeto) -> [f64; 3] {
+    let Pai::Objeto(att) = &o.pai else {
+        return [0.0; 3];
+    };
+    let Some(a) = e.objetos.iter().find(|x| x.nome == *att) else {
+        return [0.0; 3];
+    };
+    match &a.pai {
+        Pai::Ancora { nome, pos } => {
+            let base = ancora(nome);
+            let d = match pos {
+                Some(t) => v3(lerv(&Tipo::Vector3, t, &[])),
+                None => [0.0; 3],
+            };
+            std::array::from_fn(|i| base[i] + d[i])
+        }
+        Pai::Objeto(_) => [0.0; 3],
+    }
+}
+
+/// Âncoras da cena de prévia (genérica, não é medida do Roblox).
+fn ancora(nome: &str) -> [f64; 3] {
+    match nome {
+        "hand" | "weapon.base" => [1.5, 0.0, -1.0],
+        "weapon.tip" => [1.5, 0.0, -5.0],
+        "target" => [0.0, 0.0, -10.0],
+        _ => [0.0; 3], // root e world
+    }
+}
+
+/// Monta o emissor e seus ajustes, com os padrões do banco quando a prop falta.
+/// Squash (padrão `[0:0, 1:0]` do banco) não é lido: a prévia não deforma partículas.
+fn fonte(e: &Efeito, o: &Objeto, pos: [f64; 3]) -> Fonte {
+    let pal = &e.paletas;
+    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
+    let direcao = match texto(p("EmissionDirection", "Top")).as_str() {
+        "Bottom" => [0.0, -1.0, 0.0],
+        "Front" => [0.0, 0.0, -1.0],
+        "Back" => [0.0, 0.0, 1.0],
+        "Right" => [1.0, 0.0, 0.0],
+        "Left" => [-1.0, 0.0, 0.0],
+        _ => [0.0, 1.0, 0.0], // Top
+    };
+    let spread = v2(p("SpreadAngle", "(0, 0)"));
+    Fonte {
+        em: Emissor {
+            nome: o.nome.clone(),
+            pos,
+            tamanho: seq_num(p("Size", "[0:1, 1:1]")),
+            transp: seq_num(p("Transparency", "[0:0, 1:0]")),
+            cor: seq_cor(p("Color", "#FFFFFF")),
+            emissao_luz: num(p("LightEmission", "0")),
+            brilho: num(p("Brightness", "1")),
+            orientacao: texto(p("Orientation", "FacingCamera")),
+            textura: textura(e, o),
+            grade: grade(&texto(p("FlipbookLayout", "None"))),
+            modo_flip: texto(p("FlipbookMode", "Loop")),
+            fps_flip: faixa(p("FlipbookFramerate", "1..1")),
+            zoffset: num(p("ZOffset", "0")),
+        },
+        aj: Ajustes {
+            rate: num(p("Rate", "20")),
+            ativo: matches!(p("Enabled", "true"), Valor::Bool(true)), // padrão do banco 0.741: true
+            vida: faixa(p("Lifetime", "5..10")),
+            velocidade: faixa(p("Speed", "5..5")),
+            direcao,
+            spread: [spread[0], spread[1]],
+            drag: num(p("Drag", "0")),
+            aceleracao: v3(p("Acceleration", "(0, 0, 0)")),
+            rot: faixa(p("Rotation", "0..0")),
+            rotvel: faixa(p("RotSpeed", "0..0")),
+            escala_tempo: num(p("TimeScale", "1")),
+        },
+        acumulo: 0.0,
+    }
+}
+
+/// Texto da prop, ou o padrão, lido como o tipo do banco (com paleta).
+fn ler_prop(o: &Objeto, nome: &str, padrao: &str, pal: &[Paleta]) -> Valor {
+    let txt = o.props.iter().find(|p| p.nome == nome).map_or(padrao, |p| p.valor.as_str());
+    let tipo = esquema::prop(&o.classe, nome).expect("prop checada pelo check").tipo;
+    lerv(&tipo, txt, pal)
+}
+
+fn lerv(tipo: &Tipo, txt: &str, pal: &[Paleta]) -> Valor {
+    valor::ler(tipo, &com_paleta(txt, pal)).expect("valor checado pelo check")
+}
+
+/// Troca `paleta.n` pela cor. Mesma regra de `resolver_paletas` do check.rs (privada lá).
+fn com_paleta(txt: &str, pal: &[Paleta]) -> String {
+    let mut out = String::new();
+    let mut palavra = String::new();
+    for ch in txt.chars() {
+        if ch.is_alphanumeric() || ch == '_' || ch == '.' {
+            palavra.push(ch);
+        } else {
+            out.push_str(&troca(&palavra, pal));
+            palavra.clear();
+            out.push(ch);
+        }
+    }
+    out.push_str(&troca(&palavra, pal));
+    out
+}
+
+fn troca(p: &str, pal: &[Paleta]) -> String {
+    let cor = p.split_once('.').and_then(|(nome, n)| {
+        let paleta = pal.iter().find(|x| x.nome == nome)?;
+        let i = n.parse::<usize>().ok()?.checked_sub(1)?;
+        paleta.cores.get(i)
+    });
+    cor.cloned().unwrap_or_else(|| p.to_string())
+}
+
+/// Textura: nome declarado (`texture x = ...`) ou texto entre aspas / rbxassetid.
+fn textura(e: &Efeito, o: &Objeto) -> Option<String> {
+    let txt = o.props.iter().find(|p| p.nome == "Texture")?.valor.trim();
+    if let Some(t) = e.texturas.iter().find(|t| t.nome == txt) {
+        return Some(t.caminho.clone());
+    }
+    match valor::ler(&Tipo::Conteudo, txt) {
+        Ok(Valor::Texto(s)) => Some(s),
+        _ => None,
+    }
+}
+
+/// 🟡 `GridAxB` vira (A, B); os outros layouts (None, ...) contam como 1x1.
+fn grade(layout: &str) -> (u32, u32) {
+    layout
+        .strip_prefix("Grid")
+        .and_then(|r| r.split_once('x'))
+        .and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)))
+        .unwrap_or((1, 1))
+}
+
+fn num(v: Valor) -> f64 {
+    match v {
+        Valor::Num(n) => n,
+        _ => unreachable!("tipo checado pelo esquema"),
+    }
+}
+
+fn faixa(v: Valor) -> (f64, f64) {
+    match v {
+        Valor::Faixa(a, b) => (a, b),
+        _ => unreachable!("tipo checado pelo esquema"),
+    }
+}
+
+fn v2(v: Valor) -> [f64; 2] {
+    match v {
+        Valor::V2(p) => p,
+        _ => unreachable!("tipo checado pelo esquema"),
+    }
+}
+
+fn v3(v: Valor) -> [f64; 3] {
+    match v {
+        Valor::V3(p) => p,
+        _ => unreachable!("tipo checado pelo esquema"),
+    }
+}
+
+fn seq_num(v: Valor) -> Vec<[f64; 3]> {
+    match v {
+        Valor::SeqNum(p) => p,
+        _ => unreachable!("tipo checado pelo esquema"),
+    }
+}
+
+fn seq_cor(v: Valor) -> Vec<(f64, [u8; 3])> {
+    match v {
+        Valor::SeqCor(p) => p,
+        _ => unreachable!("tipo checado pelo esquema"),
+    }
+}
+
+fn cor(v: Valor) -> [u8; 3] {
+    match v {
+        Valor::Cor(c) => c,
+        _ => unreachable!("tipo checado pelo esquema"),
+    }
+}
+
+fn texto(v: Valor) -> String {
+    match v {
+        Valor::Enum(s) | Valor::Texto(s) => s,
+        _ => unreachable!("tipo checado pelo esquema"),
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::formato;
+
+    const SLASH: &str = include_str!("../exemplos/slash.glint");
+
+    fn slash() -> Sim {
+        Sim::nova(&formato::ler(SLASH).expect("slash.glint lê"))
+    }
+
+    #[test]
+    fn por_golpe_vem_do_formato() {
+        assert!(slash().por_golpe);
+    }
+
+    fn ate(s: &mut Sim, t: f64) {
+        while s.agora() < t {
+            s.passo(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn contagem_de_vivas_no_tempo() {
+        let mut s = slash();
+        ate(&mut s, 0.1);
+        let conta = |n: &str| s.vivas().iter().filter(|p| p.emissor == n).count();
+        assert_eq!((conta("core"), conta("shadow"), conta("wind"), conta("sparks")), (1, 1, 4, 30));
+        ate(&mut s, 1.0);
+        assert!(s.vivas().is_empty());
+    }
+
+    #[test]
+    fn core_quase_parado() {
+        let mut s = slash();
+        ate(&mut s, 0.1);
+        let c = s.emissor("core").pos;
+        let p = s.vivas().iter().find(|p| p.emissor == "core").expect("core viva");
+        let d: f64 = (0..3).map(|i| (p.pos[i] - c[i]).powi(2)).sum::<f64>().sqrt();
+        assert!(d < 0.01, "core andou {d}");
+    }
+
+    #[test]
+    fn drag_deixa_faiscas_mais_perto_da_origem() {
+        let com = soma_faiscas(SLASH);
+        let sem = soma_faiscas(&SLASH.replace("Drag = 4.5", "Drag = 0"));
+        assert!(com < sem, "com drag {com}, sem {sem}");
+    }
+
+    fn soma_faiscas(fonte: &str) -> f64 {
+        let mut s = Sim::nova(&formato::ler(fonte).expect("lê"));
+        ate(&mut s, 0.3);
+        s.vivas()
+            .iter()
+            .filter(|p| p.emissor == "sparks")
+            .map(|p| p.pos.iter().map(|x| x * x).sum::<f64>().sqrt())
+            .sum()
+    }
+
+    /// Avança até `t` exato: passos de 1/60 e o último com o resto, sem passar de `t`.
+    fn ate_exato(s: &mut Sim, t: f64) {
+        while s.agora() + 1e-9 < t {
+            s.passo((t - s.agora()).min(1.0 / 60.0));
+        }
+    }
+
+    #[test]
+    fn flash_sobe_e_desce() {
+        let mut s = slash();
+        ate_exato(&mut s, 0.04);
+        assert!((s.luzes()[0].2 - 5.0).abs() < 0.1, "brilho {}", s.luzes()[0].2);
+        ate_exato(&mut s, 0.25);
+        assert!(s.luzes()[0].2.abs() < 1e-9, "brilho {}", s.luzes()[0].2);
+    }
+
+    const BASE: &str = "effect t\nAttachment a on root\nPointLight f in a { Brightness = 1 }\nlayer c: ParticleEmitter in a { Rate = 20 }\n";
+
+    #[test]
+    fn set_muda_brilho_e_cor_no_tempo_certo() {
+        let fonte = format!("{BASE}timeline {{\n0.10 set f.Brightness = 3\n0.20 set f.Color = #FF0000\n}}\n");
+        let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        ate_exato(&mut s, 0.09);
+        assert_eq!(s.luzes()[0].2, 1.0);
+        ate_exato(&mut s, 0.11);
+        assert_eq!(s.luzes()[0].2, 3.0);
+        ate_exato(&mut s, 0.21);
+        assert_eq!(s.luzes()[0].1, [1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn set_enabled_e_rate_cortam_emissao() {
+        let vivas_em_meio_segundo = |linha: &str| {
+            let fonte = format!("{BASE}timeline {{\n{linha}\n}}\n");
+            let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+            ate_exato(&mut s, 0.5);
+            s.vivas().len()
+        };
+        let livre = vivas_em_meio_segundo("0.10 set c.Enabled = true");
+        assert!(vivas_em_meio_segundo("0.10 set c.Enabled = false") < livre);
+        assert!(vivas_em_meio_segundo("0.10 set c.Rate = 0") < livre);
+    }
+
+    #[test]
+    fn avaliar_seq_interpola_com_envelope_zero() {
+        let seq = [[0.0, 6.0, 0.0], [0.3, 8.0, 0.0], [1.0, 8.5, 0.0]];
+        assert!((avaliar_seq(&seq, &[0.0, 0.0, 0.0], 0.15) - 7.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn lifetime_sorteado_cai_no_intervalo() {
+        let fonte = "effect t\nAttachment a on root\nlayer c: ParticleEmitter in a { Rate = 0, Lifetime = 0.25..0.3 }\ntimeline {\n0.00 emit c 50\n}\n";
+        let s = Sim::nova(&formato::ler(fonte).expect("lê"));
+        assert_eq!(s.vivas().len(), 50);
+        assert!(s.vivas().iter().all(|p| (0.25..=0.3).contains(&p.vida)));
+        assert!(s.vivas().iter().any(|p| p.vida != s.vivas()[0].vida));
+    }
+
+    #[test]
+    fn mesma_semente_mesma_simulacao() {
+        let (mut a, mut b) = (slash(), slash());
+        ate(&mut a, 0.2);
+        ate(&mut b, 0.2);
+        assert_eq!(a.vivas().len(), b.vivas().len());
+        for (p, q) in a.vivas().iter().zip(b.vivas()) {
+            assert_eq!(p.pos, q.pos);
+            assert_eq!(p.vida, q.vida);
+        }
+    }
+}
