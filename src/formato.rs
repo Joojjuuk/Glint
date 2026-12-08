@@ -91,6 +91,9 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
     let mut por_golpe = false;
     let mut timeline: Vec<Evento> = Vec::new();
     let mut timeline_vista = false;
+    // (nome do arco, N) e (papel de layer replicada, N), declarados antes da timeline.
+    let mut arcos: Vec<(String, usize)> = Vec::new();
+    let mut replicados: Vec<(String, usize)> = Vec::new();
 
     let primeira = linhas.iter().position(|(_, l)| !l.trim().is_empty());
     if !primeira.map_or(false, |i| palavra(linhas[i].1) == "effect") {
@@ -111,7 +114,7 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
         let pal = palavra(cab);
 
         if pal == "per" || pal == "timeline" {
-            let (ev, golpe, prox) = ler_golpe(&linhas, i, &mut erros);
+            let (ev, golpe, prox) = ler_golpe(&linhas, i, &mut erros, &replicados);
             if timeline_vista {
                 erros.push(ErroSintaxe { linha: no, msg: "só uma timeline por arquivo".into() });
             } else {
@@ -123,8 +126,8 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
             continue;
         }
 
-        let mut base_props: Option<Vec<PropBruta>> = None;
-        let obj = if pal == "effect" {
+        // Cada cabeçalho vira uma lista de (objeto, props-base de variante). Um grupo gera N.
+        let novos: Vec<(Objeto, Option<Vec<PropBruta>>)> = if pal == "effect" {
             let partes: Vec<&str> = cab.split_whitespace().collect();
             if primeira != Some(i) {
                 erros.push(ErroSintaxe { linha: no, msg: "`effect` deve ser a primeira instrução".into() });
@@ -133,45 +136,79 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
             } else {
                 erros.push(ErroSintaxe { linha: no, msg: "falta o nome em `effect <nome>`".into() });
             }
-            None
+            Vec::new()
         } else if pal == "layer" {
             match ler_layer(cab) {
-                Some(Layer::Nova(papel, classe, pai)) => Some(Objeto {
-                    linha: no,
-                    classe,
-                    nome: papel.clone(),
-                    papel: Some(papel),
-                    pai: Pai::Objeto(pai),
-                    props: Vec::new(),
-                    variante_de: None,
-                }),
-                Some(Layer::Variante(papel, base, pai)) => match objetos.iter().find(|x| x.nome == base) {
-                    Some(b) => {
-                        base_props = Some(b.props.clone());
-                        Some(Objeto {
-                            linha: no,
-                            classe: b.classe.clone(),
-                            nome: papel.clone(),
-                            papel: Some(papel),
-                            pai: pai.map_or_else(|| b.pai.clone(), Pai::Objeto),
-                            props: Vec::new(),
-                            variante_de: Some(base),
-                        })
+                Some(Layer::Nova(papel, classe, pai)) => match expande_pai(&arcos, &papel, &pai) {
+                    Ok(copias) => {
+                        if pai.ends_with("[*]") {
+                            replicados.push((papel, copias.len()));
+                        }
+                        copias
+                            .into_iter()
+                            .map(|(nome, pai)| {
+                                let o = Objeto {
+                                    linha: no,
+                                    classe: classe.clone(),
+                                    nome: nome.clone(),
+                                    papel: Some(nome),
+                                    pai: Pai::Objeto(pai),
+                                    props: Vec::new(),
+                                    variante_de: None,
+                                };
+                                (o, None)
+                            })
+                            .collect()
                     }
-                    None => {
-                        erros.push(ErroSintaxe {
-                            linha: no,
-                            msg: format!("variant de `{base}`: camada base não declarada antes"),
-                        });
-                        None
+                    Err(msg) => {
+                        erros.push(ErroSintaxe { linha: no, msg });
+                        Vec::new()
                     }
                 },
+                Some(Layer::Variante(papel, base, grupo, pai_explicito)) => {
+                    let mut out = Vec::new();
+                    match grupo.as_deref().map_or(Ok(1), |g| grupo_n(&arcos, g)) {
+                        Err(msg) => erros.push(ErroSintaxe { linha: no, msg }),
+                        Ok(n) => {
+                            if grupo.is_some() {
+                                replicados.push((papel.clone(), n));
+                            }
+                            for k in 1..=n {
+                                let sufixo = if grupo.is_some() { k.to_string() } else { String::new() };
+                                let nome = format!("{papel}{sufixo}");
+                                let base_nome = format!("{base}{sufixo}");
+                                match objetos.iter().find(|x| x.nome == base_nome) {
+                                    Some(b) => out.push((
+                                        Objeto {
+                                            linha: no,
+                                            classe: b.classe.clone(),
+                                            nome: nome.clone(),
+                                            papel: Some(nome),
+                                            pai: match &grupo {
+                                                Some(g) => Pai::Objeto(format!("{g}{k}")),
+                                                None => pai_explicito.clone().map_or_else(|| b.pai.clone(), Pai::Objeto),
+                                            },
+                                            props: Vec::new(),
+                                            variante_de: Some(base_nome),
+                                        },
+                                        Some(b.props.clone()),
+                                    )),
+                                    None => erros.push(ErroSintaxe {
+                                        linha: no,
+                                        msg: format!("variant de `{base}`: camada base não declarada antes"),
+                                    }),
+                                }
+                            }
+                        }
+                    }
+                    out
+                }
                 None => {
                     erros.push(ErroSintaxe {
                         linha: no,
                         msg: "esperado `layer <papel>: <Classe> in <pai>` ou `layer <papel>: variant <base> [in <pai>]`".into(),
                     });
-                    None
+                    Vec::new()
                 }
             }
         } else if pal == "style" {
@@ -183,7 +220,7 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
                 }),
                 _ => erros.push(ErroSintaxe { linha: no, msg: "esperado `style <nome>`".into() }),
             }
-            None
+            Vec::new()
         } else if pal == "palette" {
             match ler_paleta(cab) {
                 Some((nome, cores)) => paletas.push(Paleta { linha: no, nome, cores }),
@@ -192,7 +229,7 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
                     msg: "esperado `palette <nome> = #hex, #hex, ...`".into(),
                 }),
             }
-            None
+            Vec::new()
         } else if pal == "texture" {
             match ler_textura(cab) {
                 Some((nome, caminho)) => texturas.push(TexturaDecl { linha: no, nome, caminho }),
@@ -201,33 +238,61 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
                     msg: "esperado `texture <nome> = <caminho>`".into(),
                 }),
             }
-            None
+            Vec::new()
+        } else if eh_classe(pal) && cab.contains(" along ") {
+            match ler_arco(cab) {
+                Ok((grupo, pais)) => {
+                    arcos.push((grupo.clone(), pais.len()));
+                    pais.into_iter()
+                        .enumerate()
+                        .map(|(k, pai)| {
+                            let o = Objeto {
+                                linha: no,
+                                classe: "Attachment".into(),
+                                nome: format!("{grupo}{}", k + 1),
+                                papel: None,
+                                pai,
+                                props: Vec::new(),
+                                variante_de: None,
+                            };
+                            (o, None)
+                        })
+                        .collect()
+                }
+                Err(msg) => {
+                    erros.push(ErroSintaxe { linha: no, msg });
+                    Vec::new()
+                }
+            }
         } else if eh_classe(pal) {
             match ler_cabecalho_objeto(cab) {
-                Some((classe, nome, pai)) => Some(Objeto {
-                    linha: no,
-                    classe,
-                    nome,
-                    papel: None,
-                    pai,
-                    props: Vec::new(),
-                    variante_de: None,
-                }),
+                Some((classe, nome, pai)) => vec![(
+                    Objeto {
+                        linha: no,
+                        classe,
+                        nome,
+                        papel: None,
+                        pai,
+                        props: Vec::new(),
+                        variante_de: None,
+                    },
+                    None,
+                )],
                 None => {
                     erros.push(ErroSintaxe {
                         linha: no,
                         msg: "esperado `<Classe> <nome> in <pai>` ou `<Classe> <nome> on <ancora> [at (x, y, z)]`"
                             .into(),
                     });
-                    None
+                    Vec::new()
                 }
             }
         } else if pal.is_empty() {
             erros.push(ErroSintaxe { linha: no, msg: "instrução não reconhecida".into() });
-            None
+            Vec::new()
         } else {
             erros.push(ErroSintaxe { linha: no, msg: format!("`{pal}` não é instrução do .glint") });
-            None
+            Vec::new()
         };
 
         // Sempre consome o bloco, mesmo se o cabeçalho deu erro, para não
@@ -237,16 +302,16 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
             None => (Vec::new(), i + 1),
         };
 
-        if let Some(mut o) = obj {
+        for (mut o, base) in novos {
             if objetos.iter().any(|x| x.nome == o.nome) {
-                erros.push(ErroSintaxe { linha: no, msg: format!("objeto `{}` repetido", o.nome) });
+                erros.push(ErroSintaxe { linha: o.linha, msg: format!("objeto `{}` repetido", o.nome) });
             } else {
-                o.props = match base_props {
+                o.props = match base {
                     Some(mut base) => {
-                        mescla(&mut base, props);
+                        mescla(&mut base, props.clone());
                         base
                     }
-                    None => props,
+                    None => props.clone(),
                 };
                 objetos.push(o);
             }
@@ -279,12 +344,143 @@ fn mescla(base: &mut Vec<PropBruta>, over: Vec<PropBruta>) {
     }
 }
 
+/// Cópias `(papel, pai)` de uma layer. Pai `<grupo>[*]` vira `<papel>1..N` sobre `<grupo>1..N`.
+fn expande_pai(arcos: &[(String, usize)], papel: &str, pai: &str) -> Result<Vec<(String, String)>, String> {
+    match pai.strip_suffix("[*]") {
+        None => Ok(vec![(papel.to_string(), pai.to_string())]),
+        Some(grupo) => {
+            let n = grupo_n(arcos, grupo)?;
+            Ok((1..=n).map(|k| (format!("{papel}{k}"), format!("{grupo}{k}"))).collect())
+        }
+    }
+}
+
+/// N do arco `grupo`; erro se nenhum arco com esse nome foi declarado antes.
+fn grupo_n(arcos: &[(String, usize)], grupo: &str) -> Result<usize, String> {
+    arcos
+        .iter()
+        .find(|(g, _)| g.as_str() == grupo)
+        .map(|(_, n)| *n)
+        .ok_or_else(|| {
+            format!("grupo `{grupo}` inexistente: declare antes `Attachment {grupo}[N] on <ancora> along arc(...)`")
+        })
+}
+
+/// Teto de N num arco: evita que uma entrada externa peça milhões de attachments.
+const ARCO_N_MAX: i64 = 1000;
+
+/// `Attachment <nome>[N] on <ancora> along arc(c = (x, y, z), r = R, from = A, to = B, plane = XY|XZ|YZ)`.
+/// Devolve o nome do grupo e a pai (âncora + pos + rot) de cada um dos N attachments.
+/// Pontos inclusive nas pontas (A e B); no plano XY o rot põe o eixo Y para fora do arco.
+fn ler_arco(cab: &str) -> Result<(String, Vec<Pai>), String> {
+    const USO: &str = "esperado `Attachment <nome>[N] on <ancora> along arc(c = (x, y, z), r = R, from = A, to = B, plane = XY|XZ|YZ)`";
+    let (antes, resto) = cab.split_once(" along ").ok_or(USO)?;
+    let dentro = resto.trim().strip_prefix("arc(").and_then(|s| s.strip_suffix(')')).ok_or(USO)?;
+    let (nome_n, ancora) = match antes.split_whitespace().collect::<Vec<_>>().as_slice() {
+        ["Attachment", nome_n, "on", ancora] => (*nome_n, *ancora),
+        _ => return Err(USO.into()),
+    };
+    let (nome, n_txt) = nome_n
+        .strip_suffix(']')
+        .and_then(|s| s.split_once('['))
+        .ok_or_else(|| format!("arco precisa de `<nome>[N]`, veio `{nome_n}`"))?;
+    let n: i64 = n_txt.parse().map_err(|_| format!("N `{n_txt}` não é inteiro"))?;
+    if n < 2 {
+        return Err(format!("arco precisa de N >= 2, veio {n}"));
+    }
+    if n > ARCO_N_MAX {
+        return Err(format!("arco aceita N até {ARCO_N_MAX}, veio {n}"));
+    }
+
+    let (mut c, mut r, mut de, mut para, mut plano) = (None, None, None, None, None);
+    for parte in divide_fora(dentro, |ch| ch == ',') {
+        let (k, v) = parte
+            .split_once('=')
+            .ok_or_else(|| format!("parâmetro `{}` sem `=` no arc", parte.trim()))?;
+        let v = v.trim();
+        match k.trim() {
+            "c" => c = Some(ler_vetor3(v).ok_or_else(|| format!("c `{v}` não é (x, y, z)"))?),
+            "r" => r = Some(ler_finito(v, "r")?),
+            "from" => de = Some(ler_finito(v, "from")?),
+            "to" => para = Some(ler_finito(v, "to")?),
+            "plane" => plano = Some(v),
+            outro => return Err(format!("parâmetro `{outro}` desconhecido no arc")),
+        }
+    }
+    let falta = |nome: &str| format!("arc sem `{nome}`");
+    let [cx, cy, cz] = c.ok_or_else(|| falta("c"))?;
+    if ![cx, cy, cz].iter().all(|v| v.is_finite()) {
+        return Err("c precisa ser número finito".into());
+    }
+    let r = r.ok_or_else(|| falta("r"))?;
+    let de = de.ok_or_else(|| falta("from"))?;
+    let para = para.ok_or_else(|| falta("to"))?;
+    let plano = plano.ok_or_else(|| falta("plane"))?;
+    if !matches!(plano, "XY" | "XZ" | "YZ") {
+        return Err(format!("plane `{plano}` inválido: use XY, XZ ou YZ"));
+    }
+
+    let n = n as usize;
+    let mut pais = Vec::with_capacity(n);
+    for k in 0..n {
+        let graus = de + (para - de) * k as f64 / (n - 1) as f64;
+        if !graus.is_finite() {
+            return Err(format!("posição do ponto {} do arc sai do intervalo de números", k + 1));
+        }
+        let a = graus.to_radians();
+        let (x, y, z, rot) = match plano {
+            "XY" => (cx + r * a.cos(), cy + r * a.sin(), cz, Some(format!("(0, 0, {})", num_txt(graus - 90.0)))),
+            "XZ" => (cx + r * a.cos(), cy, cz + r * a.sin(), None),
+            _ => (cx, cy + r * a.cos(), cz + r * a.sin(), None),
+        };
+        if ![x, y, z].iter().all(|v| v.is_finite()) {
+            return Err(format!("posição do ponto {} do arc sai do intervalo de números", k + 1));
+        }
+        let pos = format!("({}, {}, {})", num_txt(x), num_txt(y), num_txt(z));
+        pais.push(Pai::Ancora { nome: ancora.to_string(), pos: Some(pos), rot });
+    }
+    Ok((nome.to_string(), pais))
+}
+
+/// Número de pos/rot: arredonda a 1e-9 para tirar ruído (cos(90°) etc.) e não sai "-0".
+/// Acima de 1e6 não arredonda: `v * 1e9` estouraria para `inf` (e o f64 já não tem essa casa).
+fn num_txt(v: f64) -> String {
+    let r = if v.abs() < 1e6 { (v * 1e9).round() / 1e9 } else { v };
+    format!("{}", r + 0.0)
+}
+
+fn ler_f64(v: &str) -> Result<f64, String> {
+    v.parse().map_err(|_| format!("`{v}` não é número"))
+}
+
+/// Número que precisa ser finito (rejeita `NaN` e `inf`, que o parse aceitaria).
+fn ler_finito(v: &str, nome: &str) -> Result<f64, String> {
+    let x = ler_f64(v)?;
+    if x.is_finite() {
+        Ok(x)
+    } else {
+        Err(format!("{nome} precisa ser número finito, veio `{v}`"))
+    }
+}
+
+/// `(x, y, z)` -> três números.
+fn ler_vetor3(s: &str) -> Option<[f64; 3]> {
+    let v = s
+        .strip_prefix('(')?
+        .strip_suffix(')')?
+        .split(',')
+        .map(|p| p.trim().parse::<f64>().ok())
+        .collect::<Option<Vec<f64>>>()?;
+    <[f64; 3]>::try_from(v).ok()
+}
+
 /// Lê `per hit { timeline { ... } }` ou `timeline { ... }` a partir de `i`.
 /// Devolve (eventos, por_golpe, próximo índice).
 fn ler_golpe(
     linhas: &[(usize, &str)],
     i: usize,
     erros: &mut Vec<ErroSintaxe>,
+    rep: &[(String, usize)],
 ) -> (Vec<Evento>, bool, usize) {
     let (no, raw) = linhas[i];
     if palavra(raw) != "per" {
@@ -292,7 +488,7 @@ fn ler_golpe(
             erros.push(ErroSintaxe { linha: no, msg: "esperado `timeline {`".into() });
             return (Vec::new(), false, i + 1);
         }
-        let (ev, prox) = ler_timeline(linhas, i, erros);
+        let (ev, prox) = ler_timeline(linhas, i, erros, rep);
         return (ev, false, prox);
     }
     if !cabecalho_abre(raw, "per hit") {
@@ -304,7 +500,7 @@ fn ler_golpe(
         erros.push(ErroSintaxe { linha: no, msg: "esperado `timeline {` dentro de `per hit`".into() });
         return (Vec::new(), true, i + 1);
     }
-    let (ev, k) = ler_timeline(linhas, j, erros);
+    let (ev, k) = ler_timeline(linhas, j, erros, rep);
     let m = prox_nao_vazia(linhas, k);
     if m == linhas.len() {
         erros.push(ErroSintaxe { linha: no, msg: "`per hit {` sem `}` até o fim do arquivo".into() });
@@ -335,6 +531,7 @@ fn ler_timeline(
     linhas: &[(usize, &str)],
     hdr: usize,
     erros: &mut Vec<ErroSintaxe>,
+    rep: &[(String, usize)],
 ) -> (Vec<Evento>, usize) {
     let mut evs = Vec::new();
     let mut k = hdr + 1;
@@ -348,14 +545,22 @@ fn ler_timeline(
         if t == "}" {
             return (evs, k);
         }
-        ler_linha_timeline(no, t, &mut evs, erros);
+        ler_linha_timeline(no, t, &mut evs, erros, rep);
     }
     erros.push(ErroSintaxe { linha: linhas[hdr].0, msg: "`{` sem `}` até o fim do arquivo".into() });
     (evs, k)
 }
 
 /// `<t>  <acao>, <acao>, ...` -> um Evento por ação, todos com o mesmo t.
-fn ler_linha_timeline(no: usize, t: &str, evs: &mut Vec<Evento>, erros: &mut Vec<ErroSintaxe>) {
+/// Ação sobre layer replicada vira uma por cópia (`fogo` -> `fogo1`..`fogoN`).
+/// `emit <papel> N sweep D` põe a cópia i no tempo t + (i-1)*D.
+fn ler_linha_timeline(
+    no: usize,
+    t: &str,
+    evs: &mut Vec<Evento>,
+    erros: &mut Vec<ErroSintaxe>,
+    rep: &[(String, usize)],
+) {
     let (tempo, resto) = match t.split_once(char::is_whitespace) {
         Some((a, b)) => (a, b.trim()),
         None => (t, ""),
@@ -369,11 +574,58 @@ fn ler_linha_timeline(no: usize, t: &str, evs: &mut Vec<Evento>, erros: &mut Vec
         return;
     }
     for parte in divide_fora(resto, |c| c == ',') {
-        match ler_acao(parte.trim()) {
-            Ok(acao) => evs.push(Evento { linha: no, t: tempo, acao }),
-            Err(msg) => erros.push(ErroSintaxe { linha: no, msg }),
+        let parte = parte.trim();
+        let (texto, sweep) = match parte.split_once(" sweep ") {
+            Some((a, d)) if a.split_whitespace().next() == Some("emit") => (a.trim(), Some(d.trim())),
+            _ => (parte, None),
+        };
+        let acao = match ler_acao(texto) {
+            Ok(a) => a,
+            Err(msg) => {
+                erros.push(ErroSintaxe { linha: no, msg });
+                continue;
+            }
+        };
+        let passo = match sweep {
+            None => 0.0,
+            Some(d) => match d.parse::<f64>() {
+                Ok(d) => d,
+                Err(_) => {
+                    erros.push(ErroSintaxe { linha: no, msg: format!("sweep `{d}` não é número") });
+                    continue;
+                }
+            },
+        };
+        let obj = objeto_da(&acao).to_string();
+        match rep.iter().find(|(p, _)| *p == obj) {
+            Some((_, n)) => {
+                for k in 0..*n {
+                    let novo = format!("{obj}{}", k + 1);
+                    let t_k = tempo + k as f64 * passo;
+                    evs.push(Evento { linha: no, t: t_k, acao: com_obj(&acao, novo) });
+                }
+            }
+            None if sweep.is_some() => erros.push(ErroSintaxe {
+                linha: no,
+                msg: format!("sweep só vale para layer replicada: `{obj}` não é"),
+            }),
+            None => evs.push(Evento { linha: no, t: tempo, acao }),
         }
     }
+}
+
+fn objeto_da(acao: &Acao) -> &str {
+    match acao {
+        Acao::Emit { obj, .. } | Acao::Set { obj, .. } | Acao::Tween { obj, .. } => obj,
+    }
+}
+
+fn com_obj(acao: &Acao, novo: String) -> Acao {
+    let mut a = acao.clone();
+    match &mut a {
+        Acao::Emit { obj, .. } | Acao::Set { obj, .. } | Acao::Tween { obj, .. } => *obj = novo,
+    }
+    a
 }
 
 fn ler_acao(s: &str) -> Result<Acao, String> {
@@ -536,8 +788,8 @@ fn ler_cabecalho_objeto(cab: &str) -> Option<(String, String, Pai)> {
 enum Layer {
     /// (papel, classe, pai)
     Nova(String, String, String),
-    /// (papel, base, pai opcional: sem `in`, herda o pai da base)
-    Variante(String, String, Option<String>),
+    /// (papel, base, grupo sem `[*]` quando replicada, pai explícito de `variant ... in <pai>`; sem os dois, herda o pai da base)
+    Variante(String, String, Option<String>, Option<String>),
 }
 
 fn ler_layer(cab: &str) -> Option<Layer> {
@@ -548,9 +800,15 @@ fn ler_layer(cab: &str) -> Option<Layer> {
         return None;
     }
     match r.split_whitespace().collect::<Vec<_>>().as_slice() {
-        ["variant", base] => Some(Layer::Variante(papel.to_string(), base.to_string(), None)),
+        ["variant", base] => Some(Layer::Variante(papel.to_string(), base.to_string(), None, None)),
+        ["variant", base, "in", grupo] if grupo.ends_with("[*]") => Some(Layer::Variante(
+            papel.to_string(),
+            base.to_string(),
+            Some(grupo[..grupo.len() - "[*]".len()].to_string()),
+            None,
+        )),
         ["variant", base, "in", pai] => {
-            Some(Layer::Variante(papel.to_string(), base.to_string(), Some(pai.to_string())))
+            Some(Layer::Variante(papel.to_string(), base.to_string(), None, Some(pai.to_string())))
         }
         [classe, "in", pai] if eh_classe(classe) => {
             Some(Layer::Nova(papel.to_string(), classe.to_string(), pai.to_string()))
@@ -986,5 +1244,149 @@ Attachment a on root rot (0, 0, 90)").unwrap_err();
     fn at_so_com_on() {
         let erros = ler("effect x\nBeam b in a at (0, 1, 0)").unwrap_err();
         assert!(erros.iter().any(|e| e.linha == 2 && e.msg.contains("esperado `<Classe> <nome> in <pai>`")));
+    }
+
+    const ARCO: &str = "effect x\nAttachment tubo[4] on root along arc(c = (0, 1, -3), r = 2, from = -90, to = 90, plane = XY)";
+
+    fn vetor(s: &str) -> [f64; 3] {
+        ler_vetor3(s).expect("vetor")
+    }
+
+    fn perto(a: [f64; 3], b: [f64; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)
+    }
+
+    fn pos_rot(o: &Objeto) -> ([f64; 3], Option<[f64; 3]>) {
+        match &o.pai {
+            Pai::Ancora { pos, rot, .. } => (vetor(pos.as_deref().unwrap()), rot.as_deref().map(vetor)),
+            outro => panic!("esperado âncora, veio {outro:?}"),
+        }
+    }
+
+    #[test]
+    fn arco_xy_posicoes_e_rot() {
+        let e = ler(ARCO).unwrap();
+        let nomes: Vec<&str> = e.objetos.iter().map(|o| o.nome.as_str()).collect();
+        assert_eq!(nomes, ["tubo1", "tubo2", "tubo3", "tubo4"]);
+        let s3 = 3f64.sqrt();
+        let esperado = [
+            ([0.0, -1.0, -3.0], [0.0, 0.0, -180.0]),
+            ([s3, 0.0, -3.0], [0.0, 0.0, -120.0]),
+            ([s3, 2.0, -3.0], [0.0, 0.0, -60.0]),
+            ([0.0, 3.0, -3.0], [0.0, 0.0, 0.0]),
+        ];
+        for (o, (pos, rot)) in e.objetos.iter().zip(esperado) {
+            assert_eq!(o.classe, "Attachment");
+            let (p, r) = pos_rot(o);
+            assert!(perto(p, pos), "{} pos {p:?}", o.nome);
+            assert!(perto(r.unwrap(), rot), "{} rot {r:?}", o.nome);
+        }
+    }
+
+    #[test]
+    fn arco_xz_e_yz() {
+        let xz = ler("effect x\nAttachment a[2] on root along arc(c = (0, 1, -3), r = 2, from = 0, to = 90, plane = XZ)").unwrap();
+        assert!(perto(pos_rot(objeto(&xz, "a2")).0, [0.0, 1.0, -1.0]));
+        assert_eq!(pos_rot(objeto(&xz, "a1")).1, None);
+        let yz = ler("effect x\nAttachment a[2] on root along arc(c = (0, 1, -3), r = 2, from = 0, to = 90, plane = YZ)").unwrap();
+        assert!(perto(pos_rot(objeto(&yz, "a1")).0, [0.0, 3.0, -3.0]));
+        assert!(perto(pos_rot(objeto(&yz, "a2")).0, [0.0, 1.0, -1.0]));
+    }
+
+    #[test]
+    fn arco_erros_claros() {
+        let trocado = |txt: &str| format!("effect x\nAttachment t[3] on root along arc({txt})");
+        let plano = ler(&trocado("c = (0, 1, -3), r = 2, from = 0, to = 90, plane = AB")).unwrap_err();
+        assert!(plano.iter().any(|e| e.linha == 2 && e.msg.contains("plane `AB` inválido")));
+        let um = ler("effect x\nAttachment t[1] on root along arc(c = (0, 1, -3), r = 2, from = 0, to = 90, plane = XY)").unwrap_err();
+        assert!(um.iter().any(|e| e.msg.contains("N >= 2")));
+        let sem_n = ler("effect x\nAttachment t on root along arc(c = (0, 1, -3), r = 2, from = 0, to = 90, plane = XY)").unwrap_err();
+        assert!(sem_n.iter().any(|e| e.msg.contains("`<nome>[N]`")));
+        let grupo = ler("effect x\nlayer fogo: ParticleEmitter in nada[*] { Rate = 0 }").unwrap_err();
+        assert!(grupo.iter().any(|e| e.linha == 2 && e.msg.contains("grupo `nada` inexistente")));
+    }
+
+    #[test]
+    fn arco_n_gigante_erra_sem_alocar() {
+        let gigante = ler("effect x\nAttachment t[3000000000] on root along arc(c = (0, 1, -3), r = 2, from = 0, to = 90, plane = XY)").unwrap_err();
+        assert!(gigante.iter().any(|e| e.linha == 2 && e.msg.contains("arco aceita N até 1000, veio 3000000000")));
+        let no_teto = ler(&format!("effect x\nAttachment t[{ARCO_N_MAX}] on root along arc(c = (0, 1, -3), r = 2, from = 0, to = 90, plane = XY)"));
+        assert!(no_teto.is_ok());
+    }
+
+    #[test]
+    fn arco_valor_nao_finito_erra_na_linha() {
+        let trocado = |txt: &str| format!("effect x\nAttachment t[2] on root along arc({txt})");
+        let nan = ler(&trocado("c = (0, 1, -3), r = NaN, from = 0, to = 90, plane = XY")).unwrap_err();
+        assert!(nan.iter().any(|e| e.linha == 2 && e.msg.contains("r precisa ser número finito")));
+        let inf = ler(&trocado("c = (0, 1, -3), r = 2, from = -inf, to = 90, plane = XY")).unwrap_err();
+        assert!(inf.iter().any(|e| e.linha == 2 && e.msg.contains("from precisa ser número finito")));
+        let c_nan = ler(&trocado("c = (NaN, 1, -3), r = 2, from = 0, to = 90, plane = XY")).unwrap_err();
+        assert!(c_nan.iter().any(|e| e.msg.contains("c precisa ser número finito")));
+        let estoura = ler(&trocado("c = (1e308, 0, 0), r = 1e308, from = 0, to = 90, plane = XY")).unwrap_err();
+        assert!(estoura.iter().any(|e| e.msg.contains("sai do intervalo de números")));
+        // Valor finito grande: o arredondamento de num_txt não pode gerar `inf` no texto.
+        let grande = ler(&trocado("c = (1e300, 0, 0), r = 1, from = 0, to = 90, plane = XY")).unwrap();
+        let pos = match &grande.objetos[0].pai {
+            Pai::Ancora { pos: Some(p), .. } => p.clone(),
+            outro => panic!("pai inesperado: {outro:?}"),
+        };
+        assert!(!pos.contains("inf") && !pos.contains("NaN"), "pos: {pos}");
+        for comp in pos.trim_matches(|ch| ch == '(' || ch == ')').split(',') {
+            assert!(comp.trim().parse::<f64>().unwrap().is_finite(), "componente: {comp}");
+        }
+        // Graus que estouram em `para - de`: erro na linha do arco, não NaN na posição.
+        let graus_inf = ler(&trocado("c = (0, 1, -3), r = 2, from = -1e308, to = 1e308, plane = XY")).unwrap_err();
+        assert!(graus_inf.iter().any(|e| e.linha == 2 && e.msg.contains("sai do intervalo de números")));
+    }
+
+    #[test]
+    fn layer_replicada_e_variante_de_grupo() {
+        let src = format!("{ARCO}\nlayer fogo: ParticleEmitter in tubo[*] {{ Rate = 0 }}\nlayer brasa: variant fogo in tubo[*] {{ Rate = 5 }}");
+        let e = ler(&src).unwrap();
+        assert_eq!(e.objetos.len(), 12);
+        let f3 = objeto(&e, "fogo3");
+        assert_eq!(f3.papel.as_deref(), Some("fogo3"));
+        assert_eq!(f3.pai, Pai::Objeto("tubo3".into()));
+        assert_eq!(f3.classe, "ParticleEmitter");
+        assert_eq!(prop(f3, "Rate").valor, "0");
+        let b2 = objeto(&e, "brasa2");
+        assert_eq!(b2.variante_de.as_deref(), Some("fogo2"));
+        assert_eq!(b2.pai, Pai::Objeto("tubo2".into()));
+        assert_eq!(prop(b2, "Rate").valor, "5");
+    }
+
+    #[test]
+    fn emit_com_sweep_escalona_copias() {
+        let src = format!("{ARCO}\nlayer fogo: ParticleEmitter in tubo[*] {{ Rate = 0 }}\ntimeline {{\n  0.1 emit fogo 2 sweep 0.01\n}}");
+        let e = ler(&src).unwrap();
+        assert_eq!(e.timeline.len(), 4);
+        for (k, ev) in e.timeline.iter().enumerate() {
+            let esperado_t = 0.1 + k as f64 * 0.01;
+            assert!((ev.t - esperado_t).abs() < 1e-9, "t {} na cópia {}", ev.t, k + 1);
+            assert_eq!(ev.acao, Acao::Emit { obj: format!("fogo{}", k + 1), n: 2 });
+        }
+    }
+
+    #[test]
+    fn emit_sem_sweep_e_tween_set_valem_para_todas() {
+        let src = format!(
+            "{ARCO}\nlayer fogo: ParticleEmitter in tubo[*] {{ Rate = 0 }}\ntimeline {{\n  0.2 emit fogo 1\n  0.3 set fogo.Rate = 2\n  0.3 tween fogo.Size 0 -> 1 0.5\n}}"
+        );
+        let e = ler(&src).unwrap();
+        assert_eq!(e.timeline.len(), 12);
+        assert!(e.timeline[..4].iter().all(|ev| ev.t == 0.2));
+        assert!(e.timeline[4..8].iter().all(|ev| ev.t == 0.3));
+        match &e.timeline[8].acao {
+            Acao::Tween { obj, prop, .. } => assert_eq!((obj.as_str(), prop.as_str()), ("fogo1", "Size")),
+            outra => panic!("esperado Tween, veio {outra:?}"),
+        }
+        assert_eq!(e.timeline[11].acao, Acao::Tween { obj: "fogo4".into(), prop: "Size".into(), de: "0".into(), para: "1".into(), dur: 0.5, estilo: None, direcao: None });
+    }
+
+    #[test]
+    fn sweep_so_em_layer_replicada() {
+        let erros = ler("effect x\nParticleEmitter core in r\ntimeline {\n  0 emit core 2 sweep 0.01\n}").unwrap_err();
+        assert!(erros.iter().any(|e| e.linha == 4 && e.msg.contains("sweep só vale para layer replicada")));
     }
 }

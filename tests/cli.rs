@@ -1400,3 +1400,32 @@ fn assets_subir_camada_inexistente_nao_envia_e_sai_1() {
     assert!(!dir.join("assets.txt").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn arco_com_layer_replicada_passa_em_check_e_run() {
+    let dir = pasta_temp("arco-fogo");
+    let caminho = dir.join("fogo_arco.glint");
+    std::fs::write(
+        &caminho,
+        "effect fogo_arco
+Attachment tubo[4] on root along arc(c = (0, 1, -3), r = 2, from = -90, to = 90, plane = XY)
+
+layer fogo: ParticleEmitter in tubo[*] {
+  Rate = 0, Speed = 0.001, Lifetime = 0.25..0.3
+  Size = [0:6, 1:8.5], Transparency = [0:0, 0.7:0, 1:1]
+  Color = #FFFFFF, LightEmission = 1, LightInfluence = 0, Brightness = 6
+}
+
+timeline {
+  0.00  emit fogo 2 sweep 0.02
+}
+",
+    )
+    .unwrap();
+    let c = glint_em(&dir, &["check", texto(&caminho)]);
+    assert_eq!(codigo(&c), 0, "{}", stdout(&c));
+    let saida = dir.join("saida");
+    let r = glint_em(&dir, &["run", texto(&caminho), "--saida", texto(&saida)]);
+    assert_eq!(codigo(&r), 0, "{}", stdout(&r));
+    let _ = std::fs::remove_dir_all(&dir);
+}
