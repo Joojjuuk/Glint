@@ -1,0 +1,6 @@
+.env
+.env.*
+PLANO.md
+/target/
+.glint/
+.claude/settings.local.json
