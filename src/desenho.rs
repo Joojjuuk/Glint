@@ -79,9 +79,11 @@ pub fn quadro_alfa(t: &Tex, shape: &str, vida: f64, s: u32) -> Vec<f32> {
         return vec![0.0; (s * s) as usize];
     };
     let mut out = Vec::with_capacity((s * s) as usize);
+    // O brush sorteia os traços uma vez por quadro, não por pixel.
+    let pincel = (sh.forma.nome == "brush").then(|| monta_pincel(&sh.forma, vida));
     for py in 0..s {
         for px in 0..s {
-            out.push(alfa_pixel(sh, vida, s, px, py));
+            out.push(alfa_pixel(sh, pincel.as_ref(), vida, s, px, py));
         }
     }
     out
@@ -128,7 +130,8 @@ fn vida_do_quadro(t: &Tex, i: u32, n: u32) -> f64 {
     }
 }
 
-fn alfa_pixel(sh: &Shape, v: f64, s: u32, px: u32, py: u32) -> f32 {
+/// Alfa de um pixel. `pincel` é `Some` para `brush` (montado por `monta_pincel`), `None` nas outras.
+fn alfa_pixel(sh: &Shape, pincel: Option<&Pincel>, v: f64, s: u32, px: u32, py: u32) -> f32 {
     let sf = s as f64;
     let (mut x, mut y) = ((px as f64 + 0.5) / sf - 0.5, 0.5 - (py as f64 + 0.5) / sf);
 
@@ -149,19 +152,11 @@ fn alfa_pixel(sh: &Shape, v: f64, s: u32, px: u32, py: u32) -> f32 {
         }
     }
 
-    // 2. Distância com sinal da forma.
-    let mut d = distancia(&sh.forma, v, x, y);
-
-    // 3. Rasgo da borda pelo ruído.
-    for m in sh.mods.iter().filter(|m| m.nome == "rip") {
-        let amount = ler(m, v, "amount", 0.0);
-        let scale = ler(m, v, "scale", 6.0);
-        let seed = ler(m, v, "seed", 0.0).round() as i64;
-        d += amount * 0.06 * (2.0 * ruido(x * scale, y * scale, seed) - 1.0);
-    }
-
-    // 4. Distância em alfa.
-    let mut alfa = (0.5 - d * sf).clamp(0.0, 1.0);
+    // 2-4b. Intensidade da forma: o brush tem a sua; as outras usam distância com sinal.
+    let mut alfa = match pincel {
+        Some(p) => intensidade_pincel(p, x, y),
+        None => alfa_forma(sh, v, x, y, sf),
+    };
 
     // 5. Modificadores de alfa, na ordem.
     for m in &sh.mods {
@@ -183,15 +178,7 @@ fn alfa_pixel(sh: &Shape, v: f64, s: u32, px: u32, py: u32) -> f32 {
                 let seed = ler(m, v, "seed", 0.0).round() as i64;
                 let rho = x.hypot(y);
                 let u = (y.atan2(x).to_degrees() + 360.0) % 360.0 / 360.0;
-                // Três oitavas (pesos 1, 0.5, 0.25) normalizadas pela soma 1.75.
-                let mut n = 0.0;
-                let mut peso = 1.0;
-                for o in 0..3u32 {
-                    let f = 2f64.powi(o as i32);
-                    n += peso * ruido(rho * radial * f, (u - v * speed) * along * f, seed + o as i64);
-                    peso *= 0.5;
-                }
-                n /= 1.75;
+                let n = ruido3(rho * radial, (u - v * speed) * along, seed);
                 alfa = (alfa * (1.0 + quantia * (2.0 * n - 1.0)).clamp(0.0, 2.0)).clamp(0.0, 1.0);
             }
             "erode" => {
@@ -212,29 +199,264 @@ fn alfa_pixel(sh: &Shape, v: f64, s: u32, px: u32, py: u32) -> f32 {
     alfa as f32
 }
 
+/// Alfa de uma forma que não é brush, antes dos modificadores de alfa: distância com sinal,
+/// rasgo (rip) e, no arc, gaussiana e línguas de chama.
+fn alfa_forma(sh: &Shape, v: f64, x: f64, y: f64, sf: f64) -> f64 {
+    // Distância com sinal da forma. No arc suave, é dr (positiva fora) e o alfa vem da gaussiana.
+    let geo = if sh.forma.nome == "arc" { arco_dr(&sh.forma, v, x, y) } else { None };
+    let suave = sh.forma.nome == "arc" && (tem(&sh.forma, "soft_out") || tem(&sh.forma, "soft_in"));
+    let mut d = if suave { geo.map_or(0.0, |(dr, _, _)| dr) } else { distancia(&sh.forma, v, x, y) };
+
+    // Rasgo da borda pelo ruído.
+    for m in sh.mods.iter().filter(|m| m.nome == "rip") {
+        let amount = ler(m, v, "amount", 0.0);
+        let scale = ler(m, v, "scale", 6.0);
+        let seed = ler(m, v, "seed", 0.0).round() as i64;
+        d += amount * 0.06 * (2.0 * ruido(x * scale, y * scale, seed) - 1.0);
+    }
+
+    // Distância em alfa; no arc suave, gaussiana assimétrica de dr vezes o afinamento.
+    let mut alfa = if suave {
+        let fu = geo.map_or(0.0, |(_, fu, _)| fu);
+        let (so, si) = (ler(&sh.forma, v, "soft_out", 0.012), ler(&sh.forma, v, "soft_in", 0.10));
+        gaussiana(d, so, si) * fu
+    } else {
+        (0.5 - d * sf).clamp(0.0, 1.0)
+    };
+
+    // Línguas de chama para fora do arc, por máximo com o alfa base.
+    if let Some((dr, fu, u)) = geo {
+        let (tongues, tl) = (ler(&sh.forma, v, "tongues", 0.0), ler(&sh.forma, v, "tongue_len", 0.06));
+        if dr > 0.0 && dr < tl {
+            let seed = ler(&sh.forma, v, "seed", 0.0).round() as i64;
+            let n = ruido3(x.hypot(y) * 25.0, u * 9.0 - v * 0.6, seed);
+            let lingua = tongues * ((n - 0.55) * 5.0).clamp(0.0, 1.0) * (-(dr / (tl * 0.6)).powi(2)).exp();
+            alfa = alfa.max(lingua * fu);
+        }
+    }
+    alfa
+}
+
+/// Pincel do `brush` numa vida: parâmetros avaliados e traços, línguas e caudas já sorteados.
+struct Pincel {
+    r: f64,
+    sweep: f64,
+    start: f64,
+    wave: f64,
+    head: f64,
+    tail: f64,
+    head_soft: f64,
+    tail_soft: f64,
+    crescent: f64,
+    tracos: Vec<Traco>,
+    linguas: Vec<Lingua>,
+    caudas: Vec<Cauda>,
+}
+
+struct Traco {
+    rc: f64,
+    u0: f64,
+    u1: f64,
+    w: f64,
+    k: f64,
+    fase: f64,
+    freq: f64,
+}
+
+struct Lingua {
+    uc: f64,
+    l: f64,
+    inc: f64,
+    k: f64,
+}
+
+struct Cauda {
+    rc0: f64,
+    queda: f64,
+    k: f64,
+}
+
+/// Gerador splitmix64 determinístico, sem crate.
+struct Sorteio(u64);
+
+impl Sorteio {
+    fn uniforme(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        (z >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn entre(&mut self, a: f64, b: f64) -> f64 {
+        a + (b - a) * self.uniforme()
+    }
+
+    /// N(0, 1) por Box-Muller; a 2ª normal do par é descartada.
+    fn normal(&mut self) -> f64 {
+        let (u1, u2) = (1.0 - self.uniforme(), self.uniforme());
+        (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
+    }
+}
+
+/// Monta o pincel na vida `v`. A ordem dos sorteios não depende da vida: entre quadros e
+/// pixels só mudam os valores, nunca a sequência.
+fn monta_pincel(f: &Chamada, v: f64) -> Pincel {
+    let n = |chave: &str, padrao: f64| ler(f, v, chave, padrao);
+    let conta = |chave: &str, padrao: f64| n(chave, padrao).round().max(0.0) as usize;
+    let mut g = Sorteio(n("seed", 0.0).round() as i64 as u64);
+    let (r, offset, spread) = (n("r", 0.36), n("offset", -0.03), n("spread", 0.035));
+    let (width, len, flow) = (n("width", 0.014), n("len", 0.6), n("flow", 0.0));
+    // Negativo viraria env = sin^(-k), que explode nas pontas: negativo vale 0 (desligado).
+    let crescent = n("crescent", 0.6).max(0.0);
+    let tracos = (0..conta("count", 100.0))
+        .map(|_| {
+            let rc = r + offset + spread * g.normal();
+            let u0 = g.entre(if crescent > 0.0 { 0.0 } else { -0.1 }, 0.75) + flow * v;
+            let span = len * g.entre(0.33, 1.0);
+            let u1 = if crescent > 0.0 { (u0 + span).min(1.0) } else { u0 + span };
+            let w = width * g.entre(0.2, 1.0);
+            let k = g.entre(0.4, 1.0);
+            let fase = g.entre(0.0, 2.0 * PI);
+            let freq = g.entre(6.0, 14.0);
+            Traco { rc, u0, u1, w, k, fase, freq }
+        })
+        .collect();
+    let (lick_len, lean) = (n("lick_len", 0.09), n("lean", 0.06));
+    let linguas = (0..conta("licks", 0.0))
+        .map(|_| {
+            let uc = g.entre(0.05, 0.95);
+            let l = lick_len * g.entre(0.5, 1.5);
+            let inc = lean * g.entre(0.5, 1.6);
+            let k = g.entre(0.5, 0.9);
+            Lingua { uc, l, inc, k }
+        })
+        .collect();
+    let tail_drop = n("tail_drop", 0.1);
+    let caudas = (0..conta("tails", 0.0))
+        .map(|_| {
+            let rc0 = r + g.entre(-0.05, 0.02);
+            let queda = tail_drop * g.entre(0.5, 1.5);
+            let k = g.entre(0.5, 0.9);
+            Cauda { rc0, queda, k }
+        })
+        .collect();
+    Pincel {
+        r,
+        sweep: n("sweep", 170.0),
+        start: n("start", 180.0),
+        wave: n("wave", 0.008),
+        head: n("head", 1.0),
+        tail: n("tail", 0.0),
+        head_soft: n("head_soft", 0.12),
+        tail_soft: n("tail_soft", 0.25),
+        crescent,
+        tracos,
+        linguas,
+        caudas,
+    }
+}
+
+/// Degrau de borda: 0 em `x` < 0 e 1 em `x` >= `soft`, linear no meio. Com `soft` < 1e-9 é corte reto.
+fn degrau(x: f64, soft: f64) -> f64 {
+    if soft < 1e-9 {
+        if x >= 0.0 { 1.0 } else { 0.0 }
+    } else {
+        (x / soft).clamp(0.0, 1.0)
+    }
+}
+
+/// Intensidade do brush em (x, y): máximo de traços, línguas e caudas, multiplicado pelo degradê
+/// clamp((head - u)/head_soft) * clamp((u - tail)/tail_soft), zero fora de [tail, head] em u.
+/// Não há distância com sinal nem rip; o alfa é esta intensidade, sem clamp aqui.
+fn intensidade_pincel(p: &Pincel, x: f64, y: f64) -> f64 {
+    let rho = x.hypot(y);
+    let theta = y.atan2(x).to_degrees();
+    let delta = (theta - p.start + 180.0).rem_euclid(360.0) - 180.0;
+    let u = delta / p.sweep + 0.5;
+    if u < p.tail || u > p.head {
+        return 0.0;
+    }
+    let borda = degrau(p.head - u, p.head_soft) * degrau(u - p.tail, p.tail_soft);
+    // Crescente: env(u) = sin(pi u)^crescent, 0 nas pontas e 1 no meio. Com crescent 0 vale 1.
+    let envelope = |u: f64| (PI * u.clamp(0.0, 1.0)).sin().powf(p.crescent);
+    let env = envelope(u);
+    let mut i = 0.0f64;
+    for t in &p.tracos {
+        let f = (u - t.u0) / (t.u1 - t.u0);
+        if !(0.0..=1.0).contains(&f) {
+            continue;
+        }
+        let rc = p.r + env * (t.rc - p.r);
+        let dr = rho - rc;
+        // Longe do traço a gaussiana é ínfima: pula sem calcular exp.
+        if dr.abs() > 4.0 * t.w + p.wave {
+            continue;
+        }
+        let seno = (PI * f).sin();
+        let largura = if p.crescent > 0.0 { t.w * (0.25 + 0.75 * env) } else { t.w * (0.3 + 0.7 * seno) };
+        let z = (dr - env * p.wave * (u * t.freq + t.fase).sin()) / largura;
+        i = i.max(t.k * seno.powf(0.7) * (-z * z).exp());
+    }
+    for l in &p.linguas {
+        let s = (rho - p.r) / l.l;
+        if rho > p.r - 0.01 && (0.0..1.0).contains(&s) {
+            let e = (u - l.uc - l.inc * s.powf(1.6)) / (0.025 * (1.0 - s).powf(1.5) + 1e-4);
+            i = i.max(l.k * envelope(l.uc) * (-e * e).exp() * (1.0 - s).powf(0.6));
+        }
+    }
+    for c in &p.caudas {
+        let t = (u - 0.85) / 0.3;
+        if (0.0..=1.0).contains(&t) {
+            let rcu = c.rc0 - c.queda * t * t;
+            let e = (rho - rcu) / (0.006 * (1.0 - t) + 0.001);
+            i = i.max(c.k * (-e * e).exp() * (1.0 - t).powf(0.8));
+        }
+    }
+    (i * borda).clamp(0.0, 1.0)
+}
+
+/// Arc no ponto (x, y): (dr, fu, u). dr = rho - r (positiva fora), fu é o afinamento de `taper`
+/// e u a posição ao longo do arco, em [0, 1]. `None` fora do intervalo angular.
+fn arco_dr(f: &Chamada, v: f64, x: f64, y: f64) -> Option<(f64, f64, f64)> {
+    let rho = x.hypot(y);
+    let theta = y.atan2(x).to_degrees();
+    let raio = ler(f, v, "r", 0.35);
+    let sweep = ler(f, v, "sweep", 180.0);
+    let start = ler(f, v, "start", 90.0);
+    let delta = (theta - start + 180.0).rem_euclid(360.0) - 180.0;
+    let u = delta / sweep + 0.5;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let fu = match texto(f, "taper").unwrap_or("none") {
+        "both" => (PI * u).sin(),
+        "start" => u,
+        "end" => 1.0 - u,
+        _ => 1.0,
+    };
+    Some((rho - raio, fu, u))
+}
+
+/// Gaussiana assimétrica em dr: `so` fora (dr > 0), `si` dentro, com 1.2 dentro.
+fn gaussiana(dr: f64, so: f64, si: f64) -> f64 {
+    if dr > 0.0 {
+        (-(dr / so).powi(2)).exp()
+    } else {
+        (-1.2 * (dr / si).powi(2)).exp()
+    }
+}
+
 /// Distância com sinal (unidade de célula; negativa dentro) da forma no ponto (x, y).
 fn distancia(f: &Chamada, v: f64, x: f64, y: f64) -> f64 {
     let rho = x.hypot(y);
     let theta = y.atan2(x).to_degrees();
     match f.nome.as_str() {
-        "arc" => {
-            let raio = ler(f, v, "r", 0.35);
-            let sweep = ler(f, v, "sweep", 180.0);
-            let largura = ler(f, v, "width", 0.08);
-            let start = ler(f, v, "start", 90.0);
-            let delta = (theta - start + 180.0).rem_euclid(360.0) - 180.0;
-            let u = delta / sweep + 0.5;
-            if !(0.0..=1.0).contains(&u) {
-                return 1.0;
-            }
-            let fu = match texto(f, "taper").unwrap_or("none") {
-                "both" => (PI * u).sin(),
-                "start" => u,
-                "end" => 1.0 - u,
-                _ => 1.0,
-            };
-            (rho - raio).abs() - largura * fu / 2.0
-        }
+        "arc" => match arco_dr(f, v, x, y) {
+            None => 1.0,
+            Some((dr, fu, _)) => dr.abs() - ler(f, v, "width", 0.08) * fu / 2.0,
+        },
         "ring" => (rho - ler(f, v, "r", 0.35)).abs() - ler(f, v, "width", 0.05) / 2.0,
         "circle" => rho - ler(f, v, "r", 0.3),
         "rays" => {
@@ -331,6 +553,23 @@ fn canto(ix: i64, iy: i64, seed: i64) -> f64 {
     (h & 0xFFFF) as f64 / 65535.0
 }
 
+/// Três oitavas de `ruido` (pesos 1, 0.5, 0.25; frequência dobra a cada oitava), em [0, 1].
+fn ruido3(x: f64, y: f64, seed: i64) -> f64 {
+    let mut n = 0.0;
+    let mut peso = 1.0;
+    for o in 0..3u32 {
+        let f = 2f64.powi(o as i32);
+        n += peso * ruido(x * f, y * f, seed + o as i64);
+        peso *= 0.5;
+    }
+    n / 1.75
+}
+
+/// Se o argumento `chave` foi escrito na chamada.
+fn tem(c: &Chamada, chave: &str) -> bool {
+    c.args.iter().any(|(k, _)| nome_arg(c, k) == chave)
+}
+
 /// Valor de um argumento numérico, avaliado na vida `v`; `padrao` se ausente.
 fn ler(c: &Chamada, v: f64, chave: &str, padrao: f64) -> f64 {
     c.args
@@ -371,15 +610,35 @@ fn nome_arg<'a>(c: &Chamada, k: &'a str) -> &'a str {
 }
 
 /// Parâmetros aceitos de cada forma e modificador; o 1º é o posicional.
+/// arc: `soft_out` e `soft_in` (células; padrões 0.012 e 0.10) trocam a borda dura por degradê
+/// gaussiano em dr = rho - r, quando algum deles aparece. `tongues` (0..1, padrão 0) põe línguas
+/// de chama para fora, com comprimento `tongue_len` (padrão 0.06) e ruído de `seed`.
+/// brush: chama em pinceladas, dezenas de traços finos ao longo de um arco (`count`, espalhados
+/// em `offset`/`spread` do raio `r`, com largura `width` e comprimento `len`), mais `licks` línguas
+/// pontudas para fora e `tails` caudas em chicote. Sem `rip`; o alfa é a intensidade direta.
+/// `head` e `tail` cortam em u (padrão 0 a 1) e `flow` desloca os traços por vida, para animar.
+/// `head_soft` (padrão 0.12) e `tail_soft` (padrão 0.25) são a largura do degradê em u junto a
+/// `head` e `tail`: o alfa é multiplicado por clamp((head - u)/head_soft, 0, 1) * clamp((u - tail)/tail_soft, 0, 1).
+/// Com algum deles menor que 1e-9 (ou 0) a borda volta a ser corte reto naquele lado.
+/// `crescent` (padrão 0.6; 0 desliga, negativo vale 0) dá forma de crescente: com crescent > 0 os traços nascem
+/// dentro do arco (u0 em 0..0.75, u1 no máximo 1) e o desvio radial (rc - r), a ondulação e a largura
+/// são multiplicados por env(u) = sin(pi u)^crescent, grossos no meio e afinando nas pontas; as
+/// línguas são multiplicadas por env(uc). As caudas não mudam.
+/// As caudas ficam em u de 0.85 a 1.15: com `head` 1 (padrão), a parte com u > 1 some.
+/// Exemplo: `shape chama = brush(r = 0.36, sweep = 170deg, start = 180deg, count = 130, licks = 34, tails = 7, head = 0.2 -> 1, tail = 0 -> 0.7, crescent = 0.6, head_soft = 0.12, tail_soft = 0.25, seed = 4)`.
 fn params(nome: &str) -> Option<&'static [&'static str]> {
     Some(match nome {
-        "arc" => &["r", "sweep", "width", "taper", "start"],
+        "arc" => &["r", "sweep", "width", "taper", "start", "soft_out", "soft_in", "tongues", "tongue_len", "seed"],
         "ring" => &["r", "width"],
         "star" => &["points", "r_out", "r_in", "rot", "sharp"],
         "spark" => &["len", "width", "angle"],
         "circle" => &["r"],
         "rays" => &["count", "r_in", "r_out", "width", "rot"],
         "blob" => &["r", "amount", "scale", "seed"],
+        "brush" => &[
+            "r", "sweep", "start", "count", "offset", "spread", "width", "len", "wave", "head", "tail", "flow",
+            "crescent", "licks", "lick_len", "lean", "tails", "tail_drop", "seed", "head_soft", "tail_soft",
+        ],
         "rip" => &["amount", "scale", "seed"],
         "holes" => &["from", "amount", "scale", "seed"],
         "sweep" => &["angle"],
@@ -562,7 +821,7 @@ tex corte 256 grid 2x2 style anime
             let sf = s as f64;
             let px = ((x + 0.5) * sf - 0.5).round() as u32;
             let py = ((0.5 - y) * sf - 0.5).round() as u32;
-            alfa_pixel(sh, 0.0, s, px, py)
+            alfa_pixel(sh, None, 0.0, s, px, py)
         };
         // Círculo de raio 0.3 (varre o ângulo) e raio de 0° (varre rho).
         let circulo: Vec<f32> = (0..360)
@@ -704,6 +963,266 @@ tex corte 256 grid 2x2 style anime
         let alfa = |i: usize| quadro_expr(&t, &t.outs[i].expr, 0.0, 64)[centro];
         assert!((alfa(0) - 1.0).abs() < 1e-6);
         assert!((alfa(1) - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn arc_suave_tem_degrade_dos_dois_lados_da_borda() {
+        let t = tex("tex a 64 grid 1x1\nshape x = arc(r = 0.3, sweep = 360, width = 0.1, taper = none, soft_out = 0.012, soft_in = 0.1)\nout c = x\n");
+        let sh = &t.shapes[0];
+        // Pixels de 1/4096: o erro de arredondamento no raio fica bem abaixo do degradê.
+        let s = 4096u32;
+        let em = |rho: f64| {
+            let sf = s as f64;
+            let px = ((0.5) * sf - 0.5).round() as u32;
+            let py = ((0.5 - rho) * sf - 0.5).round() as u32;
+            alfa_pixel(sh, None, 0.0, s, px, py)
+        };
+        assert!(em(0.3) > 0.97, "no raio: {}", em(0.3));
+        assert!((0.6..0.95).contains(&em(0.25)), "para dentro: {}", em(0.25));
+        assert!(em(0.35) < 0.01, "para fora: {}", em(0.35));
+    }
+
+    #[test]
+    fn arc_com_tongues_0_e_igual_ao_sem_o_parametro() {
+        let sem = tex("tex a 64 grid 1x1\nshape x = arc(r = 0.3, sweep = 270, width = 0.1, taper = both, start = 45)\nout c = x\n");
+        let com = tex("tex a 64 grid 1x1\nshape x = arc(r = 0.3, sweep = 270, width = 0.1, taper = both, start = 45, tongues = 0)\nout c = x\n");
+        assert_eq!(quadro_alfa(&sem, "x", 0.0, 64), quadro_alfa(&com, "x", 0.0, 64));
+    }
+
+    #[test]
+    fn tongues_1_tem_mais_pixels_fora_do_raio_que_tongues_0() {
+        let conta = |t: u32| {
+            let fonte = format!("tex a 128 grid 1x1\nshape x = arc(r = 0.3, sweep = 360, width = 0.04, taper = none, tongues = {t}, tongue_len = 0.1, seed = 3)\nout c = x\n");
+            let a = quadro_alfa(&tex(&fonte), "x", 0.0, 128);
+            (0..128 * 128)
+                .filter(|i| {
+                    let (px, py) = ((i % 128) as f64, (i / 128) as f64);
+                    let (x, y) = ((px + 0.5) / 128.0 - 0.5, 0.5 - (py + 0.5) / 128.0);
+                    x.hypot(y) > 0.33 && a[*i] > 0.2
+                })
+                .count()
+        };
+        let (c0, c1) = (conta(0), conta(1));
+        assert_eq!(c0, 0);
+        assert!(c1 > c0, "tongues 1: {c1}, tongues 0: {c0}");
+    }
+
+    #[test]
+    fn params_novos_do_arc_passam_no_desenhar_e_nome_errado_da_erro() {
+        let ok = tex("tex a 64 grid 1x1\nshape x = arc(r = 0.3, soft_out = 0.02 -> 0.05, soft_in = 0.1, tongues = 0.5, tongue_len = 0.06, seed = 2)\nout c = x\n");
+        assert!(desenhar(&ok).is_ok());
+        let errado = tex("tex a 64 grid 1x1\nshape x = arc(r = 0.3, soft_outt = 0.02)\nout c = x\n");
+        let e = desenhar(&errado).unwrap_err();
+        assert!(e.contains("soft_outt"), "{e}");
+    }
+
+    /// Centro (x, y) do pixel `i` de uma grade `s` x `s` (y para cima).
+    fn ponto(i: usize, s: usize) -> (f64, f64) {
+        let (px, py) = ((i % s) as f64, (i / s) as f64);
+        let sf = s as f64;
+        ((px + 0.5) / sf - 0.5, 0.5 - (py + 0.5) / sf)
+    }
+
+    /// `u` do arco de start 180 e sweep 170 (os padrões do brush) no ponto (x, y).
+    fn u_do_ponto(x: f64, y: f64) -> f64 {
+        let delta = (y.atan2(x).to_degrees() - 180.0 + 180.0).rem_euclid(360.0) - 180.0;
+        delta / 170.0 + 0.5
+    }
+
+    fn brush(args: &str) -> Tex {
+        tex(&format!("tex a 128 grid 1x1\nshape x = brush({args})\nout c = x\n"))
+    }
+
+    #[test]
+    fn brush_mesma_fonte_da_o_mesmo_quadro_e_seed_muda_o_quadro() {
+        let a = brush("r = 0.36, count = 100, licks = 20, tails = 3, seed = 4");
+        let igual = brush("r = 0.36, count = 100, licks = 20, tails = 3, seed = 4");
+        let outra = brush("r = 0.36, count = 100, licks = 20, tails = 3, seed = 5");
+        assert_eq!(quadro_alfa(&a, "x", 0.3, 128), quadro_alfa(&igual, "x", 0.3, 128));
+        assert_ne!(quadro_alfa(&a, "x", 0.3, 128), quadro_alfa(&outra, "x", 0.3, 128));
+    }
+
+    #[test]
+    fn brush_sem_traços_línguas_nem_caudas_da_alfa_zero() {
+        let t = brush("count = 0, licks = 0, tails = 0");
+        assert!(quadro_alfa(&t, "x", 0.0, 128).iter().all(|&a| a == 0.0));
+    }
+
+    #[test]
+    fn brush_tem_alfa_no_arco_e_nada_longe_dele() {
+        let t = brush("r = 0.36, count = 100, seed = 4");
+        let s = 128;
+        let a = quadro_alfa(&t, "x", 0.0, s);
+        let perto_forte = (0..s * s).any(|i| {
+            let (x, y) = ponto(i as usize, s as usize);
+            (x.hypot(y) - 0.36).abs() < 0.03 && a[i as usize] > 0.5
+        });
+        assert!(perto_forte, "nenhum pixel forte perto de r");
+        let longe = (0..s * s).any(|i| {
+            let (x, y) = ponto(i as usize, s as usize);
+            x.hypot(y) < 0.36 - 0.25 && a[i as usize] > 0.05
+        });
+        assert!(!longe, "pixel com alfa longe do arco");
+    }
+
+    #[test]
+    fn brush_com_licks_tem_mais_pixels_fora_do_raio_que_sem() {
+        let s = 128;
+        let conta = |licks: u32| {
+            let a = quadro_alfa(&brush(&format!("count = 100, licks = {licks}, seed = 4")), "x", 0.0, s);
+            (0..s * s)
+                .filter(|&i| {
+                    let (x, y) = ponto(i as usize, s as usize);
+                    let rho = x.hypot(y);
+                    rho > 0.36 + 0.02 && rho < 0.36 + 0.1 && a[i as usize] > 0.2
+                })
+                .count()
+        };
+        let (com, sem) = (conta(30), conta(0));
+        assert!(com > sem, "licks 30: {com}, licks 0: {sem}");
+    }
+
+    #[test]
+    fn brush_head_zera_o_alfa_depois_de_u() {
+        let s = 128;
+        let cortado = quadro_alfa(&brush("count = 100, head = 0.3, seed = 4"), "x", 0.0, s);
+        let inteiro = quadro_alfa(&brush("count = 100, seed = 4"), "x", 0.0, s);
+        let (mut zerados, mut havia) = (true, false);
+        for i in 0..(s * s) as usize {
+            let (x, y) = ponto(i, s as usize);
+            if u_do_ponto(x, y) > 0.35 {
+                zerados &= cortado[i] == 0.0;
+                havia |= inteiro[i] > 0.0;
+            }
+        }
+        assert!(zerados, "alfa > 0 onde u > 0.35");
+        assert!(havia, "o teste não tem pixels com u > 0.35 para checar");
+    }
+
+    #[test]
+    fn brush_head_e_tail_soft_0_da_corte_reto_em_0_6() {
+        let s = 128;
+        let cortado = quadro_alfa(&brush("count = 100, head = 0.6, head_soft = 0, tail_soft = 0, seed = 4"), "x", 0.0, s);
+        let inteiro = quadro_alfa(&brush("count = 100, head_soft = 0, tail_soft = 0, seed = 4"), "x", 0.0, s);
+        let (mut certo, mut havia) = (true, false);
+        for i in 0..(s * s) as usize {
+            let (x, y) = ponto(i, s as usize);
+            let u = u_do_ponto(x, y);
+            if u > 0.6 {
+                certo &= cortado[i] == 0.0;
+            } else {
+                certo &= cortado[i] == inteiro[i];
+                havia |= inteiro[i] > 0.0;
+            }
+        }
+        assert!(certo, "corte reto em u 0.6 diferente do esperado");
+        assert!(havia, "o teste não tem pixels com alfa para u <= 0.6");
+    }
+
+    #[test]
+    fn brush_head_soft_deixa_a_borda_em_degrade() {
+        let s = 128;
+        let a = quadro_alfa(&brush("count = 100, head = 0.6, head_soft = 0.2, tail_soft = 0, seed = 4"), "x", 0.0, s);
+        let maximo = |lo: f64, hi: f64| {
+            (0..(s * s) as usize)
+                .filter(|&i| {
+                    let (x, y) = ponto(i, s as usize);
+                    let u = u_do_ponto(x, y);
+                    u > lo && u < hi
+                })
+                .map(|i| a[i])
+                .fold(0.0f32, f32::max)
+        };
+        let (borda, meio) = (maximo(0.5, 0.58), maximo(0.2, 0.35));
+        assert!(borda > 0.0, "sem alfa em u (0.5, 0.58)");
+        assert!(borda < meio, "alfa máximo na borda {borda}, no meio {meio}");
+    }
+
+    #[test]
+    fn brush_head_soft_com_nome_errado_da_erro() {
+        let t = tex("tex a 64 grid 1x1
+shape x = brush(r = 0.36, head_sofft = 0.2)
+out c = x
+");
+        let e = desenhar(&t).unwrap_err();
+        assert!(e.contains("head_sofft"), "{e}");
+    }
+
+    #[test]
+    fn brush_aceita_todos_os_parametros_e_anima_com_flow() {
+        let t = tex("tex a 64 grid 1x1\nshape x = brush(r = 0.36, sweep = 170deg, start = 180deg, count = 130, offset = -0.03, spread = 0.035, width = 0.014, len = 0.6, wave = 0.008, head = 0.2 -> 1, tail = 0 -> 0.7, flow = 0.3, licks = 34, lick_len = 0.09, lean = 0.06, tails = 7, tail_drop = 0.1, seed = 4)\nout c = x\n");
+        assert!(desenhar(&t).is_ok());
+        assert_ne!(quadro_alfa(&t, "x", 0.0, 64), quadro_alfa(&t, "x", 1.0, 64));
+    }
+
+    /// `crescent = 0` tem de dar o quadro de antes da crescente: soma do alfa e pixels com alfa > 0
+    /// (valores medidos no brush sem o parâmetro, na m6-11).
+    #[test]
+    fn brush_crescent_0_da_o_mesmo_quadro_de_antes() {
+        let t = brush("r = 0.36, count = 100, licks = 20, tails = 3, seed = 4, crescent = 0, head_soft = 0, tail_soft = 0");
+        let a = quadro_alfa(&t, "x", 0.0, 128);
+        let soma: f64 = a.iter().map(|&x| x as f64).sum();
+        let nz = a.iter().filter(|&&x| x > 0.0).count();
+        assert!((soma - 1389.235835067126).abs() < 1e-6, "soma {soma}");
+        assert_eq!(nz, 3869);
+    }
+
+    #[test]
+    fn brush_crescent_negativo_vale_0_e_nao_explode() {
+        let s = 128;
+        let zero = quadro_alfa(&brush("r = 0.36, count = 100, licks = 20, tails = 3, seed = 4, crescent = 0"), "x", 0.0, s);
+        let neg = quadro_alfa(&brush("r = 0.36, count = 100, licks = 20, tails = 3, seed = 4, crescent = -1"), "x", 0.0, s);
+        assert_eq!(zero, neg);
+    }
+
+    /// Largura radial (em rho, entre 0.2 e 0.7) com alfa > 0.3 ao longo do raio de ângulo `graus`.
+    fn largura_radial(a: &[f32], s: u32, graus: f64) -> f64 {
+        let (c, sn) = (graus.to_radians().cos(), graus.to_radians().sin());
+        let passo = 0.001;
+        let n = (200..=700)
+            .filter(|&k| {
+                let rho = k as f64 * passo;
+                alfa_em(a, s, rho * c, rho * sn) > 0.3
+            })
+            .count();
+        n as f64 * passo
+    }
+
+    #[test]
+    fn brush_crescente_afina_a_largura_nas_pontas() {
+        let s = 512;
+        let t = tex("tex a 512 grid 1x1\nshape x = brush(r = 0.36, count = 100, seed = 4)\nout c = x\n");
+        let a = quadro_alfa(&t, "x", 0.0, s);
+        // u = 0.05 e u = 0.5 no arco de start 180 e sweep 170: ângulo = 180 + (u - 0.5) * 170.
+        let (ponta, meio) = (largura_radial(&a, s, 103.5), largura_radial(&a, s, 180.0));
+        assert!(meio > 0.0, "nenhum alfa > 0.3 no meio do arco");
+        assert!(ponta < meio / 2.0, "largura na ponta {ponta}, no meio {meio}");
+    }
+
+    #[test]
+    fn brush_crescente_fica_dentro_do_arco_sem_caudas() {
+        let s = 256;
+        let a = quadro_alfa(&brush("r = 0.36, count = 100, tails = 0, seed = 4"), "x", 0.0, s);
+        // 3 graus de folga = 3 / 170 em u, o sweep do arco.
+        let folga = 3.0 / 170.0;
+        let (mut fora, mut havia) = (false, false);
+        for i in 0..(s * s) as usize {
+            let (x, y) = ponto(i, s as usize);
+            let u = u_do_ponto(x, y);
+            if a[i] > 0.05 {
+                havia = true;
+                fora |= u < -folga || u > 1.0 + folga;
+            }
+        }
+        assert!(havia, "o teste não tem pixels com alfa para checar");
+        assert!(!fora, "alfa fora do intervalo angular do arco");
+    }
+
+    #[test]
+    fn brush_com_parametro_errado_da_erro_nomeando_o_arg() {
+        let t = tex("tex a 64 grid 1x1\nshape x = brush(r = 0.36, cont = 3)\nout c = x\n");
+        let e = desenhar(&t).unwrap_err();
+        assert!(e.contains("cont"), "{e}");
     }
 
     #[test]

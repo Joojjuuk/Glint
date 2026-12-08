@@ -67,7 +67,7 @@ impl Tex {
     }
 }
 
-const FORMAS: [&str; 7] = ["arc", "ring", "star", "spark", "circle", "rays", "blob"];
+const FORMAS: [&str; 8] = ["arc", "ring", "star", "spark", "circle", "rays", "blob", "brush"];
 const MODS: [&str; 9] = ["rip", "holes", "sweep", "grow", "fade", "posterize", "mirror", "streaks", "erode"];
 
 /// (linha, mensagem). Linha 0 = erro do arquivo inteiro.
