@@ -1,33 +1,36 @@
 # Roadmap
 
-O Glint é um programa só (CLI + servidor MCP, em Rust) para qualquer IA criar VFX de Roblox que ela consegue ver
-e medir: a IA descreve o efeito num arquivo `.glint`, e o Glint gera as texturas, confere cada propriedade contra
-o banco de reflexão do Roblox, desenha a prévia, compara com um vídeo de referência, exporta um modelo pronto e
-sobe os assets.
+Glint is a single program (CLI + MCP server, written in Rust) that lets any AI create Roblox VFX it can actually
+see and measure: the AI describes an effect in a `.glint` file, and Glint generates the textures, checks every
+property against the Roblox reflection database, renders a preview, compares it with a reference video, exports
+a ready-to-use model and uploads the assets.
 
-## Pronto
+## Done
 
-- **Esquema** — `glint spec` e `glint check` com base no banco de reflexão do Roblox.
-- **Núcleo** — ParticleEmitter, Attachment, PointLight, camadas, variantes, emit/set/tween.
-- **Linguagem de textura** — texturas procedurais (arco, anel, estrela, faísca, círculo, raios, mancha,
-  pinceladas) com modificadores (rasgo, furos, varredura, crescimento, fade, estrias, erosão, rampa de cor) e
-  validação.
-- **Prévia** — folha de quadros e vídeo do efeito simulado.
-- **Mais objetos** — Beam, Trail, malha + Decal, Highlight, efeitos de tela, trilha de movimento.
-- **Servidor MCP** — os mesmos comandos como ferramentas para a IA.
-- **Comparação com vídeo** — `glint run --ref`: tempo, cobertura, cor e mudança de forma, lado a lado.
-- **Estilos e receitas** — estilos anime, realista, cartoon e pixel; receitas de slash, impacto, onda de
-  choque, projétil, aura, explosão, raio, cura, círculo mágico e linhas de velocidade.
-- **Ida e volta com o Roblox** — export `.rbxmx`, `glint import`, `glint assets subir` (Open Cloud).
+- **Schema** — `glint spec` and `glint check`, backed by the Roblox reflection database.
+- **Core** — ParticleEmitter, Attachment, PointLight, layers, variants, emit/set/tween.
+- **Texture language** — procedural textures (arc, ring, star, spark, circle, rays, blob, brush strokes) with
+  modifiers (rip, holes, sweep, grow, fade, streaks, erode, colour ramps) and validation.
+- **Preview** — contact sheet and video of the simulated effect.
+- **More objects** — Beam, Trail, mesh + Decal, Highlight, screen effects, motion paths.
+- **MCP server** — the same commands exposed as tools for an AI client.
+- **Video comparison** — `glint run --ref`: timing, coverage, colour and shape-change metrics, side by side.
+- **Styles and recipes** — anime, realistic, cartoon and pixel styles; recipes for slash, impact, shockwave,
+  projectile, aura, explosion, lightning, heal, magic circle and speed lines.
+- **Roblox round trip** — `.rbxmx` export, `glint import`, asset upload through Open Cloud.
 
-## Próximo
+## Next
 
-- **Efeito sólido** — malhas 3D animadas de um estado inicial a um final (anéis, lâminas curvas, cones de onda
-  de choque, esferas, espirais), emissores e trails que percorrem o arco do golpe, tremor de câmera e clarão de
-  impacto, e malha desenhada na prévia.
+- **English** — the whole project (code, CLI, messages, recipes, docs) in English.
+- **Solid effects** — 3D meshes animated from a start to an end state (rings, curved blades, shockwave cones,
+  spheres, spirals), emitters and trails that sweep along the arc of a strike, camera shake and impact flash,
+  and meshes drawn in the preview.
 
-## Depois
+## Later
 
-- README com instalação e guia de uso.
-- Arquivo de licença.
-- Mais receitas com efeito sólido.
+- More recipes built on solid effects.
+- README with installation and usage guide, written once the phases above are finished.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
