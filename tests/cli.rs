@@ -1094,7 +1094,11 @@ fn projeto_subir(nome: &str) -> PathBuf {
         "tex corte 128 grid 2x2\nshape a = arc(r = 0.3, width = 0.08 -> 0.02, taper = both) | sweep(angle = 0 -> 90)\nout body = a\n",
     )
     .unwrap();
-    std::fs::write(dir.join("efeito.glint"), "effect teste\ntexture corte = tex/corte.glint\n").unwrap();
+    std::fs::write(
+        dir.join("efeito.glint"),
+        "effect teste\ntexture corte = tex/corte.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = corte }\n",
+    )
+    .unwrap();
     dir
 }
 
@@ -1114,13 +1118,14 @@ fn subir_em(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     c.output().expect("não consegui rodar o glint")
 }
 
-/// Servidor HTTP mínimo: o POST de criação responde a operação e o GET dela responde pronta.
-/// Atende duas conexões (uma por chamada do curl) e depois fecha.
-fn servidor_falso() -> String {
+/// Servidor HTTP mínimo: o POST de criação responde a operação e o GET dela responde pronta, com um id
+/// novo a cada GET (987, 988, ...). Atende duas conexões por envio (POST e GET) e depois fecha.
+fn servidor_falso(envios: usize) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
-        for stream in listener.incoming().take(2) {
+        let mut ids = 986u32;
+        for stream in listener.incoming().take(2 * envios) {
             let mut s = stream.unwrap();
             let mut leitor = BufReader::new(s.try_clone().unwrap());
             let mut linha = String::new();
@@ -1140,9 +1145,10 @@ fn servidor_falso() -> String {
             let mut corpo_pedido = vec![0u8; tamanho];
             leitor.read_exact(&mut corpo_pedido).unwrap();
             let resposta = if metodo == "POST" {
-                r#"{"path":"operations/abc"}"#
+                r#"{"path":"operations/abc"}"#.to_string()
             } else {
-                r#"{"done":true,"response":{"assetId":"987","moderationResult":{"moderationState":"Approved"}}}"#
+                ids += 1;
+                format!(r#"{{"done":true,"response":{{"assetId":"{ids}","moderationResult":{{"moderationState":"Approved"}}}}}}"#)
             };
             write!(
                 s,
@@ -1158,7 +1164,7 @@ fn servidor_falso() -> String {
 #[test]
 fn assets_subir_envia_espera_e_liga_o_id() {
     let dir = projeto_subir("assets-subir-rede");
-    let base = servidor_falso();
+    let base = servidor_falso(1);
     let o = subir_em(
         &dir,
         &["efeito.glint"],
@@ -1182,7 +1188,7 @@ fn assets_subir_seco_nao_usa_a_rede_nem_mostra_a_chave() {
     );
     assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
-    assert!(s.contains("subiria:") && s.contains("como `teste_corte`"), "{s}");
+    assert!(s.contains("subiria:") && s.contains("como `teste_corte_body` (chave corte)"), "{s}");
     let todo = format!("{s}{}", String::from_utf8_lossy(&o.stderr));
     assert!(!todo.contains("segredo-xq7"), "{todo}");
     assert!(!dir.join("assets.txt").exists());
@@ -1209,7 +1215,11 @@ fn assets_subir_folha_com_erro_nao_sobe() {
         "tex corte 128 grid 2x2\nshape a = arc(r = 0.5, width = 0.3 -> 0.3, taper = both) | sweep(angle = 0 -> 90)\nout body = a\n",
     )
     .unwrap();
-    std::fs::write(dir.join("efeito.glint"), "effect teste\ntexture corte = tex/corte.glint\n").unwrap();
+    std::fs::write(
+        dir.join("efeito.glint"),
+        "effect teste\ntexture corte = tex/corte.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = corte }\n",
+    )
+    .unwrap();
     // Porta que acabou de fechar: se o filtro deixasse a folha subir, o curl falharia.
     let fechada = {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1231,7 +1241,11 @@ fn assets_subir_folha_com_erro_nao_sobe() {
 #[test]
 fn assets_subir_textura_png_nao_sobe_e_sai_1() {
     let dir = projeto_subir("assets-subir-png");
-    std::fs::write(dir.join("efeito.glint"), "effect teste\ntexture x = algo.png\n").unwrap();
+    std::fs::write(
+        dir.join("efeito.glint"),
+        "effect teste\ntexture x = algo.png\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = x }\n",
+    )
+    .unwrap();
     // Porta que acabou de fechar: se a textura chegasse à rede, o curl falharia.
     let fechada = {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1275,5 +1289,114 @@ fn assets_subir_le_env_quando_falta_variavel() {
     assert!(stdout(&o).contains("subiria:"), "{}", stdout(&o));
     let todo = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     assert!(!todo.contains("chave-secreta-xyz"), "{todo}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Textura `t` com duas folhas (body, glow). A layer `c` usa `t`; a variante `d` usa `t.glow`.
+fn efeito_duas_camadas(dir: &Path) {
+    std::fs::create_dir_all(dir.join("tex")).unwrap();
+    std::fs::write(
+        dir.join("tex").join("t.glint"),
+        "tex t 128 grid 2x2\nshape a = arc(r = 0.3, width = 0.08 -> 0.02, taper = both) | sweep(angle = 0 -> 90)\nout body = a\nout glow = a\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("efeito.glint"),
+        "effect teste\ntexture t = tex/t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = t }\nlayer d: variant c { Texture = t.glow }\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn assets_subir_sobe_cada_camada_usada_e_liga_a_chave() {
+    let dir = pasta_temp("assets-subir-camadas");
+    efeito_duas_camadas(&dir);
+    let creds = [("API_para_assets", "teste"), ("ROBLOX_CREATOR_ID", "1")];
+    let seco = subir_em(&dir, &["efeito.glint", "--seco"], &creds);
+    assert_eq!(codigo(&seco), 0, "{}{}", stdout(&seco), String::from_utf8_lossy(&seco.stderr));
+    let s = stdout(&seco);
+    assert!(s.contains("como `teste_t_body` (chave t)") && s.contains("como `teste_t_glow` (chave t.glow)"), "{s}");
+    assert!(!dir.join("assets.txt").exists());
+
+    // Dois envios: `t` leva o primeiro id (987) e `t.glow` o segundo (988).
+    let base = servidor_falso(2);
+    let mut envs = creds.to_vec();
+    envs.push(("GLINT_API_BASE", base.as_str()));
+    let o = subir_em(&dir, &["efeito.glint"], &envs);
+    assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    let ids = std::fs::read_to_string(dir.join("assets.txt")).unwrap();
+    assert!(ids.contains("t = rbxassetid://987") && ids.contains("t.glow = rbxassetid://988"), "{ids}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_rbxmx_textura_de_camada_em_layer_e_variante() {
+    let dir = pasta_temp("rbxmx-camadas");
+    efeito_duas_camadas(&dir);
+    let efeito = dir.join("efeito.glint");
+    for (chave, id) in [("t", "1001"), ("t.glow", "1002")] {
+        let o = glint(&["assets", "ligar", texto(&efeito), chave, id]);
+        assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    }
+    let saida = dir.join("efeito.rbxmx");
+    let o = glint(&["export", texto(&efeito), "--rbxmx", texto(&saida)]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+
+    let dom = le_rbxmx(&saida);
+    let layer = acha(&dom, "ParticleEmitter", "c");
+    let variante = acha(&dom, "ParticleEmitter", "d");
+    // ParticleEmitter.Texture é gravada como TextureContent no .rbxmx (nome de serialização do banco).
+    let tex_layer = format!("{:?}", prop(layer, "TextureContent"));
+    let tex_variante = format!("{:?}", prop(variante, "TextureContent"));
+    assert!(tex_layer.contains("rbxassetid://1001") && !tex_layer.contains("1002"), "{tex_layer}");
+    assert!(tex_variante.contains("rbxassetid://1002"), "{tex_variante}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_rbxmx_camada_inexistente_sai_1_e_nao_grava() {
+    // `t` tem id, mas `t.nada` não é camada de `t`: sem id próprio, não pode cair no id de `t`.
+    let dir = pasta_temp("rbxmx-camada-inexistente");
+    efeito_duas_camadas(&dir);
+    let efeito = dir.join("efeito.glint");
+    let o = glint(&["assets", "ligar", texto(&efeito), "t", "1001"]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    for fonte in [
+        "effect teste\ntexture t = tex/t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = t.nada }\n",
+        "effect teste\ntexture t = tex/t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = t }\nlayer d: variant c { Texture = t.nada }\n",
+    ] {
+        std::fs::write(&efeito, fonte).unwrap();
+        let saida = dir.join("efeito.rbxmx");
+        let o = glint(&["export", texto(&efeito), "--rbxmx", texto(&saida)]);
+        assert_ne!(codigo(&o), 0, "{}", stdout(&o));
+        assert!(stdout(&o).contains("textura `t.nada` sem id"), "{}", stdout(&o));
+        assert!(!stdout(&o).contains("1001") && !saida.exists());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn assets_subir_camada_inexistente_nao_envia_e_sai_1() {
+    let dir = pasta_temp("assets-subir-camada-inexistente");
+    efeito_duas_camadas(&dir);
+    std::fs::write(
+        dir.join("efeito.glint"),
+        "effect teste\ntexture t = tex/t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = t.nada }\n",
+    )
+    .unwrap();
+    // Porta fechada: se alguma folha chegasse à rede, o curl falharia com a mensagem dele.
+    let fechada = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", l.local_addr().unwrap())
+    };
+    let o = subir_em(
+        &dir,
+        &["efeito.glint"],
+        &[("API_para_assets", "teste"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &fechada)],
+    );
+    assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(stdout(&o).contains("NÃO SUBIU  t.nada"), "{}", stdout(&o));
+    assert!(!String::from_utf8_lossy(&o.stderr).contains("curl"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!dir.join("assets.txt").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

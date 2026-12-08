@@ -1,10 +1,11 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::esquema::{self, Tipo};
 use crate::{check, desenho, formato, imagem, textura, validar};
 
 const ARQUIVO: &str = "assets.txt";
@@ -80,16 +81,38 @@ pub fn normalizar_id(id: &str) -> Result<String, String> {
     Ok(format!("rbxassetid://{digitos}"))
 }
 
-/// Procura o id da textura, nesta ordem:
-/// 1. chave exata (`corte.glow`);
-/// 2. nome base: a parte antes do ponto (`corte`).
-/// Sem ponto, o nome base é o próprio valor, então o passo 2 repete a busca do passo 1 e some.
-pub fn id_de(mapa: &HashMap<String, String>, valor_texture: &str) -> Option<String> {
-    if let Some(id) = mapa.get(valor_texture) {
-        return Some(id.clone());
+/// Id da chave exata (`corte` ou `corte.glow`). Sem fallback para o nome base: `corte.fumaca` sem id
+/// não pode cair no id de `corte`, senão a layer sai com a folha errada sem aviso.
+pub fn id_de(mapa: &HashMap<String, String>, chave: &str) -> Option<String> {
+    mapa.get(chave).cloned()
+}
+
+/// `Texture` (ou outra prop Conteudo) que aponta para textura declarada: `nome` ou `nome.camada`, com no
+/// máximo um ponto. Caminho, rbxassetid e texto entre aspas não passam. Quem resolve o id é `id_de`.
+pub fn e_textura(efeito: &formato::Efeito, valor: &str) -> bool {
+    let t = valor.trim();
+    t.matches('.').count() <= 1 && efeito.texturas.iter().any(|d| d.nome == nome_da_chave(t))
+}
+
+/// Parte antes do ponto: o nome da textura de `nome` ou `nome.camada`.
+fn nome_da_chave(chave: &str) -> &str {
+    chave.split_once('.').map_or(chave, |(n, _)| n)
+}
+
+/// Chaves de textura que o efeito usa em props Conteudo (layers e variantes; a variante já traz as props da
+/// base), sem repetir, na ordem em que aparecem.
+fn chaves_usadas(efeito: &formato::Efeito) -> Vec<&str> {
+    let mut chaves: Vec<&str> = Vec::new();
+    for o in &efeito.objetos {
+        for p in &o.props {
+            let conteudo = esquema::prop(&o.classe, &p.nome).is_some_and(|x| x.tipo == Tipo::Conteudo);
+            let k = p.valor.trim();
+            if conteudo && e_textura(efeito, k) && !chaves.contains(&k) {
+                chaves.push(k);
+            }
+        }
     }
-    let base = valor_texture.split_once('.').map_or(valor_texture, |(b, _)| b);
-    mapa.get(base).cloned()
+    chaves
 }
 
 /// `nome` ou `nome.camada`; cada parte só com letras, dígitos e `_`, sem espaço, `=` ou quebra de linha.
@@ -147,9 +170,14 @@ pub fn subir(args: &[&str]) -> i32 {
             return 1;
         }
     };
+    let usadas = chaves_usadas(&efeito);
     if let Some(t) = so {
         if !efeito.texturas.iter().any(|d| d.nome == t) {
             println!("ERRO  {arquivo}  textura `{t}` não declarada");
+            return 1;
+        }
+        if !usadas.iter().any(|k| nome_da_chave(k) == t) {
+            println!("ERRO  {arquivo}  textura `{t}` não é usada por nenhum objeto");
             return 1;
         }
     }
@@ -178,9 +206,14 @@ pub fn subir(args: &[&str]) -> i32 {
     }
 
     // Decisão: textura pedida que não sobe conta como erro (saída 1); as outras continuam.
+    // Só sobe o que o efeito usa: cada chave (`nome` ou `nome.camada`) vira uma folha e um envio.
     let mut erro = false;
     for d in &efeito.texturas {
         if so.is_some_and(|s| s != d.nome) {
+            continue;
+        }
+        let chaves: Vec<&str> = usadas.iter().copied().filter(|k| nome_da_chave(k) == d.nome).collect();
+        if chaves.is_empty() {
             continue;
         }
         if !d.caminho.ends_with(".glint") {
@@ -215,10 +248,10 @@ pub fn subir(args: &[&str]) -> i32 {
                 continue;
             }
         };
-        // Mesmos nomes e validação de `glint tex`: todas as folhas são geradas e checadas, e
-        // a primeira (padrão) é a que sobe. Uma folha com Erro barra a textura inteira.
+        // Mesmos nomes e validação de `glint tex`: todas as folhas são geradas e checadas. Uma folha
+        // com Erro barra a textura inteira.
         let mut com_erro = false;
-        let mut padrao = None;
+        let mut pngs: Vec<(String, PathBuf)> = Vec::new();
         for (out, img) in &folhas {
             let png = tex_dir.join(format!("{}_{out}.png", tex.nome));
             if let Err(e) = imagem::salvar_png(img, &png) {
@@ -227,9 +260,10 @@ pub fn subir(args: &[&str]) -> i32 {
             }
             let rotulo = png.display().to_string();
             com_erro |= crate::imprimir_achados(&rotulo, &validar::validar(img, tex.colunas, tex.linhas, tex.tingida(out)));
-            padrao.get_or_insert(png);
+            pngs.push((out.clone(), png));
         }
-        let Some(png) = padrao else {
+        // A camada `nome` sem ponto é a primeira out.
+        let Some(primeira) = pngs.first().map(|(o, _)| o.as_str()) else {
             println!("NÃO SUBIU  {}: a textura não tem folha", d.nome);
             erro = true;
             continue;
@@ -239,22 +273,30 @@ pub fn subir(args: &[&str]) -> i32 {
             erro = true;
             continue;
         }
-        let display = format!("{}_{}", efeito.nome, d.nome);
-        if seco {
-            println!("subiria: {} como `{display}` (chave {})", png.display(), d.nome);
-            continue;
-        }
-        match enviar(&conta, &display, &png) {
-            Ok((id, estado)) => {
-                if let Err(e) = ligar(pasta, &d.nome, &id) {
+        for chave in chaves {
+            let camada = chave.split_once('.').map_or(primeira, |(_, c)| c);
+            let Some((_, png)) = pngs.iter().find(|(o, _)| o.as_str() == camada) else {
+                println!("NÃO SUBIU  {chave}: a textura `{}` não tem a camada `{camada}`", d.nome);
+                erro = true;
+                continue;
+            };
+            let display = format!("{}_{}_{camada}", efeito.nome, d.nome);
+            if seco {
+                println!("subiria: {} como `{display}` (chave {chave})", png.display());
+                continue;
+            }
+            match enviar(&conta, &display, png) {
+                Ok((id, estado)) => {
+                    if let Err(e) = ligar(pasta, chave, &id) {
+                        eprintln!("glint: {e}");
+                        return 1;
+                    }
+                    println!("{chave}: rbxassetid://{id} (moderação: {estado})");
+                }
+                Err(e) => {
                     eprintln!("glint: {e}");
                     return 1;
                 }
-                println!("{}: rbxassetid://{id} (moderação: {estado})", d.nome);
-            }
-            Err(e) => {
-                eprintln!("glint: {e}");
-                return 1;
             }
         }
     }
@@ -437,14 +479,13 @@ mod tests {
     }
 
     #[test]
-    fn id_de_segue_a_ordem_de_procura() {
+    fn id_de_so_chave_exata() {
         let m = mapa(&[("corte.glow", "rbxassetid://1"), ("corte", "rbxassetid://2"), ("vento", "rbxassetid://3")]);
-        // chave exata vence
         assert_eq!(id_de(&m, "corte.glow").as_deref(), Some("rbxassetid://1"));
-        // com ponto e sem chave exata: cai na parte antes do ponto
-        assert_eq!(id_de(&m, "corte.fumaca").as_deref(), Some("rbxassetid://2"));
-        // sem ponto: chave exata
+        assert_eq!(id_de(&m, "corte").as_deref(), Some("rbxassetid://2"));
         assert_eq!(id_de(&m, "vento").as_deref(), Some("rbxassetid://3"));
+        // camada sem id não cai no nome base
+        assert_eq!(id_de(&m, "corte.fumaca"), None);
         assert_eq!(id_de(&m, "fogo"), None);
         assert_eq!(id_de(&m, "fogo.luz"), None);
     }

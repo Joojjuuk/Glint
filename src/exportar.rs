@@ -373,11 +373,11 @@ impl Gerador<'_> {
         }
     }
 
-    /// Lê o texto de uma prop como `tipo`. Textura declarada vira o id ligado (assets.txt).
-    /// Erro vai para `self.erros` com a linha; devolve None.
+    /// Lê o texto de uma prop como `tipo`. Textura declarada (`nome` ou `nome.camada`) vira o id ligado
+    /// (assets.txt). Layer e variante passam por aqui. Erro vai para `self.erros` com a linha; devolve None.
     fn valor_de(&mut self, tipo: &Tipo, txt: &str, linha: usize) -> Option<Valor> {
         let t = txt.trim();
-        let lido = if *tipo == Tipo::Conteudo && self.efeito.texturas.iter().any(|x| x.nome == t) {
+        let lido = if *tipo == Tipo::Conteudo && assets::e_textura(self.efeito, t) {
             match assets::id_de(self.ids, t) {
                 Some(id) => Ok(Valor::Texto(id)),
                 None => Err(format!("textura `{t}` sem id: rode glint assets ligar")),
