@@ -198,7 +198,7 @@ fn mascara(img: &Imagem, x0: usize, y0: usize, fw: usize, fh: usize) -> Vec<bool
 
 /// Recorta a caixa envolvente dos pixels ligados e reamostra por vizinho mais próximo para 32x32,
 /// amostrando o centro de cada célula. Quadro vazio vira 32x32 de falso.
-fn normalizar(m: &[bool], fw: usize, fh: usize) -> Vec<bool> {
+pub(crate) fn normalizar(m: &[bool], fw: usize, fh: usize) -> Vec<bool> {
     let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
     for y in 0..fh {
         for x in 0..fw {

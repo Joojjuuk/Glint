@@ -9,6 +9,7 @@ mod impressao;
 mod imagem;
 mod mcp;
 mod previa;
+mod referencia;
 mod render;
 mod sim;
 mod textura;
@@ -18,6 +19,7 @@ mod valor;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use esquema::Tipo;
 
@@ -27,6 +29,9 @@ const USO: &str = "uso: glint check <arquivo>
      glint tex <arquivo.glint> [--saida <pasta>]
      glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]
      glint assets ligar <arquivo.glint> <textura[.camada]> <id>
+     glint ref add <nome> <video> [--trecho a-b]
+     glint ref list
+     glint ref show <nome>
      glint export <efeito.glint> --luau <saida.luau>
      glint mcp                         (servidor MCP por stdio)
      glint criacao receita <tipo> [--style <estilo>]
@@ -73,6 +78,7 @@ fn main() {
         ["tex", "validar", resto @ ..] => validar_png(resto),
         ["tex", resto @ ..] => gerar_tex(resto),
         ["assets", "ligar", resto @ ..] => ligar_asset(resto),
+        ["ref", resto @ ..] => ref_cmd(resto),
         ["export", arq, "--luau", saida] => exportar_luau(arq, saida),
         ["run", resto @ ..] => rodar(resto),
         ["mcp"] => mcp::servir(),
@@ -461,6 +467,155 @@ fn ligar_asset(args: &[&str]) -> i32 {
     }
     println!("ligado: {textura} = {normal}");
     0
+}
+
+/// `glint ref add|list|show` (PLANO.md §8): impressão digital de vídeo de referência.
+/// 0 = ok, 1 = ffmpeg ausente ou falhou, vídeo sem quadros ou trecho ruim, 2 = uso ou arquivo ilegível.
+fn ref_cmd(args: &[&str]) -> i32 {
+    match args {
+        ["add", nome, video] => ref_add(nome, video, None),
+        ["add", nome, video, "--trecho", t] => match trecho_de(t) {
+            Some(trecho) => ref_add(nome, video, Some(trecho)),
+            None => {
+                eprint!("{USO}");
+                2
+            }
+        },
+        ["list"] => ref_list(),
+        ["show", nome] => ref_show(nome),
+        _ => {
+            eprint!("{USO}");
+            2
+        }
+    }
+}
+
+/// `a-b` em segundos, com 0 <= a < b.
+fn trecho_de(s: &str) -> Option<(f64, f64)> {
+    let (a, b) = s.split_once('-')?;
+    let (a, b) = (a.parse::<f64>().ok()?, b.parse::<f64>().ok()?);
+    (a >= 0.0 && b > a).then_some((a, b))
+}
+
+/// O nome vira nome de arquivo em .glint/refs, então só letras, números, `-` e `_`.
+fn nome_ref_valido(nome: &str) -> bool {
+    !nome.is_empty() && nome.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn caminho_ref(nome: &str, sufixo: &str) -> PathBuf {
+    Path::new(".glint/refs").join(format!("{nome}{sufixo}"))
+}
+
+fn ref_add(nome: &str, video: &str, trecho: Option<(f64, f64)>) -> i32 {
+    if !nome_ref_valido(nome) {
+        eprintln!("glint: nome de referência inválido `{nome}`: use letras, números, `-` e `_`");
+        return 2;
+    }
+    let quadros = match decodificar(video, trecho) {
+        Ok(q) => q,
+        Err(e) => {
+            eprintln!("glint: {e}");
+            return 1;
+        }
+    };
+    let (w, h) = (referencia::W, referencia::H);
+    let mut medidos = referencia::medir(&quadros, w, h, referencia::FPS);
+    if let Some((a, _)) = trecho {
+        for q in &mut medidos {
+            q.t += a;
+        }
+    }
+    let json = referencia::gerar_json(nome, video, trecho, referencia::FPS, &medidos);
+    let gravado = std::fs::create_dir_all(".glint/refs")
+        .and_then(|_| std::fs::write(caminho_ref(nome, ".json"), json));
+    if let Err(e) = gravado {
+        eprintln!("glint: não consegui gravar a referência {nome}: {e}");
+        return 2;
+    }
+    let masc = referencia::mascaras(&quadros, w, h);
+    let folha = referencia::folha(&quadros, &masc, w, h);
+    if let Err(e) = imagem::salvar_png(&folha, &caminho_ref(nome, "_folha.png")) {
+        eprintln!("glint: {e}");
+        return 2;
+    }
+    println!("{}", referencia::resumo(nome, &medidos));
+    0
+}
+
+fn ref_list() -> i32 {
+    let Ok(entradas) = std::fs::read_dir(".glint/refs") else {
+        return 0;
+    };
+    let mut nomes: Vec<String> = entradas
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let caminho = e.path();
+            if caminho.extension()? != "json" {
+                return None;
+            }
+            Some(caminho.file_stem()?.to_string_lossy().into_owned())
+        })
+        .collect();
+    nomes.sort();
+    for nome in nomes {
+        println!("{nome}");
+    }
+    0
+}
+
+fn ref_show(nome: &str) -> i32 {
+    if !nome_ref_valido(nome) {
+        eprintln!("glint: nome de referência inválido `{nome}`");
+        return 2;
+    }
+    let caminho = caminho_ref(nome, ".json");
+    let texto = match std::fs::read_to_string(&caminho) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("glint: não consegui ler {}: {e}", caminho.display());
+            return 2;
+        }
+    };
+    match referencia::ler_json(&texto) {
+        Ok((lido, _fps, quadros)) => {
+            println!("{}", referencia::resumo(&lido, &quadros));
+            0
+        }
+        Err(e) => {
+            eprintln!("glint: {}: {e}", caminho.display());
+            2
+        }
+    }
+}
+
+/// Pede ao ffmpeg do PATH os quadros do vídeo, 256x144 RGB. O Glint não decodifica vídeo sozinho.
+fn decodificar(video: &str, trecho: Option<(f64, f64)>) -> Result<Vec<Vec<u8>>, String> {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-v", "error"]);
+    if let Some((a, b)) = trecho {
+        let (a, b) = (a.to_string(), b.to_string());
+        cmd.args(["-ss", a.as_str(), "-to", b.as_str()]);
+    }
+    cmd.args(["-i", video, "-vf", referencia::FILTRO, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+    let saida = cmd.output().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            "ffmpeg não encontrado no PATH; o Glint usa o ffmpeg só para ler vídeo de referência".to_string()
+        }
+        _ => format!("não consegui rodar o ffmpeg: {e}"),
+    })?;
+    if !saida.status.success() {
+        let erro = String::from_utf8_lossy(&saida.stderr);
+        return Err(format!("ffmpeg falhou ao ler {video}: {}", erro.trim()));
+    }
+    let tamanho = referencia::W * referencia::H * 3;
+    if saida.stdout.len() % tamanho != 0 {
+        return Err(format!("ffmpeg devolveu {} bytes, que não são quadros inteiros", saida.stdout.len()));
+    }
+    let quadros: Vec<Vec<u8>> = saida.stdout.chunks_exact(tamanho).map(<[u8]>::to_vec).collect();
+    if quadros.is_empty() {
+        return Err(format!("nenhum quadro em {video} (o trecho está dentro do vídeo?)"));
+    }
+    Ok(quadros)
 }
 
 /// `glint export <efeito.glint> --luau <saida.luau>`: check, confere o id de cada textura e grava o ModuleScript.
