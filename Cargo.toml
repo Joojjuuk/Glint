@@ -12,3 +12,9 @@ rbx_reflection_database = "=3.0.1"
 rbx_dom_weak = "4"
 rbx_xml = "3.0.1"
 serde_json = "1.0.157"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
