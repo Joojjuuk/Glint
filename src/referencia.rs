@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 
 use crate::imagem::Imagem;
 use crate::previa::Saida;
-use crate::validar::normalizar;
 
 /// Tamanho dos quadros e taxa. `FILTRO` pede exatamente isso ao ffmpeg.
 pub const W: usize = 256;
@@ -31,7 +30,7 @@ const MAX_FOLHA: usize = 16;
 const COLUNAS_FOLHA: usize = 4;
 const MAGENTA: [u8; 3] = [255, 0, 255];
 /// Lado da forma normalizada (vem de `validar::normalizar`).
-const CHARS_FORMA: usize = 32 * 32;
+const CHARS_FORMA: usize = LADO * LADO;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuadroRef {
@@ -139,7 +138,7 @@ pub fn quadro_ref(rgb: &[u8], m: &[bool], w: usize, h: usize, t: f64) -> QuadroR
         brilho: soma_l / total,
         cor,
         caixa,
-        forma: normalizar(m, w, h),
+        forma: forma_normalizada(m, w, h),
     }
 }
 
@@ -261,10 +260,11 @@ const LIMIAR_EVENTO: f64 = 0.20;
 const LIMIAR_SOBRA: f64 = 0.05;
 /// Trechos separados por menos quadros abaixo do limiar que isso se juntam.
 const LACUNA_MAX: usize = 3;
-/// Lado da forma usada em `mudanca_forma` (igual ao de `normalizar`).
-const LADO: usize = 32;
-/// Giros de 15° cobrem 0..345°, tudo que a busca precisa.
-const GIROS: usize = 24;
+/// Lado da forma usada em `mudanca_forma`. Com 32, o fio fino do vento girado serrilhava (0,24 parado).
+const LADO: usize = 64;
+/// Giros de 2° cobrem 0..358°. Com 15° (24 giros), o resíduo de até 7,5° derrubava o IoU de traços
+/// finos girados: 0,45 num brilho de estrela girando 120°; com 2°, cai para 0,16.
+const GIROS: usize = 180;
 
 /// Eventos de uma curva de brilho por quadro. Sem máximo positivo, não há evento.
 pub fn eventos(curva: &[f64], fps: f64) -> Vec<Evento> {
@@ -337,45 +337,120 @@ pub fn cor_dominante(qs: &[QuadroRef]) -> [u8; 3] {
     soma.map(|s| (s / peso).round() as u8)
 }
 
-/// Média, sobre pares seguidos de formas não vazias, da menor (1 - IoU) entre a forma A e a forma B
-/// girada em todos os múltiplos de 15° e renormalizada pela caixa. Mover, escalar, girar e
-/// clarear não contam. Menos de um par válido dá 0.
+/// Limiar entre parado e animado, medido no conjunto rotulado sintético (m3-03): ponto médio de máx.
+/// parado 0,1854 (estouro/Escala) e mín. animado 0,2877 (fumaca). Valores de `cargo test rotulado -- --nocapture`.
+pub const LIMIAR_FORMA: f64 = 0.2366;
+
+/// Distâncias entre quadros comparadas por `mudanca_forma`. Parado não muda em nenhuma distância;
+/// mudança lenta (furos e largura do anel da fumaça, quase iguais de um quadro para o seguinte) se
+/// acumula em distâncias maiores. Fica com a maior média: é o que separa a fumaça do parado.
+/// L = 8 pega a fumaça, cujos furos só aparecem depois de 40% da vida (com o limiar de alfa relativo
+/// ao pico, o fade deixa de erodir o fio do vento e L = 8 não pesa mais nos parados).
+const LAGS: [usize; 4] = [1, 2, 4, 8];
+
+/// Para cada distância L em `LAGS`: média, sobre pares (i, i+L) de quadros não vazios, da menor
+/// (1 - IoU) entre o quadro i na forma canônica (`canonica`, sem girar) e o quadro i+L girado em todos
+/// os múltiplos de 2°, com tolerância de 1 px (`dilatar`). Tolerância de 2 px testada: absorve a
+/// discretização de arco fino (vento/Rotacao cai a 0,15), mas apaga o anel de 3 px no teste disco x anel.
+/// Mover, escalar, girar e clarear não contam. Devolve a maior dessas médias; sem nenhum par válido, 0.
+/// Aceita qualquer máscara LADO x LADO.
 pub fn mudanca_forma(formas: &[Vec<bool>]) -> f64 {
     let vazia = |f: &[bool]| !f.iter().any(|&b| b);
-    let (mut soma, mut pares) = (0.0, 0usize);
-    for par in formas.windows(2) {
-        let (a, b) = (&par[0], &par[1]);
-        if vazia(a) || vazia(b) {
-            continue;
-        }
-        let menor = (0..GIROS)
-            .map(|k| um_menos_iou(a, &normalizar(&girar(b, k as f64 * PI / 12.0), LADO, LADO)))
-            .fold(f64::INFINITY, f64::min);
-        soma += menor;
-        pares += 1;
-    }
-    if pares == 0 { 0.0 } else { soma / pares as f64 }
+    // Cada quadro não vazio em todas as rotações canônicas (índice k = k·2°), já dilatadas.
+    let giradas: Vec<Option<Vec<Vec<bool>>>> = formas
+        .iter()
+        .map(|f| {
+            (!vazia(f)).then(|| {
+                (0..GIROS)
+                    .map(|k| dilatar(&canonica(f, k as f64 * 2.0 * PI / GIROS as f64)))
+                    .collect()
+            })
+        })
+        .collect();
+    LAGS.iter()
+        .filter_map(|&lag| {
+            let (mut soma, mut pares) = (0.0, 0usize);
+            for i in 0..formas.len().saturating_sub(lag) {
+                let (Some(a), Some(b)) = (&giradas[i], &giradas[i + lag]) else { continue };
+                soma += b.iter().map(|rb| um_menos_iou(&a[0], rb)).fold(f64::INFINITY, f64::min);
+                pares += 1;
+            }
+            (pares > 0).then(|| soma / pares as f64)
+        })
+        .fold(0.0, f64::max)
 }
 
-/// Gira uma máscara LADO x LADO em torno do centro, por `theta` radianos. Vizinho mais próximo;
-/// pixel de origem fora da máscara vira falso.
-fn girar(m: &[bool], theta: f64) -> Vec<bool> {
-    let c = (LADO as f64 - 1.0) / 2.0;
-    let (s, co) = theta.sin_cos();
-    let mut saida = vec![false; LADO * LADO];
-    for y in 0..LADO {
-        for x in 0..LADO {
-            let (dx, dy) = (x as f64 - c, y as f64 - c);
-            // Origem = R(-theta) · (dx, dy).
-            let sx = (co * dx + s * dy + c).round();
-            let sy = (-s * dx + co * dy + c).round();
-            let lado = LADO as f64;
-            if (0.0..lado).contains(&sx) && (0.0..lado).contains(&sy) {
-                saida[y * LADO + x] = m[sy as usize * LADO + sx as usize];
+/// Máscara w x h reamostrada para LADO x LADO pelo quadrado de lado = maior lado da caixa, centrado
+/// na caixa. Escala igual nos dois eixos. O `normalizar` não serve aqui: ele estica cada eixo até
+/// LADO, e uma linha a 8° vira diagonal de 45°; girar a forma já esticada não desfaz isso (era o
+/// 0,32 de parado girando).
+pub fn forma_normalizada(m: &[bool], w: usize, h: usize) -> Vec<bool> {
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            if m[y * w + x] {
+                x0 = x0.min(x);
+                x1 = x1.max(x);
+                y0 = y0.min(y);
+                y1 = y1.max(y);
             }
         }
     }
-    saida
+    if x0 == usize::MAX {
+        return vec![false; LADO * LADO];
+    }
+    let (bw, bh) = (x1 - x0 + 1, y1 - y0 + 1);
+    let lado = bw.max(bh) as f64;
+    let ox = x0 as f64 + bw as f64 / 2.0 - lado / 2.0;
+    let oy = y0 as f64 + bh as f64 / 2.0 - lado / 2.0;
+    (0..LADO * LADO)
+        .map(|p| {
+            let sx = (ox + ((p % LADO) as f64 + 0.5) * lado / LADO as f64).floor();
+            let sy = (oy + ((p / LADO) as f64 + 0.5) * lado / LADO as f64).floor();
+            (0.0..w as f64).contains(&sx) && (0.0..h as f64).contains(&sy) && m[sy as usize * w + sx as usize]
+        })
+        .collect()
+}
+
+/// Forma em coordenadas canônicas: centroide no meio, raio RMS = LADO/5, girada por `theta`. Mapeamento
+/// inverso: cada pixel de saída procura o pixel de origem (sem furos, mesmo quando a escala passa de 1).
+/// Sem limite de escala: forma pequena também cai no raio RMS, senão "escalar" contaria.
+fn canonica(m: &[bool], theta: f64) -> Vec<bool> {
+    let pts: Vec<(f64, f64)> = (0..LADO * LADO)
+        .filter(|&p| m[p])
+        .map(|p| ((p % LADO) as f64, (p / LADO) as f64))
+        .collect();
+    let n = pts.len() as f64;
+    let (cx, cy) = pts.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
+    let (cx, cy) = (cx / n, cy / n);
+    let rms = (pts.iter().map(|p| (p.0 - cx).powi(2) + (p.1 - cy).powi(2)).sum::<f64>() / n).sqrt().max(0.5);
+    let k = LADO as f64 / 5.0 / rms;
+    let (s, c) = theta.sin_cos();
+    let meio = LADO as f64 / 2.0;
+    (0..LADO * LADO)
+        .map(|p| {
+            let (u, v) = ((p % LADO) as f64 + 0.5 - meio, (p / LADO) as f64 + 0.5 - meio);
+            let (dx, dy) = ((c * u + s * v) / k, (-s * u + c * v) / k);
+            let (x, y) = ((cx + dx).floor(), (cy + dy).floor());
+            (0.0..LADO as f64).contains(&x) && (0.0..LADO as f64).contains(&y) && m[y as usize * LADO + x as usize]
+        })
+        .collect()
+}
+
+/// Máscara LADO x LADO com cada pixel verdadeiro espalhado 1 px em volta (vizinhança 3x3).
+fn dilatar(m: &[bool]) -> Vec<bool> {
+    let n = LADO as isize;
+    (0..LADO * LADO)
+        .map(|p| {
+            let (x, y) = ((p % LADO) as isize, (p / LADO) as isize);
+            (-1..=1).any(|dy| {
+                (-1..=1).any(|dx| {
+                    let (sx, sy) = (x + dx, y + dy);
+                    (0..n).contains(&sx) && (0..n).contains(&sy) && m[sy as usize * LADO + sx as usize]
+                })
+            })
+        })
+        .collect()
 }
 
 /// 1 - IoU entre duas máscaras de mesmo tamanho. Duas vazias dão 0.
@@ -456,7 +531,17 @@ pub fn comparar(r: &[QuadroRef], p: &[QuadroRef], fps: f64) -> Vec<Linha> {
         ok: de < 20.0,
     });
     let formas = |qs: &[QuadroRef]| qs.iter().map(|q| q.forma.clone()).collect::<Vec<_>>();
-    linhas.push(linha("mudança de forma", Some(mudanca_forma(&formas(r))), Some(mudanca_forma(&formas(p))), 0.15, 0.0, "< 0,15"));
+    let (fr, fp) = (mudanca_forma(&formas(r)), mudanca_forma(&formas(p)));
+    linhas.push(linha("mudança de forma", Some(fr), Some(fp), 0.15, 0.0, "< 0,15"));
+    let anima = |f: f64| if f > LIMIAR_FORMA { "sim" } else { "não" }.to_string();
+    linhas.push(Linha {
+        metrica: "anima a forma".into(),
+        r: anima(fr),
+        p: anima(fp),
+        dif: "-".into(),
+        tol: format!("> {}", virgula(LIMIAR_FORMA, 2)),
+        ok: (fr > LIMIAR_FORMA) == (fp > LIMIAR_FORMA),
+    });
     linhas
 }
 
@@ -773,14 +858,16 @@ mod testes {
 
     #[test]
     fn mudanca_forma_desconta_mover_escalar_girar() {
-        // Retângulo 20x8 e o mesmo girado 90°: depois de normalizar pela caixa, ambos são o quadrado cheio.
-        let a = normalizar(&retangulo(6, 25, 12, 19), LADO, LADO);
-        let girado = retangulo(12, 19, 6, 25);
-        assert!(mudanca_forma(&[a.clone(), girado]) < 0.1);
+        // Retângulo 20x8 e o mesmo girado 90°. Os dois passam por `forma_normalizada` (escala igual nos
+        // eixos): o girado vira o mesmo retângulo 20x8, e a forma A não pode ser esticada por `normalizar`.
+        let a = forma_normalizada(&retangulo(6, 25, 12, 19), LADO, LADO);
+        let girado = forma_normalizada(&retangulo(12, 19, 6, 25), LADO, LADO);
+        let v = mudanca_forma(&[a.clone(), girado]);
+        assert!(v < 0.1, "{v}");
 
         // Quadrado 4x4 no canto e 20x20 no meio: mesma forma, outro tamanho e lugar.
-        let pequeno = normalizar(&retangulo(2, 5, 2, 5), LADO, LADO);
-        let grande = normalizar(&retangulo(10, 29, 10, 29), LADO, LADO);
+        let pequeno = forma_normalizada(&retangulo(2, 5, 2, 5), LADO, LADO);
+        let grande = forma_normalizada(&retangulo(10, 29, 10, 29), LADO, LADO);
         assert!(mudanca_forma(&[pequeno, grande]) < 1e-9);
     }
 
@@ -788,9 +875,9 @@ mod testes {
     fn mudanca_forma_disco_x_anel_e_grande() {
         // Retângulo x círculo daria só ~0,21: normalizado pela caixa, o retângulo vira quadrado cheio
         // e o disco cobre π/4 dele. Disco x anel são formas diferentes de verdade.
-        let disco_cheio = normalizar(&disco(10.0), LADO, LADO);
+        let disco_cheio = forma_normalizada(&disco(10.0), LADO, LADO);
         let anel: Vec<bool> = disco(10.0).iter().zip(disco(7.0)).map(|(&a, b)| a && !b).collect();
-        let m = mudanca_forma(&[disco_cheio, normalizar(&anel, LADO, LADO)]);
+        let m = mudanca_forma(&[disco_cheio, forma_normalizada(&anel, LADO, LADO)]);
         assert!(m > 0.3, "mudança {m}");
     }
 
@@ -801,5 +888,188 @@ mod testes {
         assert_eq!(mudanca_forma(&[a.clone()]), 0.0);
         assert_eq!(mudanca_forma(&[a.clone(), vazia.clone()]), 0.0);
         assert_eq!(mudanca_forma(&[vazia, a]), 0.0);
+    }
+}
+
+/// Conjunto rotulado sintético (m3-03): parados = transformação de imagem de um quadro fixo;
+/// animados = quadros reais de `quadro_alfa` em vida k/15, só de shapes que mudam de forma.
+#[cfg(test)]
+mod rotulado {
+    use super::*;
+    use crate::desenho::quadro_alfa;
+    use crate::textura::{ler, Tex};
+
+    /// Lado do quadro de alfa, em px (128: o fio do vento fica com 2 px ou mais).
+    const N: usize = 128;
+    /// Quadros por caso.
+    const QUADROS: usize = 16;
+
+    const ANEL: &str = include_str!("../criacao/texturas/anel.glint");
+    const CORTE: &str = include_str!("../criacao/texturas/corte.glint");
+    const CORTE_REALISTA: &str = include_str!("../criacao/texturas/corte_realista.glint");
+    const ESTOURO: &str = include_str!("../criacao/texturas/estouro.glint");
+    const FUMACA: &str = include_str!("../criacao/texturas/fumaca.glint");
+    const VENTO: &str = include_str!("../criacao/texturas/vento.glint");
+    const BRILHO_ESTRELA: &str = include_str!("../criacao/texturas/brilho_estrela.glint");
+
+    #[derive(Debug, Clone, Copy)]
+    enum Parado {
+        Translacao,
+        Escala,
+        Rotacao,
+        Fade,
+    }
+
+    /// Alfa NxN -> máscara (alfa > 0,25 do pico do quadro: fade não muda a forma) -> forma LADO x LADO. Usa `forma_normalizada` (quadrado da caixa),
+    /// não `normalizar`: `normalizar` estica cada eixo, e uma rotação virava outra forma antes da métrica.
+    fn forma_de(alfa: &[f32]) -> Vec<bool> {
+        let pico = alfa.iter().cloned().fold(0.0f32, f32::max);
+        let m: Vec<bool> = alfa.iter().map(|&a| a > 0.25 * pico).collect();
+        forma_normalizada(&m, N, N)
+    }
+
+    /// Interpolação bilinear (como uma rotação antialiasada de verdade); fora do quadro vale 0.
+    fn amostra(alfa: &[f32], x: f64, y: f64) -> f32 {
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = ((x - x0) as f32, (y - y0) as f32);
+        let at = |px: f64, py: f64| {
+            if (0.0..N as f64).contains(&px) && (0.0..N as f64).contains(&py) {
+                alfa[py as usize * N + px as usize]
+            } else {
+                0.0
+            }
+        };
+        let topo = at(x0, y0) * (1.0 - fx) + at(x0 + 1.0, y0) * fx;
+        let base = at(x0, y0 + 1.0) * (1.0 - fx) + at(x0 + 1.0, y0 + 1.0) * fx;
+        topo * (1.0 - fy) + base * fy
+    }
+
+    /// Quadro `k` (de 0 a 15) da transformação parada: o caminho vai de 0 a 1 em 15 passos.
+    fn aplica(alfa: &[f32], tr: Parado, k: usize) -> Vec<f32> {
+        let f = k as f64 / (QUADROS - 1) as f64;
+        let c = (N as f64 - 1.0) / 2.0;
+        if let Parado::Fade = tr {
+            let g = (1.0 - 0.7 * f) as f32;
+            return alfa.iter().map(|a| a * g).collect();
+        }
+        (0..N * N)
+            .map(|p| {
+                let (x, y) = ((p % N) as f64, (p / N) as f64);
+                let (sx, sy) = match tr {
+                    // Desloca em círculo de raio 20 px (10 px na escala de 64).
+                    Parado::Translacao => {
+                        let a = 2.0 * std::f64::consts::PI * f;
+                        (x - 20.0 * a.sin(), y - 20.0 * a.cos())
+                    }
+                    // Escala 0,6 -> 1,2 em torno do centro.
+                    Parado::Escala => {
+                        let s = 0.6 + 0.6 * f;
+                        (c + (x - c) / s, c + (y - c) / s)
+                    }
+                    // Gira 0 -> 120° em torno do centro.
+                    Parado::Rotacao => {
+                        let (s, co) = (120.0 * f).to_radians().sin_cos();
+                        let (dx, dy) = (x - c, y - c);
+                        (c + co * dx + s * dy, c - s * dx + co * dy)
+                    }
+                    Parado::Fade => unreachable!(),
+                };
+                amostra(alfa, sx, sy)
+            })
+            .collect()
+    }
+
+    /// Um caso parado por transformação: 2 transformações por textura, 6 texturas = 12 casos.
+    fn casos_parados() -> Vec<(String, Vec<Vec<bool>>)> {
+        use Parado::*;
+        let fontes = [
+            ("corte", CORTE, "arco", [Translacao, Escala]),
+            ("vento", VENTO, "fio", [Rotacao, Fade]),
+            ("brilho_estrela", BRILHO_ESTRELA, "estrela", [Escala, Rotacao]),
+            ("fumaca", FUMACA, "nuvem", [Translacao, Fade]),
+            ("corte_realista", CORTE_REALISTA, "arco", [Rotacao, Translacao]),
+            ("estouro", ESTOURO, "raio", [Escala, Fade]),
+        ];
+        let mut casos = Vec::new();
+        for (nome, fonte, shape, trs) in fontes {
+            let t = ler(fonte).unwrap();
+            let a0 = quadro_alfa(&t, shape, 0.0, N as u32);
+            for tr in trs {
+                let quadros = (0..QUADROS).map(|k| forma_de(&aplica(&a0, tr, k))).collect();
+                casos.push((format!("{nome}/{tr:?}"), quadros));
+            }
+        }
+        casos
+    }
+
+    /// Os 16 quadros de `shape` em vida k/15.
+    fn animado(fonte: &str, shape: &str) -> Vec<Vec<bool>> {
+        let t: Tex = ler(fonte).unwrap();
+        (0..QUADROS)
+            .map(|k| forma_de(&quadro_alfa(&t, shape, k as f64 / (QUADROS - 1) as f64, N as u32)))
+            .collect()
+    }
+
+    /// Soma `delta` a cada `seed = N` do texto.
+    fn reseed(fonte: &str, delta: u32) -> String {
+        const CHAVE: &str = "seed = ";
+        let mut saida = String::new();
+        let mut resto = fonte;
+        while let Some(i) = resto.find(CHAVE) {
+            let (antes, depois) = resto.split_at(i + CHAVE.len());
+            saida.push_str(antes);
+            let digitos = depois.bytes().take_while(u8::is_ascii_digit).count();
+            let n: u32 = depois[..digitos].parse().unwrap();
+            saida.push_str(&(n + delta).to_string());
+            resto = &depois[digitos..];
+        }
+        saida.push_str(resto);
+        saida
+    }
+
+    /// Só shapes que mudam de forma por rip/holes/sweep/grow. `circulo_magico` e `brilho_estrela`
+    /// ficam de fora: só giram e escalam, e a métrica ignora isso de propósito.
+    const ANIMADOS: [(&str, &str, &str); 6] = [
+        ("anel", ANEL, "onda"),
+        ("corte", CORTE, "arco"),
+        ("corte_realista", CORTE_REALISTA, "arco"),
+        ("estouro", ESTOURO, "raio"),
+        ("fumaca", FUMACA, "nuvem"),
+        ("vento", VENTO, "fio"),
+    ];
+
+    /// 6 shapes + as mesmas 6 com seed + 100 = 12 casos.
+    fn casos_animados() -> Vec<(String, Vec<Vec<bool>>)> {
+        let mut casos: Vec<(String, Vec<Vec<bool>>)> =
+            ANIMADOS.iter().map(|&(nome, fonte, shape)| (nome.to_string(), animado(fonte, shape))).collect();
+        for &(nome, fonte, shape) in &ANIMADOS {
+            let outra = reseed(fonte, 100);
+            casos.push((format!("{nome}/seed+100"), animado(&outra, shape)));
+        }
+        casos
+    }
+
+    #[test]
+    fn metrica_separa_parado_de_animado() {
+        let parados: Vec<(String, f64)> =
+            casos_parados().into_iter().map(|(n, q)| (n, mudanca_forma(&q))).collect();
+        let animados: Vec<(String, f64)> =
+            casos_animados().into_iter().map(|(n, q)| (n, mudanca_forma(&q))).collect();
+        assert_eq!(parados.len(), 12);
+        assert_eq!(animados.len(), 12);
+        for (n, v) in &parados {
+            eprintln!("parado   {n:<26} {v:.4}");
+        }
+        for (n, v) in &animados {
+            eprintln!("animado  {n:<26} {v:.4}");
+        }
+        let max_parado = parados.iter().map(|x| x.1).fold(f64::MIN, f64::max);
+        let min_animado = animados.iter().map(|x| x.1).fold(f64::MAX, f64::min);
+        let limiar = (max_parado + min_animado) / 2.0;
+        eprintln!("max parado {max_parado:.4} | min animado {min_animado:.4} | limiar {limiar:.4}");
+        assert!(
+            max_parado < min_animado,
+            "sem separação: max parado {max_parado:.4} >= min animado {min_animado:.4}"
+        );
     }
 }
