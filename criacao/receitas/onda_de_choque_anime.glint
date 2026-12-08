@@ -1,0 +1,28 @@
+# onda de choque no chão
+effect onda_azul
+  style anime
+  palette azul = #FFFFFF, #7FD4FF, #1E6BFF
+
+texture anel = ../texturas/anel.glint
+
+Attachment chao on root at (0, 0.15, 0)
+
+layer core: ParticleEmitter in chao {
+  Texture = anel, FlipbookLayout = Grid4x4, FlipbookMode = OneShot
+  Rate = 0, Speed = 0.001, EmissionDirection = Top, Lifetime = 0.35..0.4
+  Orientation = VelocityPerpendicular, Rotation = -180..180
+  Size = [0:1, 0.25:9, 1:12]
+  Transparency = [0:0, 0.5:0, 1:1]
+  Color = azul.1, LightEmission = 1, LightInfluence = 0, Brightness = 5
+}
+layer ring2: variant core { Color = azul.2, Size = [0:1, 0.3:11, 1:15], Transparency = [0:0.3, 1:1] }
+PointLight flash in chao { Brightness = 0, Range = 14, Color = azul.2 }
+
+per hit {
+  timeline {
+    0.00  emit core 1
+    0.00  tween flash.Brightness 0 -> 4   0.04 Linear
+    0.04  tween flash.Brightness 4 -> 0   0.25 Quad In
+    0.06  emit ring2 1
+  }
+}

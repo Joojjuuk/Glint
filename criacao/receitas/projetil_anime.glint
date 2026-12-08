@@ -1,0 +1,31 @@
+# projétil da mão ao alvo (na cena de prévia o alvo fica ~7 studs à frente da mão: 7 / 45 ≈ 0,15 s)
+effect projetil_verde
+  style anime
+  palette verde = #FFFFFF, #9CFFB0, #1ECC6B
+
+texture spec    = ../texturas/brilho_estrela.glint
+texture estouro = ../texturas/estouro.glint
+
+Attachment mao on hand at (0, 1.5, -0.5)
+Attachment ponto on target at (0, 1.5, 1.5)   # na face do alvo voltada para quem ataca
+
+layer core: ParticleEmitter in mao {
+  Texture = spec, FlipbookLayout = Grid2x2, Rate = 0, EmissionDirection = Front, SpreadAngle = (0, 0)
+  Speed = 45, Drag = 0, Lifetime = 0.15, Orientation = FacingCamera
+  Size = [0:2.5, 1:2.5], Color = verde.1, LightEmission = 1, LightInfluence = 0, Brightness = 6
+}
+layer muzzle: ParticleEmitter in mao {
+  Texture = estouro, FlipbookLayout = Grid4x4, FlipbookMode = OneShot, Rate = 0, Speed = 0.001
+  Lifetime = 0.12, Size = [0:0.5, 0.3:1.8, 1:2], Transparency = [0:0, 1:1], Color = verde.2, LightEmission = 1, LightInfluence = 0
+}
+layer impacto: ParticleEmitter in ponto {
+  Texture = estouro, FlipbookLayout = Grid4x4, FlipbookMode = OneShot, Rate = 0, Speed = 0.001
+  Lifetime = 0.2, Size = [0:2, 0.25:6, 1:6.5], Transparency = [0:0, 0.6:0, 1:1], Color = verde.1, LightEmission = 1, LightInfluence = 0
+}
+
+per hit {
+  timeline {
+    0.00  emit core 1, emit muzzle 1
+    0.15  emit impacto 1
+  }
+}
