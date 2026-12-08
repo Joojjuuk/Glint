@@ -19,12 +19,54 @@ pub struct Objeto {
     pub papel: Option<String>,
     pub pai: Pai,
     pub props: Vec<PropBruta>,
+    pub variante_de: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Paleta {
+    pub linha: usize,
+    pub nome: String,
+    pub cores: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TexturaDecl {
+    pub linha: usize,
+    pub nome: String,
+    pub caminho: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Acao {
+    Emit { obj: String, n: i64 },
+    Set { obj: String, prop: String, valor: String },
+    Tween {
+        obj: String,
+        prop: String,
+        de: String,
+        para: String,
+        dur: f64,
+        estilo: Option<String>,
+        direcao: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Evento {
+    pub linha: usize,
+    pub t: f64,
+    pub acao: Acao,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Efeito {
     pub nome: String,
     pub objetos: Vec<Objeto>,
+    pub estilo: Option<(String, usize)>,
+    pub paletas: Vec<Paleta>,
+    pub texturas: Vec<TexturaDecl>,
+    pub por_golpe: bool,
+    pub timeline: Vec<Evento>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +75,7 @@ pub struct ErroSintaxe {
     pub msg: String,
 }
 
-/// Lê um .glint do marco 0. Valores das props ficam como texto cru.
+/// Lê um .glint (marcos 0 e 1). Valores das props ficam como texto cru.
 pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
     let linhas: Vec<(usize, &str)> = fonte
         .lines()
@@ -43,6 +85,12 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
     let mut erros = Vec::new();
     let mut nome_efeito = None;
     let mut objetos: Vec<Objeto> = Vec::new();
+    let mut estilo: Option<(String, usize)> = None;
+    let mut paletas: Vec<Paleta> = Vec::new();
+    let mut texturas: Vec<TexturaDecl> = Vec::new();
+    let mut por_golpe = false;
+    let mut timeline: Vec<Evento> = Vec::new();
+    let mut timeline_vista = false;
 
     let primeira = linhas.iter().position(|(_, l)| !l.trim().is_empty());
     if !primeira.map_or(false, |i| palavra(linhas[i].1) == "effect") {
@@ -62,6 +110,20 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
         };
         let pal = palavra(cab);
 
+        if pal == "per" || pal == "timeline" {
+            let (ev, golpe, prox) = ler_golpe(&linhas, i, &mut erros);
+            if timeline_vista {
+                erros.push(ErroSintaxe { linha: no, msg: "só uma timeline por arquivo".into() });
+            } else {
+                timeline_vista = true;
+                timeline = ev;
+                por_golpe = golpe;
+            }
+            i = prox;
+            continue;
+        }
+
+        let mut base_props: Option<Vec<PropBruta>> = None;
         let obj = if pal == "effect" {
             let partes: Vec<&str> = cab.split_whitespace().collect();
             if primeira != Some(i) {
@@ -81,6 +143,7 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
                     papel: None,
                     pai: Pai::Ancora { nome: ancora, pos },
                     props: Vec::new(),
+                    variante_de: None,
                 }),
                 None => {
                     erros.push(ErroSintaxe {
@@ -92,22 +155,72 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
             }
         } else if pal == "layer" {
             match ler_layer(cab) {
-                Some((papel, classe, pai)) => Some(Objeto {
+                Some(Layer::Nova(papel, classe, pai)) => Some(Objeto {
                     linha: no,
                     classe,
                     nome: papel.clone(),
                     papel: Some(papel),
                     pai: Pai::Objeto(pai),
                     props: Vec::new(),
+                    variante_de: None,
                 }),
+                Some(Layer::Variante(papel, base)) => match objetos.iter().find(|x| x.nome == base) {
+                    Some(b) => {
+                        base_props = Some(b.props.clone());
+                        Some(Objeto {
+                            linha: no,
+                            classe: b.classe.clone(),
+                            nome: papel.clone(),
+                            papel: Some(papel),
+                            pai: b.pai.clone(),
+                            props: Vec::new(),
+                            variante_de: Some(base),
+                        })
+                    }
+                    None => {
+                        erros.push(ErroSintaxe {
+                            linha: no,
+                            msg: format!("variant de `{base}`: camada base não declarada antes"),
+                        });
+                        None
+                    }
+                },
                 None => {
                     erros.push(ErroSintaxe {
                         linha: no,
-                        msg: "esperado `layer <papel>: <Classe> in <pai>`".into(),
+                        msg: "esperado `layer <papel>: <Classe> in <pai>` ou `layer <papel>: variant <base>`".into(),
                     });
                     None
                 }
             }
+        } else if pal == "style" {
+            match cab.split_whitespace().collect::<Vec<_>>().as_slice() {
+                ["style", nome] if estilo.is_none() => estilo = Some((nome.to_string(), no)),
+                ["style", _] => erros.push(ErroSintaxe {
+                    linha: no,
+                    msg: "`style` repetido: só um por arquivo".into(),
+                }),
+                _ => erros.push(ErroSintaxe { linha: no, msg: "esperado `style <nome>`".into() }),
+            }
+            None
+        } else if pal == "palette" {
+            match ler_paleta(cab) {
+                Some((nome, cores)) => paletas.push(Paleta { linha: no, nome, cores }),
+                None => erros.push(ErroSintaxe {
+                    linha: no,
+                    msg: "esperado `palette <nome> = #hex, #hex, ...`".into(),
+                }),
+            }
+            None
+        } else if pal == "texture" {
+            match ler_textura(cab) {
+                Some((nome, caminho)) => texturas.push(TexturaDecl { linha: no, nome, caminho }),
+                None => erros.push(ErroSintaxe {
+                    linha: no,
+                    msg: "esperado `texture <nome> = <caminho>`".into(),
+                }),
+            }
+            None
         } else if eh_classe(pal) {
             match cab.split_whitespace().collect::<Vec<_>>().as_slice() {
                 [classe, nome, "in", pai] => Some(Objeto {
@@ -117,6 +230,7 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
                     papel: None,
                     pai: Pai::Objeto(pai.to_string()),
                     props: Vec::new(),
+                    variante_de: None,
                 }),
                 _ => {
                     erros.push(ErroSintaxe {
@@ -130,7 +244,7 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
             erros.push(ErroSintaxe { linha: no, msg: "instrução não reconhecida".into() });
             None
         } else {
-            erros.push(ErroSintaxe { linha: no, msg: format!("`{pal}` ainda não é aceito (marco 1)") });
+            erros.push(ErroSintaxe { linha: no, msg: format!("`{pal}` não é instrução do .glint") });
             None
         };
 
@@ -145,7 +259,13 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
             if objetos.iter().any(|x| x.nome == o.nome) {
                 erros.push(ErroSintaxe { linha: no, msg: format!("objeto `{}` repetido", o.nome) });
             } else {
-                o.props = props;
+                o.props = match base_props {
+                    Some(mut base) => {
+                        mescla(&mut base, props);
+                        base
+                    }
+                    None => props,
+                };
                 objetos.push(o);
             }
         }
@@ -154,8 +274,230 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
 
     erros.sort_by_key(|e| e.linha);
     match nome_efeito {
-        Some(nome) if erros.is_empty() => Ok(Efeito { nome, objetos }),
+        Some(nome) if erros.is_empty() => Ok(Efeito {
+            nome,
+            objetos,
+            estilo,
+            paletas,
+            texturas,
+            por_golpe,
+            timeline,
+        }),
         _ => Err(erros),
+    }
+}
+
+/// Props do override trocam as de mesmo nome (valor e linha); as novas entram no fim.
+fn mescla(base: &mut Vec<PropBruta>, over: Vec<PropBruta>) {
+    for p in over {
+        match base.iter_mut().find(|x| x.nome == p.nome) {
+            Some(x) => *x = p,
+            None => base.push(p),
+        }
+    }
+}
+
+/// Lê `per hit { timeline { ... } }` ou `timeline { ... }` a partir de `i`.
+/// Devolve (eventos, por_golpe, próximo índice).
+fn ler_golpe(
+    linhas: &[(usize, &str)],
+    i: usize,
+    erros: &mut Vec<ErroSintaxe>,
+) -> (Vec<Evento>, bool, usize) {
+    let (no, raw) = linhas[i];
+    if palavra(raw) != "per" {
+        if !cabecalho_abre(raw, "timeline") {
+            erros.push(ErroSintaxe { linha: no, msg: "esperado `timeline {`".into() });
+            return (Vec::new(), false, i + 1);
+        }
+        let (ev, prox) = ler_timeline(linhas, i, erros);
+        return (ev, false, prox);
+    }
+    if !cabecalho_abre(raw, "per hit") {
+        erros.push(ErroSintaxe { linha: no, msg: "esperado `per hit {`".into() });
+        return (Vec::new(), true, i + 1);
+    }
+    let j = prox_nao_vazia(linhas, i + 1);
+    if j == linhas.len() || !cabecalho_abre(linhas[j].1, "timeline") {
+        erros.push(ErroSintaxe { linha: no, msg: "esperado `timeline {` dentro de `per hit`".into() });
+        return (Vec::new(), true, i + 1);
+    }
+    let (ev, k) = ler_timeline(linhas, j, erros);
+    let m = prox_nao_vazia(linhas, k);
+    if m == linhas.len() {
+        erros.push(ErroSintaxe { linha: no, msg: "`per hit {` sem `}` até o fim do arquivo".into() });
+        (ev, true, m)
+    } else if linhas[m].1.trim() == "}" {
+        (ev, true, m + 1)
+    } else {
+        erros.push(ErroSintaxe { linha: linhas[m].0, msg: "esperado `}` fechando `per hit`".into() });
+        (ev, true, k)
+    }
+}
+
+/// `true` se a linha é `<nome> {` e nada mais depois da chave.
+fn cabecalho_abre(raw: &str, nome: &str) -> bool {
+    match raw.find('{') {
+        Some(p) => raw[..p].trim() == nome && raw[p + 1..].trim().is_empty(),
+        None => false,
+    }
+}
+
+fn prox_nao_vazia(linhas: &[(usize, &str)], de: usize) -> usize {
+    (de..linhas.len()).find(|&k| !linhas[k].1.trim().is_empty()).unwrap_or(linhas.len())
+}
+
+/// Lê as linhas de `timeline {` (índice `hdr`) até a `}` sozinha.
+/// Devolve os eventos e o índice depois da `}`.
+fn ler_timeline(
+    linhas: &[(usize, &str)],
+    hdr: usize,
+    erros: &mut Vec<ErroSintaxe>,
+) -> (Vec<Evento>, usize) {
+    let mut evs = Vec::new();
+    let mut k = hdr + 1;
+    while k < linhas.len() {
+        let (no, raw) = linhas[k];
+        k += 1;
+        let t = raw.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t == "}" {
+            return (evs, k);
+        }
+        ler_linha_timeline(no, t, &mut evs, erros);
+    }
+    erros.push(ErroSintaxe { linha: linhas[hdr].0, msg: "`{` sem `}` até o fim do arquivo".into() });
+    (evs, k)
+}
+
+/// `<t>  <acao>, <acao>, ...` -> um Evento por ação, todos com o mesmo t.
+fn ler_linha_timeline(no: usize, t: &str, evs: &mut Vec<Evento>, erros: &mut Vec<ErroSintaxe>) {
+    let (tempo, resto) = match t.split_once(char::is_whitespace) {
+        Some((a, b)) => (a, b.trim()),
+        None => (t, ""),
+    };
+    let Ok(tempo) = tempo.parse::<f64>() else {
+        erros.push(ErroSintaxe { linha: no, msg: format!("tempo `{tempo}` não é número") });
+        return;
+    };
+    if resto.is_empty() {
+        erros.push(ErroSintaxe { linha: no, msg: "linha sem ação depois do tempo".into() });
+        return;
+    }
+    for parte in divide_fora(resto, |c| c == ',') {
+        match ler_acao(parte.trim()) {
+            Ok(acao) => evs.push(Evento { linha: no, t: tempo, acao }),
+            Err(msg) => erros.push(ErroSintaxe { linha: no, msg }),
+        }
+    }
+}
+
+fn ler_acao(s: &str) -> Result<Acao, String> {
+    let (verbo, resto) = match s.split_once(char::is_whitespace) {
+        Some((a, b)) => (a, b.trim()),
+        None => (s, ""),
+    };
+    match verbo {
+        "emit" => match resto.split_whitespace().collect::<Vec<_>>().as_slice() {
+            [obj, n] => match n.parse::<i64>() {
+                Ok(n) => Ok(Acao::Emit { obj: obj.to_string(), n }),
+                Err(_) => Err(format!("emit: `{n}` não é inteiro")),
+            },
+            _ => Err("esperado `emit <objeto> <n>`".into()),
+        },
+        "set" => {
+            let uso = "esperado `set <objeto>.<Prop> = <valor>`";
+            let Some((alvo, valor)) = resto.split_once('=') else {
+                return Err(uso.into());
+            };
+            match alvo.trim().split_once('.') {
+                Some((obj, prop)) if !obj.is_empty() && !prop.is_empty() => Ok(Acao::Set {
+                    obj: obj.into(),
+                    prop: prop.into(),
+                    valor: valor.trim().into(),
+                }),
+                _ => Err(uso.into()),
+            }
+        }
+        "tween" => ler_tween(resto),
+        "" => Err("ação vazia".into()),
+        outra => Err(format!("ação `{outra}` desconhecida")),
+    }
+}
+
+/// `<obj>.<Prop> <de> -> <para> <dur> [<EasingStyle> [<EasingDirection>]]`
+fn ler_tween(resto: &str) -> Result<Acao, String> {
+    const USO: &str =
+        "esperado `tween <objeto>.<Prop> <de> -> <para> <dur> [<EasingStyle> [<EasingDirection>]]`";
+    let partes: Vec<&str> = divide_fora(resto, char::is_whitespace)
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect();
+    match partes.as_slice() {
+        [alvo, de, "->", para, dur, extra @ ..] if extra.len() <= 2 => {
+            let Some((obj, prop)) = alvo.split_once('.') else {
+                return Err(USO.into());
+            };
+            let dur_n = dur.parse::<f64>().map_err(|_| format!("dur `{dur}` não é número"))?;
+            Ok(Acao::Tween {
+                obj: obj.into(),
+                prop: prop.into(),
+                de: de.to_string(),
+                para: para.to_string(),
+                dur: dur_n,
+                estilo: extra.first().map(|s| s.to_string()),
+                direcao: extra.get(1).map(|s| s.to_string()),
+            })
+        }
+        _ => Err(USO.into()),
+    }
+}
+
+/// Divide `s` nos separadores fora de `()` e `[]`. Partes vazias são mantidas.
+fn divide_fora(s: &str, sep: impl Fn(char) -> bool) -> Vec<&str> {
+    let mut partes = Vec::new();
+    let mut profund: i32 = 0;
+    let mut ini = 0;
+    for (pos, c) in s.char_indices() {
+        match c {
+            '[' | '(' => profund += 1,
+            ']' | ')' => profund = (profund - 1).max(0),
+            _ if profund == 0 && sep(c) => {
+                partes.push(&s[ini..pos]);
+                ini = pos + c.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    partes.push(&s[ini..]);
+    partes
+}
+
+/// `palette <nome> = #hex, #hex, ...`
+fn ler_paleta(cab: &str) -> Option<(String, Vec<String>)> {
+    let (nome, cores) = cab.strip_prefix("palette")?.split_once('=')?;
+    let nome = nome.trim();
+    let cores: Vec<String> = divide_fora(cores, |c| c == ',')
+        .into_iter()
+        .map(|c| c.trim().to_string())
+        .collect();
+    if nome.is_empty() || nome.contains(char::is_whitespace) || cores.iter().any(|c| c.is_empty()) {
+        None
+    } else {
+        Some((nome.to_string(), cores))
+    }
+}
+
+/// `texture <nome> = <caminho>`
+fn ler_textura(cab: &str) -> Option<(String, String)> {
+    let (nome, caminho) = cab.strip_prefix("texture")?.split_once('=')?;
+    let (nome, caminho) = (nome.trim(), caminho.trim());
+    if nome.is_empty() || nome.contains(char::is_whitespace) || caminho.is_empty() {
+        None
+    } else {
+        Some((nome.to_string(), caminho.to_string()))
     }
 }
 
@@ -193,8 +535,14 @@ fn ler_attachment(cab: &str) -> Option<(String, String, Option<String>)> {
     }
 }
 
-/// Devolve (papel, classe, pai).
-fn ler_layer(cab: &str) -> Option<(String, String, String)> {
+enum Layer {
+    /// (papel, classe, pai)
+    Nova(String, String, String),
+    /// (papel, base)
+    Variante(String, String),
+}
+
+fn ler_layer(cab: &str) -> Option<Layer> {
     let resto = cab.strip_prefix("layer")?.trim_start();
     let (papel, r) = resto.split_once(':')?;
     let papel = papel.trim();
@@ -202,8 +550,9 @@ fn ler_layer(cab: &str) -> Option<(String, String, String)> {
         return None;
     }
     match r.split_whitespace().collect::<Vec<_>>().as_slice() {
+        ["variant", base] => Some(Layer::Variante(papel.to_string(), base.to_string())),
         [classe, "in", pai] if eh_classe(classe) => {
-            Some((papel.to_string(), classe.to_string(), pai.to_string()))
+            Some(Layer::Nova(papel.to_string(), classe.to_string(), pai.to_string()))
         }
         _ => None,
     }
@@ -367,9 +716,182 @@ mod testes {
     }
 
     #[test]
-    fn style_nao_aceito_no_marco_0() {
-        let erros = ler("effect x\nstyle anime").unwrap_err();
-        assert!(erros.iter().any(|e| e.linha == 2 && e.msg.contains("marco 1")));
+    fn instrucao_desconhecida() {
+        let erros = ler("effect x\nfoo anime").unwrap_err();
+        assert!(erros.iter().any(|e| e.linha == 2 && e.msg.contains("não é instrução do .glint")));
+    }
+
+    #[test]
+    fn style_repetido_erra_no_segundo() {
+        let erros = ler("effect x\nstyle anime\nstyle gotico").unwrap_err();
+        assert_eq!(erros.len(), 1);
+        assert_eq!(erros[0].linha, 3);
+        assert!(erros[0].msg.contains("repetido"));
+    }
+
+    const SLASH: &str = include_str!("../exemplos/slash.glint");
+
+    fn objeto<'a>(e: &'a Efeito, nome: &str) -> &'a Objeto {
+        e.objetos.iter().find(|o| o.nome == nome).expect("objeto existe")
+    }
+
+    fn tween(ev: &Evento) -> (&str, &str, &str, f64, Option<&str>, Option<&str>) {
+        match &ev.acao {
+            Acao::Tween { obj, prop, de, dur, estilo, direcao, .. } => (
+                obj.as_str(),
+                prop.as_str(),
+                de.as_str(),
+                *dur,
+                estilo.as_deref(),
+                direcao.as_deref(),
+            ),
+            outra => panic!("esperado Tween, veio {outra:?}"),
+        }
+    }
+
+    #[test]
+    fn slash_cabecalho_paletas_texturas() {
+        let e = ler(SLASH).expect("slash válido");
+        assert_eq!(e.estilo, Some(("anime".into(), 3)));
+        assert_eq!(e.paletas.len(), 1);
+        assert_eq!(e.paletas[0].nome, "azul");
+        assert_eq!(e.paletas[0].cores, ["#FFFFFF", "#7FD4FF", "#1E6BFF"]);
+        assert_eq!(e.texturas.len(), 3);
+        assert_eq!(
+            e.texturas[0],
+            TexturaDecl { linha: 6, nome: "corte".into(), caminho: "tex/corte.glint".into() }
+        );
+        assert!(e.por_golpe);
+    }
+
+    #[test]
+    fn slash_variante_shadow() {
+        let e = ler(SLASH).unwrap();
+        let s = objeto(&e, "shadow");
+        assert_eq!(s.classe, "ParticleEmitter");
+        assert_eq!(s.pai, Pai::Objeto("centro".into()));
+        assert_eq!(s.papel.as_deref(), Some("shadow"));
+        assert_eq!(s.variante_de.as_deref(), Some("core"));
+        assert_eq!(prop(s, "Color").valor, "#000000");
+        assert_eq!(prop(s, "Texture").valor, "corte");
+        assert_eq!(prop(s, "Size").valor, "[0:6.3, 1:8.8]");
+        assert_eq!(prop(s, "ZOffset").valor, "-0.2");
+        assert_eq!(objeto(&e, "core").variante_de, None);
+    }
+
+    #[test]
+    fn slash_flash_e_pointlight() {
+        let e = ler(SLASH).unwrap();
+        let f = objeto(&e, "flash");
+        assert_eq!(f.classe, "PointLight");
+        assert_eq!(f.pai, Pai::Objeto("centro".into()));
+    }
+
+    #[test]
+    fn slash_timeline() {
+        let e = ler(SLASH).unwrap();
+        assert_eq!(e.timeline.len(), 6);
+        let emits: Vec<(&str, i64)> = e.timeline[..4]
+            .iter()
+            .map(|ev| {
+                assert_eq!(ev.t, 0.0);
+                match &ev.acao {
+                    Acao::Emit { obj, n } => (obj.as_str(), *n),
+                    outra => panic!("esperado Emit, veio {outra:?}"),
+                }
+            })
+            .collect();
+        assert_eq!(emits, [("core", 1), ("shadow", 1), ("wind", 4), ("sparks", 30)]);
+        assert_eq!(e.timeline[0].linha, 37);
+        assert_eq!(
+            tween(&e.timeline[4]),
+            ("flash", "Brightness", "0", 0.04, Some("Linear"), None)
+        );
+        assert_eq!(e.timeline[4].t, 0.0);
+        assert_eq!(
+            tween(&e.timeline[5]),
+            ("flash", "Brightness", "5", 0.20, Some("Quad"), Some("In"))
+        );
+        assert_eq!(e.timeline[5].t, 0.04);
+    }
+
+    #[test]
+    fn slash_m0_continua_sem_marco_1() {
+        let e = ler(EXEMPLO).unwrap();
+        assert_eq!(e.estilo, None);
+        assert!(e.paletas.is_empty() && e.texturas.is_empty() && e.timeline.is_empty());
+        assert!(!e.por_golpe);
+        assert!(e.objetos.iter().all(|o| o.variante_de.is_none()));
+    }
+
+    #[test]
+    fn timeline_solta_nao_e_golpe() {
+        let e = ler("effect x\ntimeline {\n  0 emit a 1\n}").unwrap();
+        assert!(!e.por_golpe);
+        assert_eq!(e.timeline.len(), 1);
+    }
+
+    #[test]
+    fn segunda_timeline_erra() {
+        let erros = ler("effect x\ntimeline {\n}\ntimeline {\n}").unwrap_err();
+        assert!(erros.iter().any(|e| e.linha == 4 && e.msg.contains("só uma timeline")));
+    }
+
+    #[test]
+    fn variant_de_base_nao_declarada_erra() {
+        let erros = ler("effect x\nlayer a: variant nada { Rate = 0 }").unwrap_err();
+        assert!(erros
+            .iter()
+            .any(|e| e.linha == 2 && e.msg.contains("camada base não declarada")));
+    }
+
+    #[test]
+    fn variant_troca_e_acrescenta_props() {
+        let e = ler("effect x\nParticleEmitter a in r { A = 1, B = 2 }\nlayer c: variant a { B = 3, C = 4 }")
+            .unwrap();
+        let c = objeto(&e, "c");
+        assert_eq!(c.props.len(), 3);
+        assert_eq!(prop(c, "B").valor, "3");
+        assert_eq!(prop(c, "B").linha, 3);
+        assert_eq!(prop(c, "C").valor, "4");
+        assert_eq!(c.classe, "ParticleEmitter");
+    }
+
+    #[test]
+    fn emit_nao_inteiro_erra() {
+        let erros = ler("effect x\ntimeline {\n  0 emit core 1.5\n}").unwrap_err();
+        assert!(erros.iter().any(|e| e.linha == 3 && e.msg.contains("não é inteiro")));
+    }
+
+    #[test]
+    fn acao_desconhecida_erra() {
+        let erros = ler("effect x\ntimeline {\n  0 explode core\n}").unwrap_err();
+        assert!(erros.iter().any(|e| e.linha == 3 && e.msg.contains("`explode`")));
+    }
+
+    #[test]
+    fn tween_vector3_com_espacos() {
+        let e = ler("effect x\ntimeline {\n  0.1 tween a.Position (0, 1, 0) -> (0, 2, 0) 0.3\n}").unwrap();
+        assert_eq!(e.timeline.len(), 1);
+        assert_eq!(e.timeline[0].t, 0.1);
+        assert_eq!(
+            tween(&e.timeline[0]),
+            ("a", "Position", "(0, 1, 0)", 0.3, None, None)
+        );
+        match &e.timeline[0].acao {
+            Acao::Tween { para, .. } => assert_eq!(para, "(0, 2, 0)"),
+            outra => panic!("esperado Tween, veio {outra:?}"),
+        }
+    }
+
+    #[test]
+    fn set_e_tempo_negativo() {
+        let e = ler("effect x\ntimeline {\n  -0.1 set flash.Brightness = 2\n}").unwrap();
+        assert_eq!(e.timeline[0].t, -0.1);
+        assert_eq!(
+            e.timeline[0].acao,
+            Acao::Set { obj: "flash".into(), prop: "Brightness".into(), valor: "2".into() }
+        );
     }
 
     #[test]
@@ -392,7 +914,7 @@ mod testes {
 
     #[test]
     fn junta_todos_os_erros() {
-        let erros = ler("effect x\nstyle anime\nP y in a {\n  A 1\n}\nP y in a").unwrap_err();
+        let erros = ler("effect x\nfoo anime\nP y in a {\n  A 1\n}\nP y in a").unwrap_err();
         assert!(erros.len() >= 3);
         assert!(erros.windows(2).all(|w| w[0].linha <= w[1].linha));
     }

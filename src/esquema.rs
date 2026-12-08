@@ -186,6 +186,14 @@ pub fn versao() -> String {
     )
 }
 
+// docs TweenService (2026-12-07): number, boolean, CFrame, Rect, Color3, UDim, UDim2, Vector2, Vector2int16, Vector3, EnumItem
+pub fn tweenavel(t: &Tipo) -> bool {
+    matches!(
+        t,
+        Tipo::Numero | Tipo::Inteiro | Tipo::Bool | Tipo::Color3 | Tipo::Vector3 | Tipo::Vector2 | Tipo::Enum(_)
+    )
+}
+
 pub fn limite(classe: &str, prop: &str) -> Option<&'static Limite> {
     LIMITES
         .iter()
@@ -261,6 +269,16 @@ mod testes {
         assert!(existe_classe("ParticleEmitter"));
         assert!(!existe_classe("Particula"));
         assert!(versao().starts_with("Roblox 0.741.19"));
+    }
+
+    #[test]
+    fn tweenavel_por_tipo() {
+        assert!(tweenavel(&Tipo::Numero));
+        assert!(tweenavel(&Tipo::Color3));
+        assert!(tweenavel(&Tipo::Enum("EasingStyle".into())));
+        assert!(!tweenavel(&Tipo::NumberSequence));
+        assert!(!tweenavel(&Tipo::ColorSequence));
+        assert!(!tweenavel(&Tipo::Texto));
     }
 
     #[test]
