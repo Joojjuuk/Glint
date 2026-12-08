@@ -1,0 +1,50 @@
+effect explosao_fogo
+  style realista
+  palette fogo = #FFF2B0, #FF9A2E, #8A1E05
+
+texture estouro = ../texturas/estouro.glint
+texture bola    = ../texturas/nuvem.glint
+texture faisca  = ../texturas/faisca.glint
+texture fumaca  = ../texturas/fumaca.glint
+texture anel    = ../texturas/anel.glint
+
+Attachment centro on target at (0, 0, 2)
+Attachment chao on target at (0, -2.85, 2)
+
+layer flash: ParticleEmitter in centro {
+  Texture = estouro, FlipbookLayout = Grid4x4, FlipbookMode = OneShot, FlipbookBlendFrames = true
+  Rate = 0, Speed = 0.001, Lifetime = 0.12, Size = [0:2, 0.3:5, 1:5.5], Transparency = [0:0, 1:1]
+  Color = #FFFFFF, LightEmission = 1, LightInfluence = 0, Brightness = 4
+}
+layer core: ParticleEmitter in centro {
+  Texture = bola, FlipbookLayout = Grid4x4, FlipbookMode = OneShot, FlipbookBlendFrames = true
+  Rate = 0, Speed = 2..5, SpreadAngle = (180, 180), Lifetime = 0.4..0.6, Rotation = -180..180, RotSpeed = -60..60
+  Size = [0:1, 0.2:3, 1:3.6], Transparency = [0:0, 0.6:0.2, 1:1]
+  Color = [0:fogo.1, 0.4:fogo.2, 1:fogo.3], LightEmission = 0.7, LightInfluence = 0
+}
+layer ring: ParticleEmitter in chao {
+  Texture = anel, FlipbookLayout = Grid4x4, FlipbookMode = OneShot, FlipbookBlendFrames = true
+  Rate = 0, Speed = 0.001, EmissionDirection = Top, Orientation = VelocityPerpendicular, Lifetime = 0.35
+  Size = [0:1, 0.3:5, 1:6.5], Transparency = [0:0.2, 1:1], Color = fogo.2, LightEmission = 0.8, LightInfluence = 0
+}
+layer debris: ParticleEmitter in centro {
+  Texture = faisca, FlipbookLayout = Grid2x2, FlipbookBlendFrames = true, Rate = 0, SpreadAngle = (180, 180), Orientation = VelocityParallel
+  Speed = 30..60, Drag = 2, Acceleration = (0, -40, 0), Lifetime = 0.4..0.9
+  Size = [0:0.4, 1:0.1], Color = fogo.1, LightEmission = 1, LightInfluence = 0
+}
+layer smoke: ParticleEmitter in centro {
+  Texture = fumaca, FlipbookLayout = Grid4x4, FlipbookMode = OneShot, FlipbookBlendFrames = true
+  Rate = 0, EmissionDirection = Top, SpreadAngle = (60, 60), Speed = 1..3, Lifetime = 1.2..2
+  Rotation = -180..180, RotSpeed = -20..20, Size = [0:2, 1:4], Transparency = [0:0.4, 1:1]
+  Color = #555049, LightEmission = 0, LightInfluence = 1
+}
+PointLight luz in centro { Brightness = 0, Range = 18, Color = fogo.2 }
+
+per hit {
+  timeline {
+    0.00  emit flash 1, emit core 8, emit ring 1, emit debris 30
+    0.00  tween luz.Brightness 0 -> 8   0.03 Linear
+    0.03  tween luz.Brightness 8 -> 0   0.30 Quad In
+    0.05  emit smoke 6
+  }
+}

@@ -59,12 +59,9 @@ pub fn checar_com(fonte: &str, criacao: bool) -> Vec<Msg> {
     let mut msgs = Vec::new();
     if let Some((nome, linha)) = &efeito.estilo {
         match nome.as_str() {
-            "anime" | "realista" | "livre" => {}
-            "cartoon" | "pixel" => {
-                msgs.push(erro(*linha, format!("estilo `{nome}` chega no marco 4"), None));
-            }
+            "anime" | "realista" | "cartoon" | "pixel" | "livre" => {}
             _ => {
-                let conserto = "use anime, realista ou livre".to_string();
+                let conserto = "use anime, realista, cartoon, pixel ou livre".to_string();
                 msgs.push(erro(*linha, format!("estilo `{nome}` não existe"), Some(conserto)));
             }
         }
@@ -576,20 +573,18 @@ fn aviso_segmentos(lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
 }
 
 /// Avisos do estilo do efeito (PLANO §5, Camada 3): anime pede troca seca de quadro,
-/// realista pede quadros misturados (criacao/estilos/*.md). Nunca viram erro.
+/// realista pede quadros misturados, cartoon pede Size que cresce e volta, pixel pede
+/// passos inteiros (criacao/estilos/*.md). Nunca viram erro.
 fn avisos_estilo(e: &Efeito, o: &Objeto, lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
-    if o.classe != "ParticleEmitter" {
-        return;
-    }
     let lido = |nome: &str| lidos.iter().find(|(p, _)| p.nome == nome);
     match e.estilo.as_ref().map(|(nome, _)| nome.as_str()) {
-        Some("anime") => {
+        Some("anime") if o.classe == "ParticleEmitter" => {
             if let Some((p, Valor::Bool(true))) = lido("FlipbookBlendFrames") {
                 let texto = "estilo anime: FlipbookBlendFrames = true mistura os quadros (anime pede troca seca)";
                 msgs.push(aviso(p.linha, texto));
             }
         }
-        Some("realista") => {
+        Some("realista") if o.classe == "ParticleEmitter" => {
             let com_flipbook = matches!(lido("FlipbookLayout"), Some((_, Valor::Enum(l))) if l != "None");
             let mistura = matches!(lido("FlipbookBlendFrames"), Some((_, Valor::Bool(true))));
             if com_flipbook && !mistura {
@@ -597,8 +592,30 @@ fn avisos_estilo(e: &Efeito, o: &Objeto, lidos: &[(&PropBruta, Valor)], msgs: &m
                 msgs.push(aviso(o.linha, texto));
             }
         }
+        Some("cartoon") if o.papel.as_deref() == Some("core") => {
+            if let Some((p, Valor::SeqNum(pts))) = lido("Size") {
+                if sem_overshoot(pts) {
+                    let texto = "estilo cartoon: Size do core sem passar do tamanho final (cartoon pede crescer além e voltar)";
+                    msgs.push(aviso(p.linha, texto));
+                }
+            }
+        }
+        Some("pixel") if o.classe == "ParticleEmitter" => {
+            if let Some((p, Valor::Bool(true))) = lido("FlipbookBlendFrames") {
+                let texto = "estilo pixel: FlipbookBlendFrames = true mistura os quadros (pixel pede passos inteiros)";
+                msgs.push(aviso(p.linha, texto));
+            }
+        }
         _ => {}
     }
+}
+
+/// Sequência de Size sem ponto intermediário maior que o último, e não constante.
+fn sem_overshoot(pts: &[[f64; 3]]) -> bool {
+    let Some(ultimo) = pts.last() else { return false };
+    let constante = pts.iter().all(|p| p[1] == ultimo[1]);
+    let passa = pts.len() > 2 && pts[1..pts.len() - 1].iter().any(|p| p[1] > ultimo[1]);
+    !constante && !passa
 }
 
 /// Candidato de menor distância de edição (o primeiro, em caso de empate).
@@ -909,7 +926,7 @@ mod testes {
     fn erros_m1_aponta_cada_tipo() {
         let m = checar(&sem_linha(ERROS_M1, 15));
         assert!(tem(&m, Nivel::Erro, 3, "estilo `gotico` não existe"));
-        assert!(conserto_em(&m, 3, "estilo").unwrap().contains("anime, realista ou livre"));
+        assert!(conserto_em(&m, 3, "estilo").unwrap().contains("anime, realista, cartoon, pixel ou livre"));
         assert!(tem(&m, Nivel::Erro, 12, "cor `azul.5` não existe (paleta azul tem 2 cores)"));
         assert!(tem(&m, Nivel::Erro, 14, "textura `nada` não declarada"));
         assert!(tem(&m, Nivel::Erro, 14, "`fumaca` é disparada por emit, mas Rate não é 0"));
@@ -924,14 +941,42 @@ mod testes {
     }
 
     #[test]
-    fn estilos_do_marco_1() {
-        assert!(checar("effect x\n  style anime").is_empty());
-        assert!(checar("effect x\n  style realista").is_empty());
-        assert!(checar("effect x\n  style livre").is_empty());
-        let m = checar("effect x\n  style cartoon");
-        assert!(tem(&m, Nivel::Erro, 2, "estilo `cartoon` chega no marco 4"));
-        let m = checar("effect x\n  style pixel");
-        assert!(tem(&m, Nivel::Erro, 2, "estilo `pixel` chega no marco 4"));
+    fn estilos_aceitos() {
+        for estilo in ["anime", "realista", "cartoon", "pixel", "livre"] {
+            assert!(checar(&format!("effect x\n  style {estilo}")).is_empty(), "{estilo}");
+        }
+        let m = checar("effect x\n  style gotico");
+        assert!(tem(&m, Nivel::Erro, 2, "estilo `gotico` não existe"));
+    }
+
+    /// Efeito com `style estilo` na linha 2, âncora na 3 e um ParticleEmitter `core` na 4 com `props`.
+    fn com_core(estilo: &str, props: &str) -> Vec<Msg> {
+        checar(&format!("effect x\n  style {estilo}\nAttachment a on root\nlayer core: ParticleEmitter in a {{ {props} }}"))
+    }
+
+    #[test]
+    fn aviso_estilo_cartoon_size_sem_overshoot_na_linha_da_prop() {
+        let m = com_core("cartoon", "Size = [0:1, 1:3]");
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!(tem(&m, Nivel::Aviso, 4, "estilo cartoon: Size do core sem passar do tamanho final"));
+        assert!(com_core("cartoon", "Size = [0:1, 0.3:5, 1:3]").is_empty());
+        assert!(com_core("cartoon", "Size = 3").is_empty());
+        assert!(com_core("cartoon", "Size = [0:2, 1:2]").is_empty());
+    }
+
+    #[test]
+    fn estilo_cartoon_so_avisa_no_core() {
+        assert!(com_estilo("cartoon", "Size = [0:1, 1:3]").is_empty());
+        assert!(com_estilo("pixel", "Size = [0:1, 1:3]").is_empty());
+    }
+
+    #[test]
+    fn aviso_estilo_pixel_blend_na_linha_da_prop() {
+        let m = com_estilo("pixel", "FlipbookBlendFrames = true");
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!(tem(&m, Nivel::Aviso, 4, "estilo pixel: FlipbookBlendFrames = true mistura os quadros"));
+        assert!(com_estilo("pixel", "FlipbookBlendFrames = false").is_empty());
+        assert!(com_estilo("pixel", "FlipbookLayout = Grid4x4").is_empty());
     }
 
     #[test]

@@ -1,0 +1,4 @@
+tex cruz_cura 256 grid 2x2 style cartoon
+  shape brilho = star(points = 4, r_out = 0.38 -> 0.3, r_in = 0.12, sharp = 1, rot = 0deg -> 20deg)
+  out body = brilho
+  out rim = outline(brilho, 4px)

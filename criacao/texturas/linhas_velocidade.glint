@@ -1,0 +1,4 @@
+tex linhas_velocidade 512 grid 4x4 style anime
+  shape linhas = rays(count = 28, r_in = 0.3 -> 0.22, r_out = 0.46, width = 0.012, rot = 0deg -> 6deg)
+               | holes(from = 0.0, amount = 0.3 -> 0.7, scale = 9, seed = 17)
+  out body = linhas

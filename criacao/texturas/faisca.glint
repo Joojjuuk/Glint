@@ -1,0 +1,4 @@
+tex faisca 256 grid 2x2 style anime
+  shape risco = spark(len = 0.8 -> 0.45, width = 0.07 -> 0.02, angle = 0)
+  out body = risco
+  out glow = blur(risco, 5px) * 0.7

@@ -1,0 +1,4 @@
+tex nuvem 512 grid 4x4 style realista
+  shape bolo = blob(r = 0.18 -> 0.3, amount = 0.5, scale = 3, seed = 31)
+             | holes(from = 0.45, amount = 0 -> 0.8, scale = 4, seed = 5)
+  out body = blur(bolo, 5px)
