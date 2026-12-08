@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::esquema::{self, Tipo};
+use crate::schema::{self, Type};
 use crate::{check, desenho, formato, imagem, textura, validar};
 
 const ARQUIVO: &str = "assets.txt";
@@ -105,7 +105,7 @@ fn chaves_usadas(efeito: &formato::Efeito) -> Vec<&str> {
     let mut chaves: Vec<&str> = Vec::new();
     for o in &efeito.objetos {
         for p in &o.props {
-            let conteudo = esquema::prop(&o.classe, &p.nome).is_some_and(|x| x.tipo == Tipo::Conteudo);
+            let conteudo = schema::prop(&o.classe, &p.nome).is_some_and(|x| x.ty == Type::Content);
             let k = p.valor.trim();
             if conteudo && e_textura(efeito, k) && !chaves.contains(&k) {
                 chaves.push(k);

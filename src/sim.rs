@@ -8,10 +8,10 @@
 
 use std::f64::consts::PI;
 
-use crate::esquema::{self, Tipo};
+use crate::schema::{self, Type};
 use crate::formato::{Acao, Efeito, Evento, Objeto, Pai, Paleta};
 use crate::trilha::Mov;
-use crate::valor::{self, Valor};
+use crate::value::{self, Value};
 
 /// Semente fixa: a mesma entrada gera sempre a mesma simulação.
 const SEMENTE: u64 = 1;
@@ -475,15 +475,15 @@ impl Sim {
                 Acao::Tween { obj, prop, de, para, dur, estilo, direcao } => {
                     // 🟡 só números (Brightness, Range, Rate, Transparency...) e vetores (Position, Size); tween de cor é ignorado aqui.
                     let valores = if self.prop_vetor(&obj, &prop) {
-                        let (Ok(Valor::V3(de)), Ok(Valor::V3(para))) =
-                            (valor::ler(&Tipo::Vector3, &de), valor::ler(&Tipo::Vector3, &para))
+                        let (Ok(Value::V3(de)), Ok(Value::V3(para))) =
+                            (value::parse(&Type::Vector3, &de), value::parse(&Type::Vector3, &para))
                         else {
                             continue;
                         };
                         Valores::Vetor(de, para)
                     } else {
-                        let (Ok(Valor::Num(de)), Ok(Valor::Num(para))) =
-                            (valor::ler(&Tipo::Numero, &de), valor::ler(&Tipo::Numero, &para))
+                        let (Ok(Value::Num(de)), Ok(Value::Num(para))) =
+                            (value::parse(&Type::Number, &de), value::parse(&Type::Number, &para))
                         else {
                             continue;
                         };
@@ -505,7 +505,7 @@ impl Sim {
 
     fn set(&mut self, alvo: &str, prop: &str, txt: &str) {
         if prop == "Enabled" {
-            let ativo = matches!(lerv(&Tipo::Bool, txt, &[]), Valor::Bool(true));
+            let ativo = matches!(lerv(&Type::Bool, txt, &[]), Value::Bool(true));
             if let Some(f) = self.fontes.iter_mut().find(|f| f.em.nome == alvo) {
                 f.aj.ativo = ativo;
             }
@@ -522,21 +522,21 @@ impl Sim {
                 b.ativo = ativo;
             }
         } else if prop == "Position" {
-            let v = v3(lerv(&Tipo::Vector3, txt, &self.paletas));
+            let v = v3(lerv(&Type::Vector3, txt, &self.paletas));
             if let Some(p) = self.pos_mut(alvo) {
                 *p = v;
             }
         } else if prop == "Size" && self.prop_vetor(alvo, prop) {
-            let v = v3(lerv(&Tipo::Vector3, txt, &self.paletas));
+            let v = v3(lerv(&Type::Vector3, txt, &self.paletas));
             if let Some(p) = self.parte_mut(alvo) {
                 p.tamanho = v;
             }
         } else if prop == "Color" {
             if let Some(l) = self.luzes.iter_mut().find(|l| l.nome == alvo) {
-                l.cor = cor(lerv(&Tipo::Color3, txt, &self.paletas));
+                l.cor = cor(lerv(&Type::Color3, txt, &self.paletas));
             }
         } else if let Some(c) = self.campo(alvo, prop) {
-            *c = num(lerv(&Tipo::Numero, txt, &[]));
+            *c = num(lerv(&Type::Number, txt, &[]));
         }
     }
 
@@ -731,7 +731,7 @@ fn easing(estilo: &str, dir: &str, p: f64) -> f64 {
     }
 }
 
-/// Valor da sequência de números em `t` (0..1). Cada ponto vale `valor + envelope sorteado`.
+/// Value da sequência de números em `t` (0..1). Cada ponto vale `valor + envelope sorteado`.
 pub fn avaliar_seq(seq: &[[f64; 3]], env: &[f64], t: f64) -> f64 {
     let pts: Vec<(f64, f64)> = seq
         .iter()
@@ -858,7 +858,7 @@ fn pos_attachment(a: &Objeto) -> [f64; 3] {
 /// Rotação do Attachment `a` (`rot`); identidade se não tem.
 fn giro_attachment(a: &Objeto) -> M3 {
     match &a.pai {
-        Pai::Ancora { rot: Some(t), .. } => giro(v3(lerv(&Tipo::Vector3, t, &[]))),
+        Pai::Ancora { rot: Some(t), .. } => giro(v3(lerv(&Type::Vector3, t, &[]))),
         _ => giro([0.0; 3]),
     }
 }
@@ -866,7 +866,7 @@ fn giro_attachment(a: &Objeto) -> M3 {
 /// Offset `at (x,y,z)` de um filho de âncora; zero se não tem.
 fn deslocamento(a: &Objeto) -> [f64; 3] {
     match &a.pai {
-        Pai::Ancora { pos: Some(t), .. } => v3(lerv(&Tipo::Vector3, t, &[])),
+        Pai::Ancora { pos: Some(t), .. } => v3(lerv(&Type::Vector3, t, &[])),
         _ => [0.0; 3],
     }
 }
@@ -892,7 +892,7 @@ fn feixe(e: &Efeito, o: &Objeto) -> Feixe {
         nome: o.nome.clone(),
         att0: att_prop(o, "Attachment0"),
         att1: att_prop(o, "Attachment1"),
-        ativo: matches!(p("Enabled", "true"), Valor::Bool(true)),
+        ativo: matches!(p("Enabled", "true"), Value::Bool(true)),
         segmentos: num(p("Segments", "10")).max(1.0) as usize,
         curva: [num(p("CurveSize0", "0")), num(p("CurveSize1", "0"))],
         largura: [num(p("Width0", "1")), num(p("Width1", "1"))],
@@ -965,7 +965,7 @@ fn destaque(e: &Efeito, o: &Objeto) -> Destaque {
     let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
     Destaque {
         nome: o.nome.clone(),
-        ativo: matches!(p("Enabled", "true"), Valor::Bool(true)),
+        ativo: matches!(p("Enabled", "true"), Value::Bool(true)),
         cor_fundo: cor(p("FillColor", "#FF0000")),
         transp_fundo: num(p("FillTransparency", "0.5")),
         cor_contorno: cor(p("OutlineColor", "#FFFFFF")),
@@ -979,7 +979,7 @@ fn cor_tela(e: &Efeito, o: &Objeto) -> CorTela {
     let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
     CorTela {
         nome: o.nome.clone(),
-        ativo: matches!(p("Enabled", "true"), Valor::Bool(true)),
+        ativo: matches!(p("Enabled", "true"), Value::Bool(true)),
         brilho: num(p("Brightness", "0")),
         contraste: num(p("Contrast", "0")),
         saturacao: num(p("Saturation", "0")),
@@ -993,7 +993,7 @@ fn bloom_tela(e: &Efeito, o: &Objeto) -> BloomTela {
     let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
     BloomTela {
         nome: o.nome.clone(),
-        ativo: matches!(p("Enabled", "true"), Valor::Bool(true)),
+        ativo: matches!(p("Enabled", "true"), Value::Bool(true)),
         limiar: num(p("Threshold", "0.95")),
         tamanho: num(p("Size", "24")),
         intensidade: num(p("Intensity", "0.4")),
@@ -1054,7 +1054,7 @@ fn fonte(e: &Efeito, o: &Objeto, pos: [f64; 3]) -> Fonte {
         },
         aj: Ajustes {
             rate: num(p("Rate", "20")),
-            ativo: matches!(p("Enabled", "true"), Valor::Bool(true)), // padrão do banco 0.741: true
+            ativo: matches!(p("Enabled", "true"), Value::Bool(true)), // padrão do banco 0.741: true
             vida: faixa(p("Lifetime", "5..10")),
             velocidade: faixa(p("Speed", "5..5")),
             direcao,
@@ -1070,14 +1070,14 @@ fn fonte(e: &Efeito, o: &Objeto, pos: [f64; 3]) -> Fonte {
 }
 
 /// Texto da prop, ou o padrão, lido como o tipo do banco (com paleta).
-fn ler_prop(o: &Objeto, nome: &str, padrao: &str, pal: &[Paleta]) -> Valor {
+fn ler_prop(o: &Objeto, nome: &str, padrao: &str, pal: &[Paleta]) -> Value {
     let txt = o.props.iter().find(|p| p.nome == nome).map_or(padrao, |p| p.valor.as_str());
-    let tipo = esquema::prop(&o.classe, nome).expect("prop checada pelo check").tipo;
+    let tipo = schema::prop(&o.classe, nome).expect("prop checada pelo check").ty;
     lerv(&tipo, txt, pal)
 }
 
-fn lerv(tipo: &Tipo, txt: &str, pal: &[Paleta]) -> Valor {
-    valor::ler(tipo, &com_paleta(txt, pal)).expect("valor checado pelo check")
+fn lerv(tipo: &Type, txt: &str, pal: &[Paleta]) -> Value {
+    value::parse(tipo, &com_paleta(txt, pal)).expect("valor checado pelo check")
 }
 
 /// Troca `paleta.n` pela cor. Mesma regra de `resolver_paletas` do check.rs (privada lá).
@@ -1112,8 +1112,8 @@ fn textura(e: &Efeito, o: &Objeto) -> Option<String> {
     if let Some(t) = e.texturas.iter().find(|t| t.nome == txt) {
         return Some(t.caminho.clone());
     }
-    match valor::ler(&Tipo::Conteudo, txt) {
-        Ok(Valor::Texto(s)) => Some(s),
+    match value::parse(&Type::Content, txt) {
+        Ok(Value::Text(s)) => Some(s),
         _ => None,
     }
 }
@@ -1127,58 +1127,58 @@ fn grade(layout: &str) -> (u32, u32) {
         .unwrap_or((1, 1))
 }
 
-fn num(v: Valor) -> f64 {
+fn num(v: Value) -> f64 {
     match v {
-        Valor::Num(n) => n,
+        Value::Num(n) => n,
         _ => unreachable!("tipo checado pelo esquema"),
     }
 }
 
-fn faixa(v: Valor) -> (f64, f64) {
+fn faixa(v: Value) -> (f64, f64) {
     match v {
-        Valor::Faixa(a, b) => (a, b),
+        Value::Range(a, b) => (a, b),
         _ => unreachable!("tipo checado pelo esquema"),
     }
 }
 
-fn v2(v: Valor) -> [f64; 2] {
+fn v2(v: Value) -> [f64; 2] {
     match v {
-        Valor::V2(p) => p,
+        Value::V2(p) => p,
         _ => unreachable!("tipo checado pelo esquema"),
     }
 }
 
-fn v3(v: Valor) -> [f64; 3] {
+fn v3(v: Value) -> [f64; 3] {
     match v {
-        Valor::V3(p) => p,
+        Value::V3(p) => p,
         _ => unreachable!("tipo checado pelo esquema"),
     }
 }
 
-fn seq_num(v: Valor) -> Vec<[f64; 3]> {
+fn seq_num(v: Value) -> Vec<[f64; 3]> {
     match v {
-        Valor::SeqNum(p) => p,
+        Value::SeqNum(p) => p,
         _ => unreachable!("tipo checado pelo esquema"),
     }
 }
 
-fn seq_cor(v: Valor) -> Vec<(f64, [u8; 3])> {
+fn seq_cor(v: Value) -> Vec<(f64, [u8; 3])> {
     match v {
-        Valor::SeqCor(p) => p,
+        Value::SeqColor(p) => p,
         _ => unreachable!("tipo checado pelo esquema"),
     }
 }
 
-fn cor(v: Valor) -> [u8; 3] {
+fn cor(v: Value) -> [u8; 3] {
     match v {
-        Valor::Cor(c) => c,
+        Value::Color(c) => c,
         _ => unreachable!("tipo checado pelo esquema"),
     }
 }
 
-fn texto(v: Valor) -> String {
+fn texto(v: Value) -> String {
     match v {
-        Valor::Enum(s) | Valor::Texto(s) => s,
+        Value::Enum(s) | Value::Text(s) => s,
         _ => unreachable!("tipo checado pelo esquema"),
     }
 }

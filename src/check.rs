@@ -1,9 +1,9 @@
 //! Verificação Camada 1 (PLANO §5): o que não exportaria para o Roblox. Marco 1: também
 //! timeline e paletas. Marco 2: Beam, Trail, Highlight, Part, SpecialMesh, Decal e efeitos de tela.
 
-use crate::esquema::{self, Limite, Tipo};
+use crate::schema::{self, Limit, Type};
 use crate::formato::{self, Acao, Efeito, Objeto, Pai, Paleta, PropBruta};
-use crate::valor::{self, Valor};
+use crate::value::{self, Value};
 
 const ACEITAS: [&str; 11] = [
     "ParticleEmitter",
@@ -84,7 +84,7 @@ pub fn checar_com(fonte: &str, criacao: bool) -> Vec<Msg> {
 
 fn classe_recusada(o: &Objeto) -> Msg {
     let c = o.classe.as_str();
-    if esquema::existe_classe(c) {
+    if schema::class_exists(c) {
         let texto = format!("classe {c} fora do escopo do Glint (marco 2: {})", ACEITAS.join(", "));
         erro(o.linha, texto, None)
     } else {
@@ -178,14 +178,14 @@ fn checar_pai(e: &Efeito, o: &Objeto, msgs: &mut Vec<Msg>) {
             if let Some(p) = pos {
                 if !matches!(c, "Attachment" | "Part") {
                     msgs.push(erro(o.linha, format!("{c} não usa `at (x, y, z)`"), None));
-                } else if let Err(err) = valor::ler(&Tipo::Vector3, p) {
+                } else if let Err(err) = value::parse(&Type::Vector3, p) {
                     msgs.push(erro(o.linha, format!("posição de {}: {err}", o.nome), None));
                 }
             }
             if let Some(r) = rot {
                 if !matches!(c, "Attachment" | "Part") {
                     msgs.push(erro(o.linha, format!("{c} não usa `rot (rx, ry, rz)`"), None));
-                } else if let Err(err) = valor::ler(&Tipo::Vector3, r) {
+                } else if let Err(err) = value::parse(&Type::Vector3, r) {
                     msgs.push(erro(o.linha, format!("rotação de {}: {err}", o.nome), None));
                 }
             }
@@ -267,7 +267,7 @@ fn checar_highlights(e: &Efeito, msgs: &mut Vec<Msg>) {
 fn checar_props(e: &Efeito, o: &Objeto, criacao: bool, msgs: &mut Vec<Msg>) {
     let c = o.classe.as_str();
     let mut vistas: Vec<&str> = Vec::new();
-    let mut lidos: Vec<(&PropBruta, Valor)> = Vec::new();
+    let mut lidos: Vec<(&PropBruta, Value)> = Vec::new();
     for p in &o.props {
         let nome = p.nome.as_str();
         let v = checar_prop(e, c, nome, &p.valor, p.linha, msgs);
@@ -289,38 +289,38 @@ fn checar_props(e: &Efeito, o: &Objeto, criacao: bool, msgs: &mut Vec<Msg>) {
 /// Confere uma prop de `c` com o texto `txt`: existe, não é obsoleta, é escrevível,
 /// o valor lê como o tipo dela (com paleta e textura), item de enum e dentro do limite.
 /// Devolve o valor lido, se deu certo.
-fn checar_prop(e: &Efeito, c: &str, nome: &str, txt: &str, linha: usize, msgs: &mut Vec<Msg>) -> Option<Valor> {
-    let Some(info) = esquema::prop(c, nome) else {
-        let todas = esquema::props(c);
+fn checar_prop(e: &Efeito, c: &str, nome: &str, txt: &str, linha: usize, msgs: &mut Vec<Msg>) -> Option<Value> {
+    let Some(info) = schema::prop(c, nome) else {
+        let todas = schema::props(c);
         let sugestao = mais_parecida(nome, todas.iter().map(|(n, _)| n.as_str()))
             .filter(|(_, d)| *d <= 3)
             .map(|(z, _)| format!("quis dizer `{z}`?"));
         msgs.push(erro(linha, format!("{c}.{nome} não existe"), sugestao));
         return None;
     };
-    if info.obsoleta {
-        let conserto = esquema::substituto(c, nome).map(|s| format!("use `{s}`"));
+    if info.deprecated {
+        let conserto = schema::replacement(c, nome).map(|s| format!("use `{s}`"));
         msgs.push(erro(linha, format!("{c}.{nome} está obsoleta"), conserto));
     }
-    if !info.escrevivel {
+    if !info.writable {
         msgs.push(erro(linha, format!("{c}.{nome} não pode ser escrita por script"), None));
     }
-    if info.tipo == Tipo::Outro("Ref".into()) {
+    if info.ty == Type::Other("Ref".into()) {
         checar_ref(e, c, nome, txt, linha, msgs);
         return None;
     }
-    let v = if info.tipo == Tipo::Conteudo && eh_referencia(txt) {
+    let v = if info.ty == Type::Content && eh_referencia(txt) {
         // `nome` ou `nome.camada` de textura declarada, não um caminho ou rbxassetid.
         // A camada só é conferida no `glint run`, que tem as folhas.
         let nome = txt.trim().split('.').next().unwrap_or("");
         if e.texturas.iter().any(|t| t.nome == nome) {
-            Valor::Texto(txt.trim().into())
+            Value::Text(txt.trim().into())
         } else {
             msgs.push(erro(linha, format!("textura `{nome}` não declarada"), None));
             return None;
         }
     } else {
-        match ler_com_paleta(&info.tipo, txt, &e.paletas) {
+        match ler_com_paleta(&info.ty, txt, &e.paletas) {
             Ok(v) => v,
             Err(err) => {
                 msgs.push(erro(linha, format!("{c}.{nome}: {err}"), None));
@@ -328,22 +328,22 @@ fn checar_prop(e: &Efeito, c: &str, nome: &str, txt: &str, linha: usize, msgs: &
             }
         }
     };
-    if let (Tipo::Enum(n), Valor::Enum(item)) = (&info.tipo, &v) {
+    if let (Type::Enum(n), Value::Enum(item)) = (&info.ty, &v) {
         if let Some(conserto) = item_fora(n, item) {
             msgs.push(erro(linha, format!("{c}.{nome}: `{item}` não é item de {n}"), Some(conserto)));
         }
     }
-    if let Some(l) = esquema::limite(c, nome) {
+    if let Some(l) = schema::limit(c, nome) {
         checar_limite(c, nome, l, &v, linha, msgs);
     }
     Some(v)
 }
 
 /// Lê `txt` como `tipo`; em cor, antes troca `paleta.n` pela cor.
-fn ler_com_paleta(tipo: &Tipo, txt: &str, paletas: &[Paleta]) -> Result<Valor, String> {
+fn ler_com_paleta(tipo: &Type, txt: &str, paletas: &[Paleta]) -> Result<Value, String> {
     match tipo {
-        Tipo::Color3 | Tipo::ColorSequence => valor::ler(tipo, &resolver_paletas(txt, paletas)?),
-        _ => valor::ler(tipo, txt),
+        Type::Color3 | Type::ColorSequence => value::parse(tipo, &resolver_paletas(txt, paletas)?),
+        _ => value::parse(tipo, txt),
     }
 }
 
@@ -396,7 +396,7 @@ fn eh_referencia(txt: &str) -> bool {
 
 /// Conserto com os itens do enum, se `item` não for um deles.
 fn item_fora(enum_nome: &str, item: &str) -> Option<String> {
-    let itens = esquema::itens_enum(enum_nome);
+    let itens = schema::enum_items(enum_nome);
     (!itens.iter().any(|i| i == item)).then(|| format!("itens: {}", itens.join(", ")))
 }
 
@@ -418,7 +418,7 @@ fn checar_disparadas(e: &Efeito, msgs: &mut Vec<Msg>) {
             .props
             .iter()
             .find(|p| p.nome == "Rate")
-            .is_some_and(|p| valor::ler(&Tipo::Numero, &p.valor) == Ok(Valor::Num(0.)));
+            .is_some_and(|p| value::parse(&Type::Number, &p.valor) == Ok(Value::Num(0.)));
         if !rate_zero {
             let texto = format!("`{}` é disparada por emit, mas Rate não é 0", o.nome);
             let conserto = "escreva Rate = 0 (o padrão do banco é 20)".to_string();
@@ -473,22 +473,22 @@ fn checar_tween(e: &Efeito, linha: usize, acao: &Acao, msgs: &mut Vec<Msg>) {
         return;
     };
     let c = o.classe.as_str();
-    let Some(info) = esquema::prop(c, prop) else {
+    let Some(info) = schema::prop(c, prop) else {
         msgs.push(erro(linha, format!("{c}.{prop} não existe"), None));
         return;
     };
-    if !info.escrevivel {
+    if !info.writable {
         msgs.push(erro(linha, format!("{c}.{prop} não pode ser escrita por script"), None));
         return;
     }
-    if !esquema::tweenavel(&info.tipo) {
-        let texto = format!("tween {obj}.{prop} → é {:?}; o TweenService não anima", info.tipo);
+    if !schema::tweenable(&info.ty) {
+        let texto = format!("tween {obj}.{prop} → é {:?}; o TweenService não anima", info.ty);
         let conserto = format!("mude {prop} na camada (pela vida da partícula) ou anime Brightness");
         msgs.push(erro(linha, texto, Some(conserto)));
         return;
     }
     for txt in [de, para] {
-        if let Err(err) = ler_com_paleta(&info.tipo, txt, &e.paletas) {
+        if let Err(err) = ler_com_paleta(&info.ty, txt, &e.paletas) {
             msgs.push(erro(linha, format!("tween {obj}.{prop}: {err}"), None));
         }
     }
@@ -511,11 +511,11 @@ fn checar_tween(e: &Efeito, linha: usize, acao: &Acao, msgs: &mut Vec<Msg>) {
 }
 
 /// Confere Num, as duas pontas de Faixa e o valor (não o envelope) de SeqNum.
-fn checar_limite(c: &str, nome: &str, l: &Limite, v: &Valor, linha: usize, msgs: &mut Vec<Msg>) {
+fn checar_limite(c: &str, nome: &str, l: &Limit, v: &Value, linha: usize, msgs: &mut Vec<Msg>) {
     let valores = match v {
-        Valor::Num(n) => vec![*n],
-        Valor::Faixa(a, b) => vec![*a, *b],
-        Valor::SeqNum(pontos) => pontos.iter().map(|p| p[1]).collect(),
+        Value::Num(n) => vec![*n],
+        Value::Range(a, b) => vec![*a, *b],
+        Value::SeqNum(pontos) => pontos.iter().map(|p| p[1]).collect(),
         _ => return,
     };
     let fora = |x: f64| l.min.is_some_and(|m| x < m) || l.max.is_some_and(|m| x > m);
@@ -527,12 +527,12 @@ fn checar_limite(c: &str, nome: &str, l: &Limite, v: &Valor, linha: usize, msgs:
             (None, None) => "(-∞, ∞)".into(),
         };
         let texto = format!("{c}.{nome} = {x} fora de {intervalo}");
-        msgs.push(erro(linha, texto, Some(format!("fonte: {}", l.fonte))));
+        msgs.push(erro(linha, texto, Some(format!("fonte: {}", l.source))));
     }
 }
 
 /// Avisos da doc (2026-12-07) sobre valores que são válidos mas não funcionam direito.
-fn avisos(c: &str, lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
+fn avisos(c: &str, lidos: &[(&PropBruta, Value)], msgs: &mut Vec<Msg>) {
     if c == "Beam" {
         return aviso_segmentos(lidos, msgs);
     }
@@ -540,17 +540,17 @@ fn avisos(c: &str, lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
         return;
     }
     let lido = |nome: &str| lidos.iter().find(|(p, _)| p.nome == nome);
-    if let Some((p, Valor::Num(n))) = lido("Rate") {
+    if let Some((p, Value::Num(n))) = lido("Rate") {
         if *n > 100. {
             msgs.push(aviso(p.linha, "Rate acima de 100/s: no celular o limite é 100/s"));
         }
     }
-    if let Some((p, Valor::Faixa(_, max))) = lido("Lifetime") {
+    if let Some((p, Value::Range(_, max))) = lido("Lifetime") {
         if *max == 0. {
             msgs.push(aviso(p.linha, "Lifetime 0 não emite nada"));
         }
     }
-    if let (Some((_, Valor::Enum(modo))), Some((f, _))) = (lido("FlipbookMode"), lido("FlipbookFramerate")) {
+    if let (Some((_, Value::Enum(modo))), Some((f, _))) = (lido("FlipbookMode"), lido("FlipbookFramerate")) {
         if modo == "OneShot" {
             let texto = "FlipbookFramerate é ignorada em OneShot; a velocidade vem do Lifetime";
             msgs.push(aviso(f.linha, texto));
@@ -559,14 +559,14 @@ fn avisos(c: &str, lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
 }
 
 /// Beam precisa de n-1 segmentos, com n = pontos de Color ou Transparency (doc Beam, 2026-12-07).
-fn aviso_segmentos(lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
+fn aviso_segmentos(lidos: &[(&PropBruta, Value)], msgs: &mut Vec<Msg>) {
     let lido = |nome: &str| lidos.iter().find(|(p, _)| p.nome == nome);
-    let Some((p, Valor::Num(seg))) = lido("Segments") else {
+    let Some((p, Value::Num(seg))) = lido("Segments") else {
         return;
     };
     let pontos = |nome: &str| match lido(nome) {
-        Some((_, Valor::SeqCor(pt))) => pt.len(),
-        Some((_, Valor::SeqNum(pt))) => pt.len(),
+        Some((_, Value::SeqColor(pt))) => pt.len(),
+        Some((_, Value::SeqNum(pt))) => pt.len(),
         _ => 0,
     };
     let n = pontos("Color").max(pontos("Transparency"));
@@ -582,25 +582,25 @@ fn aviso_segmentos(lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
 /// Avisos do estilo do efeito (PLANO §5, Camada 3): anime pede troca seca de quadro,
 /// realistic pede quadros misturados, cartoon pede Size que cresce e volta, pixel pede
 /// passos inteiros (creation/styles/*.md). Nunca viram erro.
-fn avisos_estilo(e: &Efeito, o: &Objeto, lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
+fn avisos_estilo(e: &Efeito, o: &Objeto, lidos: &[(&PropBruta, Value)], msgs: &mut Vec<Msg>) {
     let lido = |nome: &str| lidos.iter().find(|(p, _)| p.nome == nome);
     match e.estilo.as_ref().map(|(nome, _)| nome.as_str()) {
         Some("anime") if o.classe == "ParticleEmitter" => {
-            if let Some((p, Valor::Bool(true))) = lido("FlipbookBlendFrames") {
+            if let Some((p, Value::Bool(true))) = lido("FlipbookBlendFrames") {
                 let texto = "estilo anime: FlipbookBlendFrames = true mistura os quadros (anime pede troca seca)";
                 msgs.push(aviso(p.linha, texto));
             }
         }
         Some("realistic") if o.classe == "ParticleEmitter" => {
-            let com_flipbook = matches!(lido("FlipbookLayout"), Some((_, Valor::Enum(l))) if l != "None");
-            let mistura = matches!(lido("FlipbookBlendFrames"), Some((_, Valor::Bool(true))));
+            let com_flipbook = matches!(lido("FlipbookLayout"), Some((_, Value::Enum(l))) if l != "None");
+            let mistura = matches!(lido("FlipbookBlendFrames"), Some((_, Value::Bool(true))));
             if com_flipbook && !mistura {
                 let texto = "estilo realistic: flipbook sem FlipbookBlendFrames = true (realistic pede quadros misturados)";
                 msgs.push(aviso(o.linha, texto));
             }
         }
         Some("cartoon") if o.papel.as_deref() == Some("core") => {
-            if let Some((p, Valor::SeqNum(pts))) = lido("Size") {
+            if let Some((p, Value::SeqNum(pts))) = lido("Size") {
                 if sem_overshoot(pts) {
                     let texto = "estilo cartoon: Size do core sem passar do tamanho final (cartoon pede crescer além e voltar)";
                     msgs.push(aviso(p.linha, texto));
@@ -608,7 +608,7 @@ fn avisos_estilo(e: &Efeito, o: &Objeto, lidos: &[(&PropBruta, Valor)], msgs: &m
             }
         }
         Some("pixel") if o.classe == "ParticleEmitter" => {
-            if let Some((p, Valor::Bool(true))) = lido("FlipbookBlendFrames") {
+            if let Some((p, Value::Bool(true))) = lido("FlipbookBlendFrames") {
                 let texto = "estilo pixel: FlipbookBlendFrames = true mistura os quadros (pixel pede passos inteiros)";
                 msgs.push(aviso(p.linha, texto));
             }
@@ -703,9 +703,9 @@ mod testes {
         assert!(conserto_em(&m, 9, "obsoleta").unwrap().contains("SpreadAngle"));
         assert!(conserto_em(&m, 10, "não é item").unwrap().contains("Grid4x4"));
         assert!(tem(&m, Nivel::Erro, 11, "LightInfluence = 2 fora de"));
-        assert!(tem(&m, Nivel::Erro, 12, "primeiro tempo"));
+        assert!(tem(&m, Nivel::Erro, 12, "first time"));
         assert!(tem(&m, Nivel::Erro, 13, "Rate = 500 fora de"));
-        assert!(tem(&m, Nivel::Erro, 14, "mínimo maior que o máximo"));
+        assert!(tem(&m, Nivel::Erro, 14, "minimum greater than maximum"));
         assert!(tem(&m, Nivel::Erro, 16, "`nada`"));
         assert!(tem(&m, Nivel::Erro, 17, "fora do escopo"));
     }
@@ -829,7 +829,7 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
     #[test]
     fn valor_invalido() {
         let m = com_props("Size = [0.1:6, 1:8]");
-        assert!(tem(&m, Nivel::Erro, 3, "primeiro tempo"));
+        assert!(tem(&m, Nivel::Erro, 3, "first time"));
     }
 
     #[test]
@@ -1216,7 +1216,7 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
         let base = "effect x\nAttachment a on root\nBeam b in a { Attachment0 = a, Attachment1 = a }\nHighlight h on target\nper hit {\n  timeline {\n";
         assert!(checar(&format!("{base}    0 set b.Enabled = false, set h.Enabled = false\n  }}\n}}")).is_empty());
         let m = checar(&format!("{base}    0 set b.Enabled = 2\n  }}\n}}"));
-        assert!(tem(&m, Nivel::Erro, 7, "Beam.Enabled: esperado true ou false"));
+        assert!(tem(&m, Nivel::Erro, 7, "Beam.Enabled: expected true or false"));
         let m = checar(&format!("{base}    0 set a.Enabled = false\n  }}\n}}"));
         assert!(tem(&m, Nivel::Erro, 7, "Attachment.Enabled não existe"));
     }

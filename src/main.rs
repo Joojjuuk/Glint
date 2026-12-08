@@ -2,7 +2,7 @@ mod assets;
 mod check;
 mod criacao;
 mod desenho;
-mod esquema;
+mod schema;
 mod exportar;
 mod formato;
 mod impressao;
@@ -16,13 +16,13 @@ mod sim;
 mod textura;
 mod trilha;
 mod validar;
-mod valor;
+mod value;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use esquema::Tipo;
+use schema::Type;
 
 const USO: &str = "uso: glint check <arquivo>
      glint spec [--topic particle|criacao]
@@ -950,16 +950,16 @@ fn imprimir_achados(png: &str, achados: &[validar::Achado]) -> bool {
 }
 
 fn cabecalho() -> String {
-    format!("fonte: {}; limites: docs create.roblox.com (2026-12-07)\n", esquema::versao())
+    format!("fonte: {}; limites: docs create.roblox.com (2026-12-07)\n", schema::version())
 }
 
 fn spec_particle() -> String {
     let mut s = cabecalho();
     for classe in ["Attachment", "ParticleEmitter"] {
         s.push_str(&format!("\n{classe}\n"));
-        for (nome, prop) in esquema::props(classe) {
-            s.push_str(&format!("{nome}: {}", sintaxe(&prop.tipo)));
-            if let Some(l) = esquema::limite(classe, &nome) {
+        for (nome, prop) in schema::props(classe) {
+            s.push_str(&format!("{nome}: {}", sintaxe(&prop.ty)));
+            if let Some(l) = schema::limit(classe, &nome) {
                 s.push_str(&format!(" [{}..{}]", fmt_opt(l.min), fmt_opt(l.max)));
             }
             s.push('\n');
@@ -972,20 +972,20 @@ fn fmt_opt(v: Option<f64>) -> String {
     v.map(|x| x.to_string()).unwrap_or_default()
 }
 
-fn sintaxe(tipo: &Tipo) -> String {
+fn sintaxe(tipo: &Type) -> String {
     match tipo {
-        Tipo::Numero => "número".into(),
-        Tipo::Inteiro => "inteiro".into(),
-        Tipo::Bool => "true|false".into(),
-        Tipo::Texto => "\"texto\"".into(),
-        Tipo::Conteudo => "rbxassetid://id".into(),
-        Tipo::Color3 => "#RRGGBB".into(),
-        Tipo::Vector3 => "(x, y, z)".into(),
-        Tipo::Vector2 => "(x, y)".into(),
-        Tipo::NumberRange => "a..b".into(),
-        Tipo::NumberSequence => "[t:v~e, ...]".into(),
-        Tipo::ColorSequence => "[t:#RRGGBB, ...]".into(),
-        Tipo::Enum(n) => esquema::itens_enum(n).join("|"),
-        Tipo::Outro(n) => format!("({n}, não aceito)"),
+        Type::Number => "número".into(),
+        Type::Integer => "inteiro".into(),
+        Type::Bool => "true|false".into(),
+        Type::Text => "\"texto\"".into(),
+        Type::Content => "rbxassetid://id".into(),
+        Type::Color3 => "#RRGGBB".into(),
+        Type::Vector3 => "(x, y, z)".into(),
+        Type::Vector2 => "(x, y)".into(),
+        Type::NumberRange => "a..b".into(),
+        Type::NumberSequence => "[t:v~e, ...]".into(),
+        Type::ColorSequence => "[t:#RRGGBB, ...]".into(),
+        Type::Enum(n) => schema::enum_items(n).join("|"),
+        Type::Other(n) => format!("({n}, não aceito)"),
     }
 }

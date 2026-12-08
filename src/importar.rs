@@ -15,7 +15,7 @@ use rbx_dom_weak::{ustr, Instance, WeakDom};
 use rbx_reflection_database::get_bundled;
 
 use crate::check;
-use crate::esquema::Tipo;
+use crate::schema::Type;
 use crate::exportar;
 use crate::sim::{self, M3};
 
@@ -302,7 +302,7 @@ fn props(
             avisos.push(format!("{nome}.{prop}: valor sem conversão para o .glint; ficou de fora"));
             continue;
         };
-        if tipo == Tipo::Conteudo && t.starts_with("rbxassetid://") {
+        if tipo == Type::Content && t.starts_with("rbxassetid://") {
             let aviso = format!("textura {t}: sem arquivo para a prévia; ligue uma textura com glint assets ligar");
             if !avisos.contains(&aviso) {
                 avisos.push(aviso);
@@ -349,23 +349,23 @@ fn padrao(classe: &str, prop: &str) -> Option<&'static Variant> {
 }
 
 /// Texto de `v` no formato de valor do .glint (o que `valor.rs` lê para `tipo`). None = sem conversão.
-fn texto(v: &Variant, tipo: &Tipo) -> Option<String> {
+fn texto(v: &Variant, tipo: &Type) -> Option<String> {
     Some(match (tipo, v) {
-        (Tipo::Numero, Variant::Float32(x)) => x.to_string(),
-        (Tipo::Numero, Variant::Float64(x)) => x.to_string(),
-        (Tipo::Inteiro, Variant::Int32(n)) => n.to_string(),
-        (Tipo::Inteiro, Variant::Int64(n)) => n.to_string(),
-        (Tipo::Bool, Variant::Bool(b)) => b.to_string(),
-        (Tipo::Texto, Variant::String(s)) if !s.contains('"') => format!("\"{s}\""),
-        (Tipo::Conteudo, Variant::ContentId(c)) => conteudo(c.as_str())?,
-        (Tipo::Conteudo, Variant::Content(c)) => conteudo(c.as_uri()?)?,
-        (Tipo::Color3, Variant::Color3(c)) => {
+        (Type::Number, Variant::Float32(x)) => x.to_string(),
+        (Type::Number, Variant::Float64(x)) => x.to_string(),
+        (Type::Integer, Variant::Int32(n)) => n.to_string(),
+        (Type::Integer, Variant::Int64(n)) => n.to_string(),
+        (Type::Bool, Variant::Bool(b)) => b.to_string(),
+        (Type::Text, Variant::String(s)) if !s.contains('"') => format!("\"{s}\""),
+        (Type::Content, Variant::ContentId(c)) => conteudo(c.as_str())?,
+        (Type::Content, Variant::Content(c)) => conteudo(c.as_uri()?)?,
+        (Type::Color3, Variant::Color3(c)) => {
             format!("#{:02X}{:02X}{:02X}", canal(c.r), canal(c.g), canal(c.b))
         }
-        (Tipo::Vector3, Variant::Vector3(p)) => format!("({}, {}, {})", p.x, p.y, p.z),
-        (Tipo::Vector2, Variant::Vector2(p)) => format!("({}, {})", p.x, p.y),
-        (Tipo::NumberRange, Variant::NumberRange(r)) => format!("{}..{}", r.min, r.max),
-        (Tipo::NumberSequence, Variant::NumberSequence(s)) => {
+        (Type::Vector3, Variant::Vector3(p)) => format!("({}, {}, {})", p.x, p.y, p.z),
+        (Type::Vector2, Variant::Vector2(p)) => format!("({}, {})", p.x, p.y),
+        (Type::NumberRange, Variant::NumberRange(r)) => format!("{}..{}", r.min, r.max),
+        (Type::NumberSequence, Variant::NumberSequence(s)) => {
             let pontos: Vec<String> = s
                 .keypoints
                 .iter()
@@ -376,7 +376,7 @@ fn texto(v: &Variant, tipo: &Tipo) -> Option<String> {
                 .collect();
             format!("[{}]", pontos.join(", "))
         }
-        (Tipo::ColorSequence, Variant::ColorSequence(s)) => {
+        (Type::ColorSequence, Variant::ColorSequence(s)) => {
             let pontos: Vec<String> = s
                 .keypoints
                 .iter()
@@ -384,7 +384,7 @@ fn texto(v: &Variant, tipo: &Tipo) -> Option<String> {
                 .collect();
             format!("[{}]", pontos.join(", "))
         }
-        (Tipo::Enum(nome), Variant::Enum(e)) => {
+        (Type::Enum(nome), Variant::Enum(e)) => {
             let item = get_bundled().enums.get(nome.as_str())?.items.iter().find(|(_, n)| **n == e.to_u32())?;
             item.0.to_string()
         }

@@ -24,10 +24,10 @@ use rbx_reflection::DataType;
 use rbx_reflection_database::get_bundled;
 
 use crate::assets;
-use crate::esquema::{self, Tipo};
+use crate::schema::{self, Type};
 use crate::formato::{Acao, Efeito, Objeto, Pai, Paleta};
 use crate::sim::{self, M3};
-use crate::valor::{self, Valor};
+use crate::value::{self, Value};
 
 /// Props que não passam pelo laço geral: Name vem do objeto e Position vem do `at (...)` do Attachment.
 const A_PARTE: [&str; 2] = ["Name", "Position"];
@@ -157,12 +157,12 @@ impl Gerador<'_> {
             };
             let mut b = InstanceBuilder::new(o.classe.as_str()).with_name(o.nome.as_str());
             if let Pai::Ancora { pos, rot, .. } = &o.pai {
-                let p = match pos.as_ref().and_then(|t| self.valor_de(&Tipo::Vector3, t, o.linha)) {
-                    Some(Valor::V3(v)) => v,
+                let p = match pos.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.linha)) {
+                    Some(Value::V3(v)) => v,
                     _ => [0.0; 3],
                 };
-                let m = match rot.as_ref().and_then(|t| self.valor_de(&Tipo::Vector3, t, o.linha)) {
-                    Some(Valor::V3(r)) => matriz3(sim::giro(r)),
+                let m = match rot.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.linha)) {
+                    Some(Value::V3(r)) => matriz3(sim::giro(r)),
                     _ => Matrix3::identity(),
                 };
                 let [x, y, z] = p.map(|c| c as f32);
@@ -176,10 +176,10 @@ impl Gerador<'_> {
                 }
             }
             for p in o.props.iter().filter(|p| !A_PARTE.contains(&p.nome.as_str()) && !e_referencia(&o.classe, &p.nome)) {
-                let Some(prop) = esquema::prop(&o.classe, &p.nome) else {
+                let Some(prop) = schema::prop(&o.classe, &p.nome) else {
                     continue;
                 };
-                let Some(v) = self.valor_de(&prop.tipo, &p.valor, p.linha) else {
+                let Some(v) = self.valor_de(&prop.ty, &p.valor, p.linha) else {
                     continue;
                 };
                 match variante(&o.classe, &p.nome, &v) {
@@ -250,13 +250,13 @@ impl Gerador<'_> {
         let mut cabeca = "";
         let pai = match &o.pai {
             Pai::Ancora { nome, pos, rot } => {
-                let p = match pos.as_ref().and_then(|t| self.valor_de(&Tipo::Vector3, t, o.linha)) {
-                    Some(Valor::V3(v)) => v,
+                let p = match pos.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.linha)) {
+                    Some(Value::V3(v)) => v,
                     _ => [0.0; 3],
                 };
                 // Rotação só quando o `rot` existe: sem ele, a saída é a de antes.
-                let orient = match rot.as_ref().and_then(|t| self.valor_de(&Tipo::Vector3, t, o.linha)) {
-                    Some(Valor::V3(r)) => format!(" * {}", orientacao_luau(r)),
+                let orient = match rot.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.linha)) {
+                    Some(Value::V3(r)) => format!(" * {}", orientacao_luau(r)),
                     _ => String::new(),
                 };
                 let ancora = format!("ctx[{}]", luau_str(nome));
@@ -273,7 +273,7 @@ impl Gerador<'_> {
                         ancora
                     }
                     "Attachment" => {
-                        s += &format!("    o.Position = {}\n", luau(&Valor::V3(p), &Tipo::Vector3));
+                        s += &format!("    o.Position = {}\n", luau(&Value::V3(p), &Type::Vector3));
                         ancora
                     }
                     _ if nome == "camera" => {
@@ -379,26 +379,26 @@ impl Gerador<'_> {
 
     fn vida_max(&self, o: &Objeto) -> f64 {
         let v = match o.props.iter().find(|p| p.nome == "Lifetime") {
-            Some(p) => valor::ler(&Tipo::NumberRange, &com_paleta(&p.valor, &self.efeito.paletas)).ok(),
-            None => padrao(&o.classe, "Lifetime", &Tipo::NumberRange),
+            Some(p) => value::parse(&Type::NumberRange, &com_paleta(&p.valor, &self.efeito.paletas)).ok(),
+            None => padrao(&o.classe, "Lifetime", &Type::NumberRange),
         };
         match v {
-            Some(Valor::Faixa(_, max)) => max,
+            Some(Value::Range(_, max)) => max,
             _ => 0.0,
         }
     }
 
     /// Lê o texto de uma prop como `tipo`. Textura declarada (`nome` ou `nome.camada`) vira o id ligado
     /// (assets.txt). Layer e variante passam por aqui. Erro vai para `self.erros` com a linha; devolve None.
-    fn valor_de(&mut self, tipo: &Tipo, txt: &str, linha: usize) -> Option<Valor> {
+    fn valor_de(&mut self, tipo: &Type, txt: &str, linha: usize) -> Option<Value> {
         let t = txt.trim();
-        let lido = if *tipo == Tipo::Conteudo && assets::e_textura(self.efeito, t) {
+        let lido = if *tipo == Type::Content && assets::e_textura(self.efeito, t) {
             match assets::id_de(self.ids, t) {
-                Some(id) => Ok(Valor::Texto(id)),
+                Some(id) => Ok(Value::Text(id)),
                 None => Err(format!("textura `{t}` sem id: rode glint assets ligar")),
             }
         } else {
-            valor::ler(tipo, &com_paleta(t, &self.efeito.paletas))
+            value::parse(tipo, &com_paleta(t, &self.efeito.paletas))
         };
         match lido {
             Ok(v) => Some(v),
@@ -420,27 +420,27 @@ pub fn e_referencia(classe: &str, prop: &str) -> bool {
 }
 
 /// Props a escrever na classe, subindo pela cadeia de superclasses (sem repetir nome). Cada nível
-/// vem de esquema::props (escrevíveis e não obsoletas), menos as de `A_PARTE`, FlipbookIncompatible
+/// vem de schema::props (escrevíveis e não obsoletas), menos as de `A_PARTE`, FlipbookIncompatible
 /// e tipos que o Glint não aceita. LightInfluence entra sempre.
-pub fn propriedades(classe: &str) -> Vec<(String, Tipo)> {
+pub fn propriedades(classe: &str) -> Vec<(String, Type)> {
     let db = get_bundled();
-    let mut v: Vec<(String, Tipo)> = Vec::new();
+    let mut v: Vec<(String, Type)> = Vec::new();
     let mut atual = Some(classe);
     while let Some(c) = atual {
-        for (nome, p) in esquema::props(c) {
+        for (nome, p) in schema::props(c) {
             let pular = A_PARTE.contains(&nome.as_str())
                 || nome == "FlipbookIncompatible"
-                || matches!(p.tipo, Tipo::Outro(_))
+                || matches!(p.ty, Type::Other(_))
                 || v.iter().any(|(n, _)| *n == nome);
             if !pular {
-                v.push((nome, p.tipo));
+                v.push((nome, p.ty));
             }
         }
         atual = db.classes.get(c).and_then(|k| k.superclass);
     }
-    if let Some(p) = esquema::prop(classe, "LightInfluence") {
-        if p.escrevivel && !v.iter().any(|(n, _)| n == "LightInfluence") {
-            v.push(("LightInfluence".into(), p.tipo));
+    if let Some(p) = schema::prop(classe, "LightInfluence") {
+        if p.writable && !v.iter().any(|(n, _)| n == "LightInfluence") {
+            v.push(("LightInfluence".into(), p.ty));
         }
     }
     v
@@ -449,7 +449,7 @@ pub fn propriedades(classe: &str) -> Vec<(String, Tipo)> {
 /// Padrão do banco para `prop` de `classe` (sobe pelas superclasses), lido como `tipo`.
 /// None = sem valor útil: a prop é pulada (Content, tipos fora do Glint, sem padrão).
 /// Lê o `Debug` do Variant (ver a dívida no topo do arquivo).
-fn padrao(classe: &str, prop: &str, tipo: &Tipo) -> Option<Valor> {
+fn padrao(classe: &str, prop: &str, tipo: &Type) -> Option<Value> {
     let db = get_bundled();
     let mut atual = db.classes.get(classe);
     let v = loop {
@@ -462,31 +462,31 @@ fn padrao(classe: &str, prop: &str, tipo: &Tipo) -> Option<Valor> {
     let dbg = format!("{v:?}");
     let n = numeros(&dbg);
     match tipo {
-        Tipo::Numero | Tipo::Inteiro => n.first().map(|x| Valor::Num(*x)),
-        Tipo::Bool => Some(Valor::Bool(dbg.ends_with("(true)"))),
-        Tipo::Texto => {
+        Type::Number | Type::Integer => n.first().map(|x| Value::Num(*x)),
+        Type::Bool => Some(Value::Bool(dbg.ends_with("(true)"))),
+        Type::Text => {
             let (a, b) = (dbg.find('"')?, dbg.rfind('"')?);
-            (b > a).then(|| Valor::Texto(dbg[a + 1..b].to_string()))
+            (b > a).then(|| Value::Text(dbg[a + 1..b].to_string()))
         }
-        Tipo::Color3 => n.get(..3).map(|c| Valor::Cor([rgb(c[0]), rgb(c[1]), rgb(c[2])])),
-        Tipo::Vector3 => n.get(..3).map(|c| Valor::V3([c[0], c[1], c[2]])),
-        Tipo::Vector2 => n.get(..2).map(|c| Valor::V2([c[0], c[1]])),
-        Tipo::NumberRange => n.get(..2).map(|c| Valor::Faixa(c[0], c[1])),
-        Tipo::NumberSequence => {
+        Type::Color3 => n.get(..3).map(|c| Value::Color([rgb(c[0]), rgb(c[1]), rgb(c[2])])),
+        Type::Vector3 => n.get(..3).map(|c| Value::V3([c[0], c[1], c[2]])),
+        Type::Vector2 => n.get(..2).map(|c| Value::V2([c[0], c[1]])),
+        Type::NumberRange => n.get(..2).map(|c| Value::Range(c[0], c[1])),
+        Type::NumberSequence => {
             let p: Vec<[f64; 3]> = n.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-            (p.len() >= 2).then_some(Valor::SeqNum(p))
+            (p.len() >= 2).then_some(Value::SeqNum(p))
         }
-        Tipo::ColorSequence => {
+        Type::ColorSequence => {
             let p: Vec<(f64, [u8; 3])> =
                 n.chunks_exact(4).map(|c| (c[0], [rgb(c[1]), rgb(c[2]), rgb(c[3])])).collect();
-            (p.len() >= 2).then_some(Valor::SeqCor(p))
+            (p.len() >= 2).then_some(Value::SeqColor(p))
         }
-        Tipo::Enum(nome) => {
+        Type::Enum(nome) => {
             let x = *n.first()? as u32;
             let item = get_bundled().enums.get(nome.as_str())?.items.iter().find(|(_, v)| **v == x)?.0;
-            Some(Valor::Enum(item.to_string()))
+            Some(Value::Enum(item.to_string()))
         }
-        Tipo::Conteudo | Tipo::Outro(_) => None,
+        Type::Content | Type::Other(_) => None,
     }
 }
 
@@ -503,14 +503,14 @@ fn rgb(x: f64) -> u8 {
     (x * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-fn tipo_da_prop(e: &Efeito, obj: &str, prop: &str) -> Tipo {
+fn tipo_da_prop(e: &Efeito, obj: &str, prop: &str) -> Type {
     let o = e.objetos.iter().find(|o| o.nome == obj).expect("objeto checado pelo check");
-    esquema::prop(&o.classe, prop).expect("prop checada pelo check").tipo
+    schema::prop(&o.classe, prop).expect("prop checada pelo check").ty
 }
 
-/// `Valor` como `Variant` do tipo que o banco declara para `classe.prop` (Float32 e Float64 são
-/// tipos diferentes no Studio, então o tipo vem do banco, não do `Tipo` do Glint). None = sem conversão.
-fn variante(classe: &str, prop: &str, v: &Valor) -> Option<Variant> {
+/// `Value` como `Variant` do tipo que o banco declara para `classe.prop` (Float32 e Float64 são
+/// tipos diferentes no Studio, então o tipo vem do banco, não do `Type` do Glint). None = sem conversão.
+fn variante(classe: &str, prop: &str, v: &Value) -> Option<Variant> {
     let db = get_bundled();
     let mut atual = db.classes.get(classe);
     let tipo = loop {
@@ -521,34 +521,34 @@ fn variante(classe: &str, prop: &str, v: &Valor) -> Option<Variant> {
         atual = c.superclass.and_then(|s| db.classes.get(s));
     };
     Some(match (tipo, v) {
-        (DataType::Enum(nome), Valor::Enum(item)) => {
+        (DataType::Enum(nome), Value::Enum(item)) => {
             let e = db.enums.get(*nome)?;
             Variant::Enum(Enum::from_u32(*e.items.get(item.as_str())?))
         }
         (DataType::Value(vt), v) => match (vt, v) {
-            (VariantType::Float32, Valor::Num(n)) => Variant::Float32(*n as f32),
-            (VariantType::Float64, Valor::Num(n)) => Variant::Float64(*n),
-            (VariantType::Int32, Valor::Num(n)) => Variant::Int32(*n as i32),
-            (VariantType::Int64, Valor::Num(n)) => Variant::Int64(*n as i64),
-            (VariantType::Bool, Valor::Bool(b)) => Variant::Bool(*b),
-            (VariantType::String, Valor::Texto(s)) => Variant::String(s.clone()),
-            (VariantType::ContentId, Valor::Texto(s)) => Variant::ContentId(ContentId::from(s.as_str())),
-            (VariantType::Content, Valor::Texto(s)) => Variant::Content(Content::from(s.as_str())),
-            (VariantType::Color3, Valor::Cor(c)) => Variant::Color3(cor_do_banco(*c)),
-            (VariantType::Vector3, Valor::V3([x, y, z])) => {
+            (VariantType::Float32, Value::Num(n)) => Variant::Float32(*n as f32),
+            (VariantType::Float64, Value::Num(n)) => Variant::Float64(*n),
+            (VariantType::Int32, Value::Num(n)) => Variant::Int32(*n as i32),
+            (VariantType::Int64, Value::Num(n)) => Variant::Int64(*n as i64),
+            (VariantType::Bool, Value::Bool(b)) => Variant::Bool(*b),
+            (VariantType::String, Value::Text(s)) => Variant::String(s.clone()),
+            (VariantType::ContentId, Value::Text(s)) => Variant::ContentId(ContentId::from(s.as_str())),
+            (VariantType::Content, Value::Text(s)) => Variant::Content(Content::from(s.as_str())),
+            (VariantType::Color3, Value::Color(c)) => Variant::Color3(cor_do_banco(*c)),
+            (VariantType::Vector3, Value::V3([x, y, z])) => {
                 Variant::Vector3(Vector3::new(*x as f32, *y as f32, *z as f32))
             }
-            (VariantType::Vector2, Valor::V2([x, y])) => Variant::Vector2(Vector2::new(*x as f32, *y as f32)),
-            (VariantType::NumberRange, Valor::Faixa(a, b)) => {
+            (VariantType::Vector2, Value::V2([x, y])) => Variant::Vector2(Vector2::new(*x as f32, *y as f32)),
+            (VariantType::NumberRange, Value::Range(a, b)) => {
                 Variant::NumberRange(NumberRange::new(*a as f32, *b as f32))
             }
-            (VariantType::NumberSequence, Valor::SeqNum(p)) => Variant::NumberSequence(NumberSequence {
+            (VariantType::NumberSequence, Value::SeqNum(p)) => Variant::NumberSequence(NumberSequence {
                 keypoints: p
                     .iter()
                     .map(|[t, val, e]| NumberSequenceKeypoint::new(*t as f32, *val as f32, *e as f32))
                     .collect(),
             }),
-            (VariantType::ColorSequence, Valor::SeqCor(p)) => Variant::ColorSequence(ColorSequence {
+            (VariantType::ColorSequence, Value::SeqColor(p)) => Variant::ColorSequence(ColorSequence {
                 keypoints: p
                     .iter()
                     .map(|(t, c)| ColorSequenceKeypoint::new(*t as f32, cor_do_banco(*c)))
@@ -566,31 +566,31 @@ fn cor_do_banco([r, g, b]: [u8; 3]) -> Color3 {
 }
 
 /// Texto de um valor já lido, como expressão Luau.
-fn luau(v: &Valor, tipo: &Tipo) -> String {
+fn luau(v: &Value, tipo: &Type) -> String {
     match v {
-        Valor::Num(n) => num(*n),
-        Valor::Bool(b) => b.to_string(),
-        Valor::Texto(s) => luau_str(s),
-        Valor::Cor([r, g, b]) => format!("Color3.fromRGB({r}, {g}, {b})"),
-        Valor::V3([x, y, z]) => format!("Vector3.new({}, {}, {})", num(*x), num(*y), num(*z)),
-        Valor::V2([x, y]) => format!("Vector2.new({}, {})", num(*x), num(*y)),
-        Valor::Faixa(a, b) => format!("NumberRange.new({}, {})", num(*a), num(*b)),
-        Valor::SeqNum(p) => {
+        Value::Num(n) => num(*n),
+        Value::Bool(b) => b.to_string(),
+        Value::Text(s) => luau_str(s),
+        Value::Color([r, g, b]) => format!("Color3.fromRGB({r}, {g}, {b})"),
+        Value::V3([x, y, z]) => format!("Vector3.new({}, {}, {})", num(*x), num(*y), num(*z)),
+        Value::V2([x, y]) => format!("Vector2.new({}, {})", num(*x), num(*y)),
+        Value::Range(a, b) => format!("NumberRange.new({}, {})", num(*a), num(*b)),
+        Value::SeqNum(p) => {
             let kp: Vec<String> = p
                 .iter()
                 .map(|[t, v, e]| format!("NumberSequenceKeypoint.new({}, {}, {})", num(*t), num(*v), num(*e)))
                 .collect();
             format!("NumberSequence.new({{{}}})", kp.join(", "))
         }
-        Valor::SeqCor(p) => {
+        Value::SeqColor(p) => {
             let kp: Vec<String> = p
                 .iter()
                 .map(|(t, [r, g, b])| format!("ColorSequenceKeypoint.new({}, Color3.fromRGB({r}, {g}, {b}))", num(*t)))
                 .collect();
             format!("ColorSequence.new({{{}}})", kp.join(", "))
         }
-        Valor::Enum(item) => match tipo {
-            Tipo::Enum(n) => format!("Enum.{n}.{item}"),
+        Value::Enum(item) => match tipo {
+            Type::Enum(n) => format!("Enum.{n}.{item}"),
             _ => unreachable!("item de enum só existe com tipo Enum"),
         },
     }
