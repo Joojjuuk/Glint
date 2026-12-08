@@ -58,7 +58,7 @@ pub struct Tex {
 }
 
 const FORMAS: [&str; 7] = ["arc", "ring", "star", "spark", "circle", "rays", "blob"];
-const MODS: [&str; 7] = ["rip", "holes", "sweep", "grow", "fade", "posterize", "mirror"];
+const MODS: [&str; 9] = ["rip", "holes", "sweep", "grow", "fade", "posterize", "mirror", "streaks", "erode"];
 
 /// (linha, mensagem). Linha 0 = erro do arquivo inteiro.
 type Erros = Vec<(usize, String)>;
@@ -235,9 +235,34 @@ fn forma(linha: usize, resto: &str) -> Result<Shape, String> {
         if !MODS.contains(&m.nome.as_str()) {
             return Err(conhecidos("modificador desconhecido", &m.nome, &MODS));
         }
+        if m.nome == "erode" {
+            checar_erode(&m)?;
+        }
         mods.push(m);
     }
     Ok(Shape { linha, nome: nome.to_string(), forma, mods })
+}
+
+/// `erode(lo, hi)` exige lo < hi em toda a vida. Os dois são lineares em `life`, então
+/// bastam as pontas 0 e 1. Sem nome, o 1º argumento é `lo`, como em desenho.rs.
+fn checar_erode(m: &Chamada) -> Result<(), String> {
+    let valor = |chave: &str, padrao: f64, v: f64| -> Option<f64> {
+        match m.args.iter().find(|(k, _)| k == chave || (k.is_empty() && chave == "lo")) {
+            None => Some(padrao),
+            Some((_, Arg::N(Num::Fixo(c)))) => Some(*c),
+            Some((_, Arg::N(Num::Vida { de, para }))) => Some(*de + (*para - *de) * v),
+            Some((_, Arg::N(Num::Life))) => Some(v),
+            Some((_, Arg::Palavra(_))) => None,
+        }
+    };
+    for v in [0.0, 1.0] {
+        if let (Some(lo), Some(hi)) = (valor("lo", 0.2, v), valor("hi", 0.5, v)) {
+            if lo >= hi {
+                return Err(format!("`erode`: lo ({lo}) tem de ser menor que hi ({hi}) com life = {v}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn conhecidos(what: &str, nome: &str, lista: &[&str]) -> String {
@@ -631,5 +656,13 @@ tex corte 1024 grid 4x4 style anime          # 16 quadros de 256 px
     fn pipe_sem_shape_da_erro() {
         let e = erros("tex a 64 grid 1x1\nout c = x\n  | rip(amount = 1)\n");
         assert!(e.iter().any(|(l, _)| *l == 3), "{e:?}");
+    }
+
+    #[test]
+    fn erode_com_lo_maior_ou_igual_a_hi_da_erro() {
+        let e = erros("tex a 64 grid 1x1\nshape x = ring(r = 0.3) | erode(lo = 0.5, hi = 0.2)\nout c = x\n");
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert_eq!(e[0].0, 2);
+        assert!(e[0].1.contains("erode"), "{}", e[0].1);
     }
 }

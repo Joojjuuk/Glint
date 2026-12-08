@@ -138,6 +138,30 @@ fn alfa_pixel(sh: &Shape, v: f64, s: u32, px: u32, py: u32) -> f32 {
                     alfa = 0.0;
                 }
             }
+            "streaks" => {
+                let radial = ler(m, v, "radial", 40.0);
+                let along = ler(m, v, "along", 4.0);
+                let quantia = ler(m, v, "amount", 0.8);
+                let speed = ler(m, v, "speed", 0.0);
+                let seed = ler(m, v, "seed", 0.0).round() as i64;
+                let rho = x.hypot(y);
+                let u = (y.atan2(x).to_degrees() + 360.0) % 360.0 / 360.0;
+                // Três oitavas (pesos 1, 0.5, 0.25) normalizadas pela soma 1.75.
+                let mut n = 0.0;
+                let mut peso = 1.0;
+                for o in 0..3u32 {
+                    let f = 2f64.powi(o as i32);
+                    n += peso * ruido(rho * radial * f, (u - v * speed) * along * f, seed + o as i64);
+                    peso *= 0.5;
+                }
+                n /= 1.75;
+                alfa = (alfa * (1.0 + quantia * (2.0 * n - 1.0)).clamp(0.0, 2.0)).clamp(0.0, 1.0);
+            }
+            "erode" => {
+                let (lo, hi) = (ler(m, v, "lo", 0.2), ler(m, v, "hi", 0.5));
+                let t = ((alfa - lo) / (hi - lo)).clamp(0.0, 1.0);
+                alfa = t * t * (3.0 - 2.0 * t);
+            }
             "fade" => alfa *= ler(m, v, "alpha", 1.0),
             "posterize" => {
                 let niveis = ler(m, v, "levels", 0.0);
@@ -326,6 +350,8 @@ fn params(nome: &str) -> Option<&'static [&'static str]> {
         "fade" => &["alpha"],
         "posterize" => &["levels"],
         "mirror" => &["axis"],
+        "streaks" => &["radial", "along", "amount", "speed", "seed"],
+        "erode" => &["lo", "hi"],
         _ => return None,
     })
 }
@@ -475,6 +501,62 @@ tex corte 256 grid 2x2 style anime
     fn desenhar_e_determinista() {
         let t = tex(PLANO);
         assert_eq!(desenhar(&t).unwrap(), desenhar(&t).unwrap());
+    }
+
+    #[test]
+    fn streaks_com_amount_0_nao_muda_nada() {
+        let sem = tex("tex a 64 grid 1x1\nshape x = ring(r = 0.3, width = 0.1)\nout c = x\n");
+        let com = tex("tex a 64 grid 1x1\nshape x = ring(r = 0.3, width = 0.1) | streaks(amount = 0)\nout c = x\n");
+        assert_eq!(quadro_alfa(&sem, "x", 0.0, 64), quadro_alfa(&com, "x", 0.0, 64));
+    }
+
+    #[test]
+    fn streaks_estica_no_angulo_quando_along_e_menor_que_radial() {
+        let variancia = |v: &[f32]| {
+            let m = v.iter().sum::<f32>() / v.len() as f32;
+            v.iter().map(|p| (p - m) * (p - m)).sum::<f32>() / v.len() as f32
+        };
+        let t = tex("tex a 64 grid 1x1\nshape x = ring(r = 0.3, width = 0.6) | streaks(radial = 60, along = 3, amount = 1)\nout c = x\n");
+        let sh = t.shapes.iter().find(|s| s.nome == "x").unwrap();
+        // Resolução alta: a 64 px, radial 60 passa de Nyquist e o círculo amostrado vira
+        // ruído radial. Com 4096 px o arredondamento para o pixel fica desprezível.
+        let s = 4096u32;
+        let em = |x: f64, y: f64| {
+            let sf = s as f64;
+            let px = ((x + 0.5) * sf - 0.5).round() as u32;
+            let py = ((0.5 - y) * sf - 0.5).round() as u32;
+            alfa_pixel(sh, 0.0, s, px, py)
+        };
+        // Círculo de raio 0.3 (varre o ângulo) e raio de 0° (varre rho).
+        let circulo: Vec<f32> = (0..360)
+            .map(|k| {
+                let th = k as f64 * 2.0 * PI / 360.0;
+                em(0.3 * th.cos(), 0.3 * th.sin())
+            })
+            .collect();
+        let raio: Vec<f32> = (0..360).map(|k| em(0.1 + 0.4 * k as f64 / 360.0, 0.0)).collect();
+        let (vc, vr) = (variancia(&circulo), variancia(&raio));
+        assert!(vc < vr, "círculo {vc} >= raio {vr}");
+    }
+
+    #[test]
+    fn streaks_com_speed_1_anima_e_com_speed_0_nao() {
+        let anima = tex("tex a 64 grid 1x1\nshape x = ring(r = 0.3, width = 0.1) | streaks(amount = 1, speed = 1)\nout c = x\n");
+        let fixa = tex("tex a 64 grid 1x1\nshape x = ring(r = 0.3, width = 0.1) | streaks(amount = 1, speed = 0)\nout c = x\n");
+        assert_ne!(quadro_alfa(&anima, "x", 0.0, 64), quadro_alfa(&anima, "x", 0.5, 64));
+        assert_eq!(quadro_alfa(&fixa, "x", 0.0, 64), quadro_alfa(&fixa, "x", 0.5, 64));
+    }
+
+    #[test]
+    fn erode_e_smoothstep_do_alfa() {
+        // Centro do círculo tem alfa 1; o fade antes do erode dá o alfa de entrada.
+        let com_fade = |fade: f64| {
+            tex(&format!("tex a 64 grid 1x1\nshape x = circle(r = 0.3) | fade(alpha = {fade}) | erode(lo = 0.2, hi = 0.5)\nout c = x\n"))
+        };
+        let no_centro = |fade: f64| alfa_em(&quadro_alfa(&com_fade(fade), "x", 0.0, 64), 64, 0.0, 0.0);
+        assert!(no_centro(0.1).abs() < 0.01, "{}", no_centro(0.1));
+        assert!((no_centro(0.6) - 1.0).abs() < 0.01, "{}", no_centro(0.6));
+        assert!((no_centro(0.35) - 0.5).abs() < 0.01, "{}", no_centro(0.35));
     }
 
     #[test]
