@@ -1,5 +1,7 @@
 use rbx_dom_weak::types::{Ref, Variant};
 use rbx_dom_weak::{Instance, InstanceBuilder, WeakDom};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -1043,5 +1045,198 @@ fn import_beam_com_attachment_que_ficou_de_fora_recusa() {
     assert_eq!(codigo(&o), 1, "{}", stdout(&o));
     assert!(String::from_utf8_lossy(&o.stderr).contains("Beam b sem Attachment0"), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!saida.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Projeto mínimo de subir: um efeito com a textura `corte` (uma folha, `body`) numa pasta própria.
+fn projeto_subir(nome: &str) -> PathBuf {
+    let dir = pasta_temp(nome);
+    std::fs::create_dir_all(dir.join("tex")).unwrap();
+    std::fs::write(
+        dir.join("tex").join("corte.glint"),
+        "tex corte 128 grid 2x2\nshape a = arc(r = 0.3, width = 0.08 -> 0.02, taper = both) | sweep(angle = 0 -> 90)\nout body = a\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("efeito.glint"), "effect teste\ntexture corte = tex/corte.glint\n").unwrap();
+    dir
+}
+
+/// `glint assets subir` com o ambiente de credenciais limpo; `envs` põe o que o teste quer.
+fn subir_em(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_glint"));
+    c.current_dir(dir)
+        .env_remove("API_para_assets")
+        .env_remove("ROBLOX_CREATOR_ID")
+        .env_remove("GLINT_API_BASE")
+        .arg("assets")
+        .arg("subir")
+        .args(args);
+    for (k, v) in envs {
+        c.env(k, v);
+    }
+    c.output().expect("não consegui rodar o glint")
+}
+
+/// Servidor HTTP mínimo: o POST de criação responde a operação e o GET dela responde pronta.
+/// Atende duas conexões (uma por chamada do curl) e depois fecha.
+fn servidor_falso() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(2) {
+            let mut s = stream.unwrap();
+            let mut leitor = BufReader::new(s.try_clone().unwrap());
+            let mut linha = String::new();
+            leitor.read_line(&mut linha).unwrap();
+            let metodo = linha.split_whitespace().next().unwrap_or("").to_string();
+            let mut tamanho = 0usize;
+            loop {
+                let mut h = String::new();
+                leitor.read_line(&mut h).unwrap();
+                if h.trim_end().is_empty() {
+                    break;
+                }
+                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                    tamanho = v.trim().parse().unwrap();
+                }
+            }
+            let mut corpo_pedido = vec![0u8; tamanho];
+            leitor.read_exact(&mut corpo_pedido).unwrap();
+            let resposta = if metodo == "POST" {
+                r#"{"path":"operations/abc"}"#
+            } else {
+                r#"{"done":true,"response":{"assetId":"987","moderationResult":{"moderationState":"Approved"}}}"#
+            };
+            write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resposta}",
+                resposta.len()
+            )
+            .unwrap();
+        }
+    });
+    base
+}
+
+#[test]
+fn assets_subir_envia_espera_e_liga_o_id() {
+    let dir = projeto_subir("assets-subir-rede");
+    let base = servidor_falso();
+    let o = subir_em(
+        &dir,
+        &["efeito.glint"],
+        &[("API_para_assets", "teste"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &base)],
+    );
+    assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(stdout(&o).contains("corte: rbxassetid://987 (moderação: Approved)"), "{}", stdout(&o));
+    let ids = std::fs::read_to_string(dir.join("assets.txt")).unwrap();
+    assert!(ids.contains("corte = rbxassetid://987"), "{ids}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn assets_subir_seco_nao_usa_a_rede_nem_mostra_a_chave() {
+    let dir = projeto_subir("assets-subir-seco");
+    // Porta 9 (descarte) não responde: se o --seco tentasse a rede, falharia.
+    let o = subir_em(
+        &dir,
+        &["efeito.glint", "--seco"],
+        &[("API_para_assets", "segredo-xq7"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", "http://127.0.0.1:9")],
+    );
+    assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    let s = stdout(&o);
+    assert!(s.contains("subiria:") && s.contains("como `teste_corte`"), "{s}");
+    let todo = format!("{s}{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!todo.contains("segredo-xq7"), "{todo}");
+    assert!(!dir.join("assets.txt").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn assets_subir_sem_credencial_sai_1_e_diz_o_nome() {
+    let dir = projeto_subir("assets-subir-sem-chave");
+    let o = subir_em(&dir, &["efeito.glint", "--seco"], &[("ROBLOX_CREATOR_ID", "1")]);
+    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+    let e = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(e.contains("API_para_assets") && !e.contains("ROBLOX_CREATOR_ID"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn assets_subir_folha_com_erro_nao_sobe() {
+    let dir = pasta_temp("assets-subir-erro");
+    std::fs::create_dir_all(dir.join("tex")).unwrap();
+    // Raio 0.5 encosta na borda de cada quadro: Erro de margem na folha (a textura lê normal).
+    std::fs::write(
+        dir.join("tex").join("corte.glint"),
+        "tex corte 128 grid 2x2\nshape a = arc(r = 0.5, width = 0.3 -> 0.3, taper = both) | sweep(angle = 0 -> 90)\nout body = a\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("efeito.glint"), "effect teste\ntexture corte = tex/corte.glint\n").unwrap();
+    // Porta que acabou de fechar: se o filtro deixasse a folha subir, o curl falharia.
+    let fechada = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", l.local_addr().unwrap())
+    };
+    let o = subir_em(
+        &dir,
+        &["efeito.glint"],
+        &[("API_para_assets", "teste"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &fechada)],
+    );
+    assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    let s = stdout(&o);
+    assert!(s.contains("NÃO SUBIU  corte"), "{s}");
+    assert!(!s.contains("rbxassetid"), "{s}");
+    assert!(!dir.join("assets.txt").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn assets_subir_textura_png_nao_sobe_e_sai_1() {
+    let dir = projeto_subir("assets-subir-png");
+    std::fs::write(dir.join("efeito.glint"), "effect teste\ntexture x = algo.png\n").unwrap();
+    // Porta que acabou de fechar: se a textura chegasse à rede, o curl falharia.
+    let fechada = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", l.local_addr().unwrap())
+    };
+    let o = subir_em(
+        &dir,
+        &["efeito.glint"],
+        &[("API_para_assets", "chave-secreta-xyz"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &fechada)],
+    );
+    assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    let s = stdout(&o);
+    assert!(s.contains("NÃO SUBIU  x"), "{s}");
+    let todo = format!("{s}{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!todo.contains("chave-secreta-xyz"), "{todo}");
+    assert!(!dir.join("assets.txt").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn assets_subir_env_ilegivel_nao_atrapalha_com_variaveis_no_ambiente() {
+    let dir = projeto_subir("assets-subir-env-latin1");
+    std::fs::write(dir.join(".env"), &[0xffu8, 0xfe]).unwrap();
+    let o = subir_em(
+        &dir,
+        &["efeito.glint", "--seco"],
+        &[("API_para_assets", "chave-secreta-xyz"), ("ROBLOX_CREATOR_ID", "1")],
+    );
+    assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    let todo = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(!todo.contains("chave-secreta-xyz"), "{todo}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn assets_subir_le_env_quando_falta_variavel() {
+    let dir = projeto_subir("assets-subir-env");
+    std::fs::write(dir.join(".env"), "API_para_assets=chave-secreta-xyz\nROBLOX_CREATOR_ID=1\n").unwrap();
+    let o = subir_em(&dir, &["efeito.glint", "--seco"], &[]);
+    assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(stdout(&o).contains("subiria:"), "{}", stdout(&o));
+    let todo = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(!todo.contains("chave-secreta-xyz"), "{todo}");
     let _ = std::fs::remove_dir_all(&dir);
 }

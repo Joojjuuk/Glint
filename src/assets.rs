@@ -1,7 +1,14 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::{check, desenho, formato, imagem, textura, validar};
 
 const ARQUIVO: &str = "assets.txt";
+const API_PADRAO: &str = "https://apis.roblox.com";
 
 /// Só `NotFound` vira `None` (arquivo ausente). Qualquer outro erro, inclusive não-UTF-8, vira Err.
 fn ler_texto(caminho: &Path) -> Result<Option<String>, String> {
@@ -106,6 +113,256 @@ fn par(linha: &str) -> Option<(String, String)> {
     }
     let (chave, valor) = l.split_once('=')?;
     Some((chave.trim().to_string(), valor.trim().to_string()))
+}
+
+/// `glint assets subir <efeito.glint> [--so <textura>] [--seco]` (PLANO §3.5).
+/// Cada folha passa pela validação de `glint tex` antes; folha com Erro não sobe (o resto segue).
+/// 0 = subiu tudo (ou --seco), 1 = textura que não sobe (não .glint, sem folha, folha com Erro),
+/// chave ou criador faltando, envio ou operação falhou, 2 = uso ou arquivo ilegível.
+pub fn subir(args: &[&str]) -> i32 {
+    let Some((arquivo, so, seco)) = opcoes_subir(args) else {
+        eprint!("{}", crate::USO);
+        return 2;
+    };
+    let fonte = match std::fs::read_to_string(arquivo) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("glint: não consegui ler {arquivo}: {e}");
+            return 2;
+        }
+    };
+    let msgs = check::checar(&fonte);
+    if !msgs.is_empty() {
+        print!("{}", check::formatar(arquivo, &msgs));
+    }
+    if msgs.iter().any(|m| m.nivel == check::Nivel::Erro) {
+        return 1;
+    }
+    let efeito = match formato::ler(&fonte) {
+        Ok(e) => e,
+        Err(erros) => {
+            for e in erros {
+                println!("ERRO  {arquivo}:{}  {}", e.linha, e.msg);
+            }
+            return 1;
+        }
+    };
+    if let Some(t) = so {
+        if !efeito.texturas.iter().any(|d| d.nome == t) {
+            println!("ERRO  {arquivo}  textura `{t}` não declarada");
+            return 1;
+        }
+    }
+    let (chave, criador) = match credenciais() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("glint: {e}");
+            return 1;
+        }
+    };
+    let conta = Conta {
+        base: std::env::var("GLINT_API_BASE")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| API_PADRAO.to_string())
+            .trim_end_matches('/')
+            .to_string(),
+        chave,
+        criador,
+    };
+    let pasta = Path::new(arquivo).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let tex_dir = Path::new(".glint").join("tex");
+    if let Err(e) = std::fs::create_dir_all(&tex_dir) {
+        eprintln!("glint: não consegui criar {}: {e}", tex_dir.display());
+        return 2;
+    }
+
+    // Decisão: textura pedida que não sobe conta como erro (saída 1); as outras continuam.
+    let mut erro = false;
+    for d in &efeito.texturas {
+        if so.is_some_and(|s| s != d.nome) {
+            continue;
+        }
+        if !d.caminho.ends_with(".glint") {
+            println!("NÃO SUBIU  {}: só textura .glint gera folha para subir", d.nome);
+            erro = true;
+            continue;
+        }
+        let caminho = pasta.join(&d.caminho);
+        let fonte_tex = match std::fs::read_to_string(&caminho) {
+            Ok(f) => f,
+            Err(e) => {
+                println!("ERRO  {}  textura `{}`: {e}", caminho.display(), d.nome);
+                erro = true;
+                continue;
+            }
+        };
+        let tex = match textura::ler(&fonte_tex) {
+            Ok(t) => t,
+            Err(errs) => {
+                for (linha, msg) in errs {
+                    println!("ERRO  {}:{linha}  {msg}", caminho.display());
+                }
+                erro = true;
+                continue;
+            }
+        };
+        let folhas = match desenho::desenhar(&tex) {
+            Ok(f) => f,
+            Err(msg) => {
+                println!("ERRO  {}  {msg}", caminho.display());
+                erro = true;
+                continue;
+            }
+        };
+        // Mesmos nomes e validação de `glint tex`: todas as folhas são geradas e checadas, e
+        // a primeira (padrão) é a que sobe. Uma folha com Erro barra a textura inteira.
+        let mut com_erro = false;
+        let mut padrao = None;
+        for (out, img) in &folhas {
+            let png = tex_dir.join(format!("{}_{out}.png", tex.nome));
+            if let Err(e) = imagem::salvar_png(img, &png) {
+                eprintln!("glint: {e}");
+                return 2;
+            }
+            let rotulo = png.display().to_string();
+            com_erro |= crate::imprimir_achados(&rotulo, &validar::validar(img, tex.colunas, tex.linhas, true));
+            padrao.get_or_insert(png);
+        }
+        let Some(png) = padrao else {
+            println!("NÃO SUBIU  {}: a textura não tem folha", d.nome);
+            erro = true;
+            continue;
+        };
+        if com_erro {
+            println!("NÃO SUBIU  {}: a folha tem Erro (veja acima)", d.nome);
+            erro = true;
+            continue;
+        }
+        let display = format!("{}_{}", efeito.nome, d.nome);
+        if seco {
+            println!("subiria: {} como `{display}` (chave {})", png.display(), d.nome);
+            continue;
+        }
+        match enviar(&conta, &display, &png) {
+            Ok((id, estado)) => {
+                if let Err(e) = ligar(pasta, &d.nome, &id) {
+                    eprintln!("glint: {e}");
+                    return 1;
+                }
+                println!("{}: rbxassetid://{id} (moderação: {estado})", d.nome);
+            }
+            Err(e) => {
+                eprintln!("glint: {e}");
+                return 1;
+            }
+        }
+    }
+    if erro { 1 } else { 0 }
+}
+
+/// `<efeito.glint> [--so <textura>] [--seco]`, em qualquer ordem depois do arquivo. None = uso errado.
+fn opcoes_subir<'a>(args: &[&'a str]) -> Option<(&'a str, Option<&'a str>, bool)> {
+    let (&arquivo, resto) = args.split_first()?;
+    let (mut so, mut seco) = (None, false);
+    let mut it = resto.iter();
+    while let Some(&flag) = it.next() {
+        match flag {
+            "--so" => so = Some(*it.next()?),
+            "--seco" => seco = true,
+            _ => return None,
+        }
+    }
+    Some((arquivo, so, seco))
+}
+
+/// Chave e criador: variável de ambiente primeiro, depois o `.env` do diretório atual.
+/// O erro só diz o nome do que falta; nunca o valor.
+fn credenciais() -> Result<(String, String), String> {
+    let do_env = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
+    let (mut c, mut u) = (do_env("API_para_assets"), do_env("ROBLOX_CREATOR_ID"));
+    // O .env só é lido se falta alguma variável: um .env ilegível não atrapalha quem já tem o ambiente.
+    if c.is_none() || u.is_none() {
+        let arq = ler_texto(Path::new(".env"))?.unwrap_or_default();
+        let do_arq = |n: &str| {
+            arq.lines().filter_map(par).find(|(k, _)| k == n).map(|(_, v)| v).filter(|v| !v.is_empty())
+        };
+        c = c.or_else(|| do_arq("API_para_assets"));
+        u = u.or_else(|| do_arq("ROBLOX_CREATOR_ID"));
+    }
+    match (c, u) {
+        (Some(c), Some(u)) => Ok((c, u)),
+        (c, u) => {
+            let mut falta = Vec::new();
+            if c.is_none() {
+                falta.push("API_para_assets");
+            }
+            if u.is_none() {
+                falta.push("ROBLOX_CREATOR_ID");
+            }
+            Err(format!("faltando no ambiente ou no .env: {}", falta.join(", ")))
+        }
+    }
+}
+
+struct Conta {
+    base: String,
+    chave: String,
+    criador: String,
+}
+
+/// Cria o asset (POST multipart) e espera a operação (1 s entre consultas, até 30). Devolve (id, moderação).
+fn enviar(conta: &Conta, display: &str, png: &Path) -> Result<(String, String), String> {
+    let pedido = serde_json::json!({
+        "assetType": "Image",
+        "displayName": display,
+        "description": "Glint",
+        "creationContext": {"creator": {"userId": conta.criador}}
+    })
+    .to_string();
+    let url = format!("{}/assets/v1/assets", conta.base);
+    let arquivo = format!("fileContent=@{};type=image/png", png.display());
+    let corpo = curl(conta, &["-X", "POST", &url, "--form-string", &format!("request={pedido}"), "-F", &arquivo])?;
+    let v: Value = serde_json::from_str(&corpo).map_err(|_| sem_id(&corpo))?;
+    let id_op = v["path"]
+        .as_str()
+        .and_then(|p| p.strip_prefix("operations/"))
+        .filter(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .ok_or_else(|| sem_id(&corpo))?;
+    let url_op = format!("{}/assets/v1/operations/{id_op}", conta.base);
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_secs(1));
+        let corpo = curl(conta, &[&url_op])?;
+        let v: Value = serde_json::from_str(&corpo).map_err(|_| sem_id(&corpo))?;
+        if v["done"].as_bool() == Some(true) {
+            let id = v["response"]["assetId"].as_str().ok_or_else(|| sem_id(&corpo))?;
+            let estado = v["response"]["moderationResult"]["moderationState"].as_str().unwrap_or("desconhecida");
+            return Ok((id.to_string(), estado.to_string()));
+        }
+    }
+    Err(format!("operação {id_op} não terminou em 30 s"))
+}
+
+/// Roda o `curl` do sistema, sem shell. A chave vai no cabeçalho; saída e erro saem sem ela.
+fn curl(conta: &Conta, extra: &[&str]) -> Result<String, String> {
+    let saida = Command::new("curl")
+        .args(["-sS", "-H"])
+        .arg(format!("x-api-key:{}", conta.chave))
+        .args(extra)
+        .output()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => "curl não encontrado no PATH".to_string(),
+            _ => format!("não consegui rodar o curl: {e}"),
+        })?;
+    let limpo = |b: &[u8]| String::from_utf8_lossy(b).replace(&conta.chave, "<oculta>");
+    if !saida.status.success() {
+        return Err(format!("curl falhou: {}", limpo(&saida.stderr).trim()));
+    }
+    Ok(limpo(&saida.stdout))
+}
+
+fn sem_id(corpo: &str) -> String {
+    format!("resposta sem path/assetId: {corpo}")
 }
 
 #[cfg(test)]

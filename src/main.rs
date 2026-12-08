@@ -31,6 +31,7 @@ const USO: &str = "uso: glint check <arquivo>
      glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]
      glint tex importar <saida.png> --grid <c>x<l> (<quadro.png>... | --preto <p1.png>... --branco <b1.png>...)
      glint assets ligar <arquivo.glint> <textura[.camada]> <id>
+     glint assets subir <efeito.glint> [--so <textura>] [--seco]
      glint ref add <nome> <video> [--trecho a-b]
      glint ref list
      glint ref show <nome>
@@ -85,6 +86,7 @@ fn main() {
         ["tex", "importar", resto @ ..] => importar_tex(resto),
         ["tex", resto @ ..] => gerar_tex(resto),
         ["assets", "ligar", resto @ ..] => ligar_asset(resto),
+        ["assets", "subir", resto @ ..] => assets::subir(resto),
         ["ref", resto @ ..] => ref_cmd(resto),
         ["export", arq, "--luau", saida] => exportar_luau(arq, saida),
         ["export", arq, "--rbxmx", saida] => exportar_rbxmx(arq, saida),
