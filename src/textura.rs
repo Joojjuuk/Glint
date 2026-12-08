@@ -32,6 +32,10 @@ pub enum Expr {
     Shape(String),
     Outline { shape: String, px: f64 },
     Blur { shape: String, px: f64, k: f64 },
+    /// `add(a, b)`: soma das alfas, limitada a 1. Operandos: shape ou outro add/max.
+    Add(Box<Expr>, Box<Expr>),
+    /// `max(a, b)`: máximo das alfas. Operandos: shape ou outro add/max.
+    Max(Box<Expr>, Box<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,8 +57,8 @@ pub struct Tex {
     pub outs: Vec<Out>,
 }
 
-const FORMAS: [&str; 4] = ["arc", "ring", "star", "spark"];
-const MODS: [&str; 6] = ["rip", "holes", "sweep", "grow", "fade", "posterize"];
+const FORMAS: [&str; 7] = ["arc", "ring", "star", "spark", "circle", "rays", "blob"];
+const MODS: [&str; 7] = ["rip", "holes", "sweep", "grow", "fade", "posterize", "mirror"];
 
 /// (linha, mensagem). Linha 0 = erro do arquivo inteiro.
 type Erros = Vec<(usize, String)>;
@@ -117,11 +121,10 @@ pub fn ler(fonte: &str) -> Result<Tex, Erros> {
         erros.push((0, "nenhum `out`: a textura precisa de ao menos uma camada".into()));
     }
     for o in &outs {
-        let alvo = match &o.expr {
-            Expr::Shape(n) | Expr::Outline { shape: n, .. } | Expr::Blur { shape: n, .. } => n,
-        };
-        if !declaradas.contains(alvo) {
-            erros.push((o.linha, format!("shape `{alvo}` não declarada")));
+        for alvo in shapes_da_expr(&o.expr) {
+            if !declaradas.contains(alvo) {
+                erros.push((o.linha, format!("shape `{alvo}` não declarada")));
+            }
         }
     }
 
@@ -252,17 +255,56 @@ fn saida(linha: usize, resto: &str) -> Result<Out, String> {
     Ok(Out { linha, nome: nome.to_string(), expr: expressao(expr.trim())? })
 }
 
+/// Nomes de todas as shapes usadas numa expressão (add/max aninhados incluídos).
+fn shapes_da_expr(e: &Expr) -> Vec<&String> {
+    match e {
+        Expr::Shape(n) | Expr::Outline { shape: n, .. } | Expr::Blur { shape: n, .. } => vec![n],
+        Expr::Add(a, b) | Expr::Max(a, b) => {
+            let mut v = shapes_da_expr(a);
+            v.extend(shapes_da_expr(b));
+            v
+        }
+    }
+}
+
+/// Divide `s` na vírgula de profundidade 0 (fora de parênteses). `None` se não houver.
+fn separa2(s: &str) -> Option<(&str, &str)> {
+    let mut p = 0;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => p += 1,
+            ')' => p -= 1,
+            ',' if p == 0 => return Some((&s[..i], &s[i + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
 fn expressao(s: &str) -> Result<Expr, String> {
     let erro = || {
-        format!("expressão inválida: `{s}` (use <shape>, outline(<shape>, <N>px) ou blur(<shape>, <N>px) [* k])")
+        format!(
+            "expressão inválida: `{s}` (use <shape>, outline(<shape>, <N>px), blur(<shape>, <N>px) [* k], add(<a>, <b>) ou max(<a>, <b>), onde <a> e <b> são shapes ou add/max)"
+        )
     };
     let abre = match s.find('(') {
         Some(a) => a,
         None if ident(s) => return Ok(Expr::Shape(s.to_string())),
         None => return Err(erro()),
     };
-    let fecha = s.find(')').filter(|&f| f > abre).ok_or_else(erro)?;
     let nome = s[..abre].trim();
+    if nome == "add" || nome == "max" {
+        // O `)` final tem de fechar o `(` de abertura: o corpo inteiro é os dois operandos.
+        let corpo = s[abre + 1..].strip_suffix(')').ok_or_else(erro)?;
+        let (a, b) = separa2(corpo).ok_or_else(erro)?;
+        if separa2(b).is_some() {
+            return Err(erro());
+        }
+        let (a, b) = (operando(a.trim())?, operando(b.trim())?);
+        let (a, b) = (Box::new(a), Box::new(b));
+        return Ok(if nome == "add" { Expr::Add(a, b) } else { Expr::Max(a, b) });
+    }
+    let fecha = s.find(')').filter(|&f| f > abre).ok_or_else(erro)?;
     let args: Vec<&str> = s[abre + 1..fecha].split(',').collect();
     let resto = s[fecha + 1..].trim();
     if args.len() != 2 || !ident(args[0].trim()) {
@@ -282,6 +324,17 @@ fn expressao(s: &str) -> Result<Expr, String> {
         }
         _ => Err(erro()),
     }
+}
+
+/// Operando de add/max: nome de shape ou outro add/max. Outline/blur não entram.
+fn operando(s: &str) -> Result<Expr, String> {
+    if ident(s) {
+        return Ok(Expr::Shape(s.to_string()));
+    }
+    if s.starts_with("add(") || s.starts_with("max(") {
+        return expressao(s);
+    }
+    Err(format!("expressão inválida: `{s}` (operando de add/max deve ser shape ou outro add/max)"))
 }
 
 fn positivo(v: f64, s: &str) -> Result<f64, String> {
@@ -382,6 +435,10 @@ tex corte 1024 grid 4x4 style anime          # 16 quadros de 256 px
         &c.args.iter().find(|(k, _)| k == chave).unwrap().1
     }
 
+    fn bx(n: &str) -> Box<Expr> {
+        Box::new(Expr::Shape(n.into()))
+    }
+
     #[test]
     fn le_exemplo_do_plano() {
         let t = ok(EXEMPLO);
@@ -419,7 +476,7 @@ tex corte 1024 grid 4x4 style anime          # 16 quadros de 256 px
 
     #[test]
     fn forma_desconhecida_lista_as_conhecidas() {
-        let e = erros("tex a 64 grid 1x1\nshape x = blob(r = 1)\nout c = x\n");
+        let e = erros("tex a 64 grid 1x1\nshape x = cubo(r = 1)\nout c = x\n");
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].0, 2);
         assert!(e[0].1.contains("arc, ring, star, spark"), "{}", e[0].1);
@@ -452,7 +509,7 @@ tex corte 1024 grid 4x4 style anime          # 16 quadros de 256 px
 
     #[test]
     fn junta_todos_os_erros() {
-        let e = erros("tex a 1000 grid 3x3\nshape x = blob(r = 1)\nout c = y\n");
+        let e = erros("tex a 1000 grid 3x3\nshape x = cubo(r = 1)\nout c = y\n");
         assert_eq!(e.len(), 3, "{e:?}");
     }
 
@@ -519,6 +576,55 @@ tex corte 1024 grid 4x4 style anime          # 16 quadros de 256 px
         let t = ok("tex a 64 grid 1x1\nshape x = arc(r = 1)\nout c = blur(x, 0px) * 0\nout d = outline(x, 0px)\n");
         assert_eq!(t.outs[0].expr, Expr::Blur { shape: "x".into(), px: 0.0, k: 0.0 });
         assert_eq!(t.outs[1].expr, Expr::Outline { shape: "x".into(), px: 0.0 });
+    }
+
+    #[test]
+    fn add_e_max_leem_exatamente_duas_shapes() {
+        let t = ok("tex a 64 grid 1x1\nshape x = ring(r = 1)\nshape y = circle(r = 1)\nout c = add(x, y)\nout d = max(y, x)\n");
+        assert_eq!(t.outs[0].expr, Expr::Add(bx("x"), bx("y")));
+        assert_eq!(t.outs[1].expr, Expr::Max(bx("y"), bx("x")));
+    }
+
+    #[test]
+    fn add_e_max_aninhados_viram_arvore() {
+        let t = ok("tex a 64 grid 1x1\nshape x = ring(r = 1)\nshape y = circle(r = 1)\nshape z = star()\nout c = max(max(x, y), add(z, x))\n");
+        let esperado = Expr::Max(
+            Box::new(Expr::Max(bx("x"), bx("y"))),
+            Box::new(Expr::Add(bx("z"), bx("x"))),
+        );
+        assert_eq!(t.outs[0].expr, esperado);
+    }
+
+    #[test]
+    fn add_e_max_com_operando_nao_declarado_no_aninhamento_da_erro() {
+        let e = erros("tex a 64 grid 1x1\nshape x = ring(r = 1)\nout c = max(max(x, fantasma), x)\n");
+        assert_eq!(e, vec![(3, "shape `fantasma` não declarada".to_string())]);
+    }
+
+    #[test]
+    fn add_e_max_nao_aceitam_outline_ou_blur_como_operando() {
+        let e = erros("tex a 64 grid 1x1\nshape x = ring(r = 1)\nout c = max(outline(x, 2px), x)\n");
+        assert!(e.iter().any(|(l, m)| *l == 3 && m.contains("expressão inválida")), "{e:?}");
+    }
+
+    #[test]
+    fn add_e_max_com_numero_errado_de_shapes_da_erro() {
+        for expr in ["add(x)", "max(x)", "add(x, y, x)", "max(x, y, x, y)", "max()", "max(x, add(y, x, x))", "add(x, y) z)"] {
+            let e = erros(&format!("tex a 64 grid 1x1\nshape x = ring(r = 1)\nshape y = circle(r = 1)\nout c = {expr}\n"));
+            assert!(e.iter().any(|(l, m)| *l == 4 && m.contains("expressão inválida")), "{expr}: {e:?}");
+        }
+    }
+
+    #[test]
+    fn max_com_shape_nao_declarada_da_erro() {
+        let e = erros("tex a 64 grid 1x1\nshape x = ring(r = 1)\nout c = max(x, fantasma)\n");
+        assert_eq!(e, vec![(3, "shape `fantasma` não declarada".to_string())]);
+    }
+
+    #[test]
+    fn mirror_le_como_modificador() {
+        let t = ok("tex a 64 grid 1x1\nshape x = circle(r = 0.3) | mirror(axis = y)\nout c = x\n");
+        assert_eq!(t.shapes[0].mods[0].nome, "mirror");
     }
 
     #[test]

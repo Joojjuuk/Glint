@@ -121,6 +121,22 @@ fn tex_gera_folha_por_out_e_valida() {
 }
 
 #[test]
+fn tex_circulo_magico_sai_0_e_passa_no_validador() {
+    let dir = pasta_temp("tex-circulo-magico");
+    let saida = dir.join("saida");
+    let fonte = Path::new(env!("CARGO_MANIFEST_DIR")).join("criacao/texturas/circulo_magico.glint");
+    let o = glint(&["tex", texto(&fonte), "--saida", texto(&saida)]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    assert!(stdout(&o).contains("mudança de forma"), "{}", stdout(&o));
+    // Uma única saída, com o círculo inteiro (anéis, estrela e raios combinados com max).
+    assert!(saida.join("circulo_magico_body.png").exists());
+    assert!(!saida.join("circulo_magico_externo.png").exists());
+    assert!(!saida.join("circulo_magico_interno.png").exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn tex_com_erro_de_sintaxe_sai_1() {
     let dir = pasta_temp("tex-erro");
     let fonte = dir.join("ruim.glint");
