@@ -1,11 +1,5 @@
 .env
 .env.*
-PLANO.md
 /target/
 .glint/
-.claude/settings.local.json
-executor/node_modules/
-executor/*.log
-executor/registro_*.json
-executor/rodada.json
 refs/
