@@ -1,12 +1,26 @@
-//! Verificação Camada 1 (PLANO §5) para ParticleEmitter, Attachment e PointLight:
-//! o que não exportaria para o Roblox. Marco 1: também timeline e paletas.
+//! Verificação Camada 1 (PLANO §5): o que não exportaria para o Roblox. Marco 1: também
+//! timeline e paletas. Marco 2: Beam, Trail, Highlight, Part, SpecialMesh, Decal e efeitos de tela.
 
 use crate::esquema::{self, Limite, Tipo};
 use crate::formato::{self, Acao, Efeito, Objeto, Pai, Paleta, PropBruta};
 use crate::valor::{self, Valor};
 
-const ACEITAS: [&str; 3] = ["ParticleEmitter", "Attachment", "PointLight"];
-const ANCORAS: [&str; 6] = ["root", "hand", "weapon.base", "weapon.tip", "target", "world"];
+const ACEITAS: [&str; 11] = [
+    "ParticleEmitter",
+    "Attachment",
+    "PointLight",
+    "Beam",
+    "Trail",
+    "Highlight",
+    "Part",
+    "SpecialMesh",
+    "Decal",
+    "ColorCorrectionEffect",
+    "BloomEffect",
+];
+const ANCORAS: [&str; 7] = ["root", "hand", "weapon.base", "weapon.tip", "target", "world", "camera"];
+/// Âncoras de objeto: `camera` é só para efeitos de tela.
+const ANCORAS_OBJETO: &[&str] = &["root", "hand", "weapon.base", "weapon.tip", "target", "world"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Nivel {
@@ -56,7 +70,9 @@ pub fn checar(fonte: &str) -> Vec<Msg> {
         }
         checar_pai(&efeito, o, &mut msgs);
         checar_props(&efeito, o, &mut msgs);
+        checar_obrigatorias(o, &mut msgs);
     }
+    checar_highlights(&efeito, &mut msgs);
     checar_disparadas(&efeito, &mut msgs);
     checar_timeline(&efeito, &mut msgs);
     msgs.sort_by_key(|m| m.linha);
@@ -66,7 +82,7 @@ pub fn checar(fonte: &str) -> Vec<Msg> {
 fn classe_recusada(o: &Objeto) -> Msg {
     let c = o.classe.as_str();
     if esquema::existe_classe(c) {
-        let texto = format!("classe {c} fora do escopo do Glint (marco 1: ParticleEmitter, Attachment, PointLight)");
+        let texto = format!("classe {c} fora do escopo do Glint (marco 2: {})", ACEITAS.join(", "));
         erro(o.linha, texto, None)
     } else {
         // Prefixo antes da distância: com Levenshtein puro, `Particula` ficaria
@@ -88,29 +104,153 @@ fn prefixo_comum(a: &str, b: &str) -> usize {
         .count()
 }
 
+/// Onde a classe pode ficar: pais declarados (`in`), âncoras (`on`) e a fonte da regra.
+struct Regra {
+    pais: &'static [&'static str],
+    ancoras: &'static [&'static str],
+    fonte: &'static str,
+}
+
+/// Regras de pai do marco 2. As fontes citam dados/doc_m2.md quando a doc fixa o fato; o resto
+/// é decisão do Glint e a fonte diz isso.
+fn regra(classe: &str) -> Option<Regra> {
+    let (pais, ancoras, fonte): (&[&str], &[&str], &str) = match classe {
+        "Attachment" => (
+            &["Part"],
+            ANCORAS_OBJETO,
+            "dados/doc_m2.md, Beam: Attachments descendem do Workspace; camera só recebe efeitos de tela",
+        ),
+        "Part" => (
+            &[],
+            ANCORAS_OBJETO,
+            "decisão do Glint; camera só recebe efeitos de tela (dados/doc_m2.md, ColorCorrectionEffect)",
+        ),
+        "PointLight" => (
+            &["Attachment", "Part"],
+            &[],
+            "dados/doc_m2.md, PointLight: só ilumina como filho de BasePart ou Attachment (doc 2026-12-07)",
+        ),
+        "ParticleEmitter" => (&["Attachment", "Part"], &[], "decisão do Glint; dados/doc_m2.md não fixa o pai"),
+        "Beam" | "Trail" => (
+            &["Attachment", "Part"],
+            &[],
+            "dados/doc_m2.md, Beam e Trail: o efeito liga dois Attachments descendentes do Workspace",
+        ),
+        "Highlight" => (&["Part"], &["target", "root"], "dados/doc_m2.md, Highlight: Adornee = alvo"),
+        "SpecialMesh" => (&["Part"], &[], "dados/doc_m2.md, SpecialMesh: MeshType é malha da BasePart pai"),
+        "Decal" => (&["Part"], &[], "dados/doc_m2.md, Decal: imagem numa face da BasePart pai"),
+        "ColorCorrectionEffect" | "BloomEffect" => (
+            &[],
+            &["camera"],
+            "dados/doc_m2.md, ColorCorrectionEffect e BloomEffect: só funcionam em Workspace.CurrentCamera",
+        ),
+        _ => return None,
+    };
+    Some(Regra { pais, ancoras, fonte })
+}
+
+/// Conserto de pai: o que a classe aceita e a fonte da regra.
+fn conserto_pai(c: &str, r: &Regra) -> String {
+    let mut partes: Vec<String> = Vec::new();
+    if !r.ancoras.is_empty() {
+        partes.push(format!("on {}", r.ancoras.join(", ")));
+    }
+    partes.extend(r.pais.iter().map(|p| format!("in {p}")));
+    format!("{c} vai {}; fonte: {}", partes.join(" ou "), r.fonte)
+}
+
 fn checar_pai(e: &Efeito, o: &Objeto, msgs: &mut Vec<Msg>) {
-    // PointLight só ilumina como filho direto de BasePart ou Attachment (doc PointLight, 2026-12-07);
-    // aqui só o Attachment do Glint conta.
-    match (o.classe.as_str(), &o.pai) {
-        ("Attachment", Pai::Ancora { nome, pos }) => {
+    let c = o.classe.as_str();
+    let Some(r) = regra(c) else {
+        return;
+    };
+    let conserto = conserto_pai(c, &r);
+    match &o.pai {
+        Pai::Ancora { nome, pos } => {
             if !ANCORAS.contains(&nome.as_str()) {
-                let conserto = format!("use uma destas: {}", ANCORAS.join(", "));
-                msgs.push(erro(o.linha, format!("âncora `{nome}` não existe"), Some(conserto)));
+                msgs.push(erro(o.linha, format!("âncora `{nome}` não existe"), Some(conserto.clone())));
+            } else if !r.ancoras.contains(&nome.as_str()) {
+                msgs.push(erro(o.linha, format!("{c} não fica em `{nome}`"), Some(conserto)));
             }
             if let Some(p) = pos {
-                if let Err(err) = valor::ler(&Tipo::Vector3, p) {
+                if !matches!(c, "Attachment" | "Part") {
+                    msgs.push(erro(o.linha, format!("{c} não usa `at (x, y, z)`"), None));
+                } else if let Err(err) = valor::ler(&Tipo::Vector3, p) {
                     msgs.push(erro(o.linha, format!("posição de {}: {err}", o.nome), None));
                 }
             }
         }
-        ("ParticleEmitter" | "PointLight", Pai::Objeto(pai)) => {
-            let declarado = e.objetos.iter().any(|x| x.classe == "Attachment" && x.nome == *pai);
-            if !declarado {
-                let texto = format!("pai de {} tem de ser um Attachment declarado: `{pai}`", o.classe);
-                msgs.push(erro(o.linha, texto, None));
+        Pai::Objeto(pai) => {
+            if r.pais.is_empty() {
+                msgs.push(erro(o.linha, format!("{c} não fica `in` {pai}"), Some(conserto)));
+            } else {
+                let ok = e
+                    .objetos
+                    .iter()
+                    .find(|x| x.nome == *pai)
+                    .is_some_and(|x| r.pais.contains(&x.classe.as_str()));
+                if !ok {
+                    let texto = format!("pai de {c} tem de ser {} declarado: `{pai}`", r.pais.join(" ou "));
+                    msgs.push(erro(o.linha, texto, Some(conserto)));
+                }
             }
         }
-        _ => {}
+    }
+}
+
+/// Props de referência a objeto (tipo `Ref` do banco): a classe que apontam e a fonte.
+fn classe_ref(c: &str, prop: &str) -> Option<(&'static str, &'static str)> {
+    match (c, prop) {
+        ("Beam", "Attachment0" | "Attachment1") => {
+            Some(("Attachment", "dados/doc_m2.md, Beam: Attachment0 e Attachment1 são Attachments"))
+        }
+        ("Trail", "Attachment0" | "Attachment1") => {
+            Some(("Attachment", "dados/doc_m2.md, Trail: as posições vêm dos dois attachments"))
+        }
+        ("Highlight", "Adornee") => Some(("Part", "dados/doc_m2.md, Highlight: Adornee = alvo")),
+        _ => None,
+    }
+}
+
+/// Beam e Trail precisam de Attachment0 e Attachment1 setados.
+fn checar_obrigatorias(o: &Objeto, msgs: &mut Vec<Msg>) {
+    for p in ["Attachment0", "Attachment1"] {
+        let Some((esperada, fonte)) = classe_ref(&o.classe, p) else {
+            continue;
+        };
+        if !o.props.iter().any(|x| x.nome == p) {
+            let conserto = format!("ponha {p} = <{esperada} declarado>; fonte: {fonte}");
+            msgs.push(erro(o.linha, format!("{} {} sem {p}", o.classe, o.nome), Some(conserto)));
+        }
+    }
+}
+
+/// Prop de referência: o texto é o nome de um objeto declarado da classe que ela aponta.
+fn checar_ref(e: &Efeito, c: &str, nome: &str, txt: &str, linha: usize, msgs: &mut Vec<Msg>) {
+    let Some((esperada, fonte)) = classe_ref(c, nome) else {
+        let texto = format!("{c}.{nome} é referência a objeto, e o .glint ainda não aceita essa prop");
+        msgs.push(erro(linha, texto, None));
+        return;
+    };
+    let obj = txt.trim();
+    let conserto = format!("aponte para um {esperada} declarado; fonte: {fonte}");
+    match e.objetos.iter().find(|x| x.nome == obj) {
+        None => msgs.push(erro(linha, format!("`{obj}` não declarado"), Some(conserto))),
+        Some(x) if x.classe != esperada => {
+            let texto = format!("{c}.{nome} tem de ser um {esperada} declarado: `{obj}` é {}", x.classe);
+            msgs.push(erro(linha, texto, Some(conserto)));
+        }
+        Some(_) => {}
+    }
+}
+
+/// Studio mostra 255 Highlight ao mesmo tempo no cliente; os desligados também ocupam vaga.
+fn checar_highlights(e: &Efeito, msgs: &mut Vec<Msg>) {
+    let hs: Vec<&Objeto> = e.objetos.iter().filter(|o| o.classe == "Highlight").collect();
+    if let Some(o) = hs.get(255) {
+        let texto = format!("{} Highlight: mais de 255 (doc Highlight)", hs.len());
+        let conserto = "fonte: dados/doc_m2.md, Highlight: \"Studio only displays 255 simultaneous Highlight instances on the client\"";
+        msgs.push(erro(o.linha, texto, Some(conserto.into())));
     }
 }
 
@@ -152,6 +292,10 @@ fn checar_prop(e: &Efeito, c: &str, nome: &str, txt: &str, linha: usize, msgs: &
     }
     if !info.escrevivel {
         msgs.push(erro(linha, format!("{c}.{nome} não pode ser escrita por script"), None));
+    }
+    if info.tipo == Tipo::Outro("Ref".into()) {
+        checar_ref(e, c, nome, txt, linha, msgs);
+        return None;
     }
     let v = if info.tipo == Tipo::Conteudo && eh_referencia(txt) {
         // `nome` ou `nome.camada` de textura declarada, não um caminho ou rbxassetid.
@@ -377,6 +521,9 @@ fn checar_limite(c: &str, nome: &str, l: &Limite, v: &Valor, linha: usize, msgs:
 
 /// Avisos da doc (2026-12-07) sobre valores que são válidos mas não funcionam direito.
 fn avisos(c: &str, lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
+    if c == "Beam" {
+        return aviso_segmentos(lidos, msgs);
+    }
     if c != "ParticleEmitter" {
         return;
     }
@@ -396,6 +543,27 @@ fn avisos(c: &str, lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
             let texto = "FlipbookFramerate é ignorada em OneShot; a velocidade vem do Lifetime";
             msgs.push(aviso(f.linha, texto));
         }
+    }
+}
+
+/// Beam precisa de n-1 segmentos, com n = pontos de Color ou Transparency (doc Beam, 2026-12-07).
+fn aviso_segmentos(lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
+    let lido = |nome: &str| lidos.iter().find(|(p, _)| p.nome == nome);
+    let Some((p, Valor::Num(seg))) = lido("Segments") else {
+        return;
+    };
+    let pontos = |nome: &str| match lido(nome) {
+        Some((_, Valor::SeqCor(pt))) => pt.len(),
+        Some((_, Valor::SeqNum(pt))) => pt.len(),
+        _ => 0,
+    };
+    let n = pontos("Color").max(pontos("Transparency"));
+    if n >= 2 && *seg < (n - 1) as f64 {
+        let texto = format!(
+            "Beam.Segments = {seg} < {} (pontos de Color/Transparency - 1); doc Beam: precisa de n-1 segmentos",
+            n - 1
+        );
+        msgs.push(aviso(p.linha, &texto));
     }
 }
 
@@ -761,7 +929,7 @@ mod testes {
     fn point_light_so_com_attachment() {
         assert!(checar(&com_corpo("PointLight f in a { Brightness = 1 }")).is_empty());
         let m = checar(&com_corpo("layer c: ParticleEmitter in a { Rate = 0 }\nPointLight f in c"));
-        assert!(tem(&m, Nivel::Erro, 4, "pai de PointLight tem de ser um Attachment declarado: `c`"));
+        assert!(tem(&m, Nivel::Erro, 4, "pai de PointLight tem de ser Attachment ou Part declarado: `c`"));
     }
 
     #[test]
@@ -841,5 +1009,131 @@ mod testes {
         let m = checar(&com_corpo("PointLight f in a\nper hit {\n  timeline {\n    0 emit f 0\n  }\n}"));
         assert!(tem(&m, Nivel::Erro, 6, "emit só vale para ParticleEmitter"));
         assert!(tem(&m, Nivel::Erro, 6, "emit precisa de n >= 1 (veio 0)"));
+    }
+
+    const MARCO2: &str = include_str!("../exemplos/marco2.glint");
+
+    /// Beam `b` na linha 3, em cima do Attachment `a` (linha 2), com `props` extras.
+    fn com_beam(props: &str) -> Vec<Msg> {
+        checar(&format!("effect x\nAttachment a on root\nBeam b in a {{ Attachment0 = a, Attachment1 = a, {props} }}"))
+    }
+
+    /// Trail `t` na linha 3, em cima do Attachment `a` (linha 2), com `props` extras.
+    fn com_trail(props: &str) -> Vec<Msg> {
+        checar(&format!("effect x\nAttachment a on root\nTrail t in a {{ Attachment0 = a, Attachment1 = a, {props} }}"))
+    }
+
+    #[test]
+    fn marco2_sem_nada() {
+        assert!(checar(MARCO2).is_empty(), "{:?}", checar(MARCO2));
+    }
+
+    #[test]
+    fn classes_do_marco_2_nos_pais_certos() {
+        let fonte = "effect x\nAttachment a on root\nPart p on root\nParticleEmitter e in a\nPointLight l in p\n\
+            Beam b in a { Attachment0 = a, Attachment1 = a }\nTrail t in p { Attachment0 = a, Attachment1 = a }\n\
+            Highlight h on target\nSpecialMesh m in p\nDecal d in p\n\
+            ColorCorrectionEffect c on camera\nBloomEffect g on camera";
+        let m = checar(fonte);
+        assert!(m.is_empty(), "{m:?}");
+    }
+
+    #[test]
+    fn pai_de_cada_classe_do_marco_2() {
+        assert!(checar("effect x\nPart p in a").iter().any(|m| m.linha == 2 && m.texto == "Part não fica `in` a"));
+        let m = checar("effect x\nPart p in a");
+        assert!(conserto_em(&m, 2, "não fica").unwrap().contains("on root"));
+        let m = checar("effect x\nAttachment a on camera");
+        assert!(tem(&m, Nivel::Erro, 2, "Attachment não fica em `camera`"));
+        assert!(checar("effect x\nPart p on root\nAttachment a in p").is_empty());
+        assert!(checar("effect x\nHighlight h on root").is_empty());
+        let m = checar("effect x\nHighlight h on camera");
+        assert!(tem(&m, Nivel::Erro, 2, "Highlight não fica em `camera`"));
+        let m = checar("effect x\nBloomEffect g on root");
+        assert!(tem(&m, Nivel::Erro, 2, "BloomEffect não fica em `root`"));
+        assert!(conserto_em(&m, 2, "não fica").unwrap().contains("on camera"));
+        let m = checar("effect x\nColorCorrectionEffect c in a");
+        assert!(tem(&m, Nivel::Erro, 2, "ColorCorrectionEffect não fica `in` a"));
+        let m = checar("effect x\nAttachment a on root\nSpecialMesh m in a");
+        assert!(tem(&m, Nivel::Erro, 3, "pai de SpecialMesh tem de ser Part declarado: `a`"));
+        assert!(conserto_em(&m, 3, "pai de").unwrap().contains("in Part"));
+        let m = checar("effect x\nBeam b on root");
+        assert!(tem(&m, Nivel::Erro, 2, "Beam não fica em `root`"));
+        let m = checar("effect x\nHighlight h on root at (0, 1, 0)");
+        assert!(tem(&m, Nivel::Erro, 2, "Highlight não usa `at (x, y, z)`"));
+    }
+
+    #[test]
+    fn beam_e_trail_precisam_de_attachment0_e_1() {
+        let m = checar("effect x\nAttachment a on root\nBeam b in a { Attachment0 = a }");
+        assert!(tem(&m, Nivel::Erro, 3, "Beam b sem Attachment1"));
+        assert!(conserto_em(&m, 3, "sem Attachment1").unwrap().contains("dados/doc_m2.md"));
+        let m = checar("effect x\nAttachment a on root\nTrail t in a");
+        assert!(tem(&m, Nivel::Erro, 3, "Trail t sem Attachment0"));
+        assert!(tem(&m, Nivel::Erro, 3, "Trail t sem Attachment1"));
+    }
+
+    #[test]
+    fn attachment_de_beam_e_adornee_apontam_para_classe_certa() {
+        let base = "effect x\nAttachment a on root\nPart p on root\n";
+        let m = checar(&format!("{base}Beam b in a {{ Attachment0 = a, Attachment1 = p }}"));
+        assert!(tem(&m, Nivel::Erro, 4, "Beam.Attachment1 tem de ser um Attachment declarado: `p` é Part"));
+        let m = checar("effect x\nAttachment a on root\nBeam b in a { Attachment0 = a, Attachment1 = nada }");
+        assert!(tem(&m, Nivel::Erro, 3, "`nada` não declarado"));
+        assert!(checar(&format!("{base}Highlight h on target {{ Adornee = p }}")).is_empty());
+        let m = checar(&format!("{base}Highlight h on target {{ Adornee = a }}"));
+        assert!(tem(&m, Nivel::Erro, 4, "Highlight.Adornee tem de ser um Part declarado: `a` é Attachment"));
+    }
+
+    #[test]
+    fn limites_do_marco_2_com_fonte() {
+        let m = com_beam("LightInfluence = 2");
+        assert!(tem(&m, Nivel::Erro, 3, "Beam.LightInfluence = 2 fora de [0, 1]"));
+        assert!(conserto_em(&m, 3, "fora de").unwrap().contains("dados/doc_m2.md"));
+        assert!(tem(&com_beam("Brightness = 10001"), Nivel::Erro, 3, "Beam.Brightness = 10001 fora de [0, 10000]"));
+        assert!(tem(&com_trail("Lifetime = 0.005"), Nivel::Erro, 3, "Trail.Lifetime = 0.005 fora de [0.01, 20]"));
+        assert!(tem(&com_trail("Lifetime = 25"), Nivel::Erro, 3, "Trail.Lifetime = 25 fora de [0.01, 20]"));
+        assert!(tem(&com_trail("WidthScale = [0:1, 1:2]"), Nivel::Erro, 3, "Trail.WidthScale = 2 fora de [0, 1]"));
+        let m = checar("effect x\nHighlight h on target { FillTransparency = 1.5 }");
+        assert!(tem(&m, Nivel::Erro, 2, "Highlight.FillTransparency = 1.5 fora de [0, 1]"));
+        let m = checar("effect x\nBloomEffect g on camera { Threshold = 2 }");
+        assert!(tem(&m, Nivel::Erro, 2, "BloomEffect.Threshold = 2 fora de [0, 1]"));
+        let m = checar("effect x\nAttachment a on root\nPart p on root\nDecal d in p { Transparency = 2 }");
+        assert!(tem(&m, Nivel::Erro, 4, "Decal.Transparency = 2 fora de [0, 1]"));
+    }
+
+    #[test]
+    fn beam_segmentos_menor_que_pontos_menos_um_avisa() {
+        let cores = "Color = [0:#FFFFFF, 0.5:#FFFFFF, 1:#FFFFFF]";
+        let m = com_beam(&format!("Segments = 1, {cores}"));
+        assert!(tem(&m, Nivel::Aviso, 3, "Beam.Segments = 1 < 2"));
+        assert!(com_beam(&format!("Segments = 2, {cores}")).is_empty());
+    }
+
+    #[test]
+    fn mais_de_255_highlight_erra() {
+        let fonte = |n: usize| {
+            let hs: String = (1..=n).map(|i| format!("Highlight h{i} on target\n")).collect();
+            format!("effect x\n{hs}")
+        };
+        assert!(checar(&fonte(255)).is_empty());
+        let m = checar(&fonte(256));
+        assert!(tem(&m, Nivel::Erro, 257, "256 Highlight: mais de 255"));
+    }
+
+    #[test]
+    fn set_enabled_em_qualquer_classe() {
+        let base = "effect x\nAttachment a on root\nBeam b in a { Attachment0 = a, Attachment1 = a }\nHighlight h on target\nper hit {\n  timeline {\n";
+        assert!(checar(&format!("{base}    0 set b.Enabled = false, set h.Enabled = false\n  }}\n}}")).is_empty());
+        let m = checar(&format!("{base}    0 set b.Enabled = 2\n  }}\n}}"));
+        assert!(tem(&m, Nivel::Erro, 7, "Beam.Enabled: esperado true ou false"));
+        let m = checar(&format!("{base}    0 set a.Enabled = false\n  }}\n}}"));
+        assert!(tem(&m, Nivel::Erro, 7, "Attachment.Enabled não existe"));
+    }
+
+    #[test]
+    fn escopo_diz_marco_2() {
+        let m = checar("effect x\nFire f in a");
+        assert!(tem(&m, Nivel::Erro, 2, "(marco 2: ParticleEmitter, Attachment, PointLight, Beam"));
     }
 }

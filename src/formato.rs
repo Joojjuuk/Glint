@@ -134,25 +134,6 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
                 erros.push(ErroSintaxe { linha: no, msg: "falta o nome em `effect <nome>`".into() });
             }
             None
-        } else if pal == "Attachment" {
-            match ler_attachment(cab) {
-                Some((nome, ancora, pos)) => Some(Objeto {
-                    linha: no,
-                    classe: "Attachment".into(),
-                    nome,
-                    papel: None,
-                    pai: Pai::Ancora { nome: ancora, pos },
-                    props: Vec::new(),
-                    variante_de: None,
-                }),
-                None => {
-                    erros.push(ErroSintaxe {
-                        linha: no,
-                        msg: "esperado `Attachment <nome> on <ancora> [at (x, y, z)]`".into(),
-                    });
-                    None
-                }
-            }
         } else if pal == "layer" {
             match ler_layer(cab) {
                 Some(Layer::Nova(papel, classe, pai)) => Some(Objeto {
@@ -222,20 +203,21 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
             }
             None
         } else if eh_classe(pal) {
-            match cab.split_whitespace().collect::<Vec<_>>().as_slice() {
-                [classe, nome, "in", pai] => Some(Objeto {
+            match ler_cabecalho_objeto(cab) {
+                Some((classe, nome, pai)) => Some(Objeto {
                     linha: no,
-                    classe: classe.to_string(),
-                    nome: nome.to_string(),
+                    classe,
+                    nome,
                     papel: None,
-                    pai: Pai::Objeto(pai.to_string()),
+                    pai,
                     props: Vec::new(),
                     variante_de: None,
                 }),
-                _ => {
+                None => {
                     erros.push(ErroSintaxe {
                         linha: no,
-                        msg: "esperado `<Classe> <nome> in <pai>`".into(),
+                        msg: "esperado `<Classe> <nome> in <pai>` ou `<Classe> <nome> on <ancora> [at (x, y, z)]`"
+                            .into(),
                     });
                     None
                 }
@@ -520,7 +502,9 @@ fn eh_classe(s: &str) -> bool {
     s.chars().next().map_or(false, |c| c.is_uppercase())
 }
 
-fn ler_attachment(cab: &str) -> Option<(String, String, Option<String>)> {
+/// `<Classe> <nome> in <pai>` ou `<Classe> <nome> on <ancora> [at (x, y, z)]`.
+/// Só a forma `on` aceita `at`; quem decide se a classe pode ficar ali é o check.
+fn ler_cabecalho_objeto(cab: &str) -> Option<(String, String, Pai)> {
     let (resto, pos) = match cab.find(" at (") {
         Some(p) => {
             let ini = p + 4;
@@ -530,7 +514,14 @@ fn ler_attachment(cab: &str) -> Option<(String, String, Option<String>)> {
         None => (cab.to_string(), None),
     };
     match resto.split_whitespace().collect::<Vec<_>>().as_slice() {
-        ["Attachment", nome, "on", ancora] => Some((nome.to_string(), ancora.to_string(), pos)),
+        [classe, nome, "in", pai] if pos.is_none() => {
+            Some((classe.to_string(), nome.to_string(), Pai::Objeto(pai.to_string())))
+        }
+        [classe, nome, "on", ancora] => Some((
+            classe.to_string(),
+            nome.to_string(),
+            Pai::Ancora { nome: ancora.to_string(), pos },
+        )),
         _ => None,
     }
 }
@@ -917,5 +908,34 @@ mod testes {
         let erros = ler("effect x\nfoo anime\nP y in a {\n  A 1\n}\nP y in a").unwrap_err();
         assert!(erros.len() >= 3);
         assert!(erros.windows(2).all(|w| w[0].linha <= w[1].linha));
+    }
+
+    #[test]
+    fn part_on_camera_com_posicao() {
+        let e = ler("effect x\nPart p on camera at (0, 1, 0) { Size = (1, 1, 1) }").unwrap();
+        let p = objeto(&e, "p");
+        assert_eq!(p.classe, "Part");
+        assert_eq!(p.pai, Pai::Ancora { nome: "camera".into(), pos: Some("(0, 1, 0)".into()) });
+        assert_eq!(prop(p, "Size").valor, "(1, 1, 1)");
+    }
+
+    #[test]
+    fn on_vale_para_qualquer_classe() {
+        let e = ler("effect x\nHighlight h on target { FillTransparency = 0.5 }").unwrap();
+        let h = objeto(&e, "h");
+        assert_eq!(h.classe, "Highlight");
+        assert_eq!(h.pai, Pai::Ancora { nome: "target".into(), pos: None });
+    }
+
+    #[test]
+    fn attachment_in_part() {
+        let e = ler("effect x\nPart p on root\nAttachment a in p").unwrap();
+        assert_eq!(objeto(&e, "a").pai, Pai::Objeto("p".into()));
+    }
+
+    #[test]
+    fn at_so_com_on() {
+        let erros = ler("effect x\nBeam b in a at (0, 1, 0)").unwrap_err();
+        assert!(erros.iter().any(|e| e.linha == 2 && e.msg.contains("esperado `<Classe> <nome> in <pai>`")));
     }
 }
