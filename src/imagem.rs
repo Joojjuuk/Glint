@@ -25,6 +25,37 @@ pub fn de_alfa(w: u32, h: u32, alfa: &[f32]) -> Imagem {
     img
 }
 
+/// Redimensiona por vizinho mais próximo (amostra o centro de cada pixel de destino).
+pub fn redimensionar(img: &Imagem, w: u32, h: u32) -> Imagem {
+    let mut out = nova(w, h);
+    for y in 0..h {
+        let sy = (2 * y as u64 + 1) * img.h as u64 / (2 * h as u64);
+        for x in 0..w {
+            let sx = (2 * x as u64 + 1) * img.w as u64 / (2 * w as u64);
+            out.por(x, y, img.px(sx as u32, sy as u32));
+        }
+    }
+    out
+}
+
+/// Recupera cor e alfa de um quadro desenhado sobre preto (`preto`) e sobre branco (`branco`),
+/// de mesmo tamanho. Alfa = 1 - média de (B - P) nos canais; cor = P / alfa (0 se alfa <= 0.004).
+pub fn de_preto_branco(preto: &Imagem, branco: &Imagem) -> Imagem {
+    let mut img = nova(preto.w, preto.h);
+    let pares = preto.rgba.chunks_exact(4).zip(branco.rgba.chunks_exact(4));
+    for (i, (p, b)) in pares.enumerate() {
+        let diferenca: f32 = (0..3).map(|c| (b[c] as f32 - p[c] as f32) / 255.0).sum::<f32>() / 3.0;
+        let alfa = (1.0 - diferenca).clamp(0.0, 1.0);
+        let mut out = [0, 0, 0, (alfa * 255.0).round() as u8];
+        for c in 0..3 {
+            let cor = if alfa > 0.004 { (p[c] as f32 / 255.0 / alfa).min(1.0) } else { 0.0 };
+            out[c] = (cor * 255.0).round() as u8;
+        }
+        img.rgba[i * 4..i * 4 + 4].copy_from_slice(&out);
+    }
+    img
+}
+
 impl Imagem {
     fn indice(&self, x: u32, y: u32) -> usize {
         ((y as usize) * (self.w as usize) + (x as usize)) * 4

@@ -28,6 +28,7 @@ const USO: &str = "uso: glint check <arquivo>
      glint run <efeito.glint> [--saida <pasta>] [--dur <s>] [--trilha <t.csv>] [--ref <nome>]
      glint tex <arquivo.glint> [--saida <pasta>]
      glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]
+     glint tex importar <saida.png> --grid <c>x<l> (<quadro.png>... | --preto <p1.png>... --branco <b1.png>...)
      glint assets ligar <arquivo.glint> <textura[.camada]> <id>
      glint ref add <nome> <video> [--trecho a-b]
      glint ref list
@@ -76,6 +77,7 @@ fn main() {
         ["spec", "--topic", "criacao"] => criacao::spec(),
         ["criacao", resto @ ..] => criacao::executar(resto),
         ["tex", "validar", resto @ ..] => validar_png(resto),
+        ["tex", "importar", resto @ ..] => importar_tex(resto),
         ["tex", resto @ ..] => gerar_tex(resto),
         ["assets", "ligar", resto @ ..] => ligar_asset(resto),
         ["ref", resto @ ..] => ref_cmd(resto),
@@ -499,6 +501,86 @@ fn validar_png(args: &[&str]) -> i32 {
     let mudanca = validar::mudanca_forma(&img, colunas, linhas);
     println!("folha: {arquivo} · mudança de forma {mudanca:.2}");
     if erro { 1 } else { 0 }
+}
+
+/// `glint tex importar <saida.png> --grid <c>x<l> (<quadro.png>... | --preto <p.png>... --branco <b.png>...)`:
+/// monta a folha em ordem de linha e roda `glint tex validar` nela.
+/// 0 = sem Erro, 1 = há Erro na folha, 2 = uso errado ou PNG ilegível.
+fn importar_tex(args: &[&str]) -> i32 {
+    let [saida, "--grid", grade, resto @ ..] = args else {
+        eprint!("{USO}");
+        return 2;
+    };
+    let Some((colunas, linhas)) = grade_de(grade) else {
+        eprint!("{USO}");
+        return 2;
+    };
+    let (simples, pretos, brancos): (&[&str], &[&str], &[&str]) = match resto {
+        ["--preto", resto @ ..] => match resto.iter().position(|a| *a == "--branco") {
+            Some(i) if i > 0 && i + 1 < resto.len() => (&[], &resto[..i], &resto[i + 1..]),
+            _ => {
+                eprint!("{USO}");
+                return 2;
+            }
+        },
+        [_, ..] if resto.iter().all(|a| !a.starts_with("--")) => (resto, &[], &[]),
+        _ => {
+            eprint!("{USO}");
+            return 2;
+        }
+    };
+    let quadros = match montar_quadros(simples, pretos, brancos) {
+        Ok(q) => q,
+        Err(e) => {
+            eprintln!("glint: {e}");
+            return 2;
+        }
+    };
+    let n = colunas as usize * linhas as usize;
+    if quadros.len() > n {
+        eprintln!("glint: {} quadros não cabem na grade {grade} ({n} células)", quadros.len());
+        return 2;
+    }
+    if quadros.len() < n {
+        println!("AVISO  {} quadros para {n} células: as {} restantes ficam vazias", quadros.len(), n - quadros.len());
+    }
+    let (fw, fh) = (quadros[0].w, quadros[0].h);
+    let mut folha = imagem::nova(colunas * fw, linhas * fh);
+    for (k, q) in quadros.iter().enumerate() {
+        let (ox, oy) = ((k as u32 % colunas) * fw, (k as u32 / colunas) * fh);
+        for y in 0..q.h {
+            for x in 0..q.w {
+                folha.por(ox + x, oy + y, q.px(x, y));
+            }
+        }
+    }
+    if let Err(e) = imagem::salvar_png(&folha, Path::new(*saida)) {
+        eprintln!("glint: {e}");
+        return 2;
+    }
+    validar_png(&[*saida, "--grid", *grade])
+}
+
+/// Lê os quadros de um modo. Simples: todos no tamanho do primeiro. Preto/branco: converte os pares.
+fn montar_quadros(simples: &[&str], pretos: &[&str], brancos: &[&str]) -> Result<Vec<imagem::Imagem>, String> {
+    if pretos.is_empty() {
+        let quadros = carregar(simples)?;
+        let (fw, fh) = (quadros[0].w, quadros[0].h);
+        return Ok(quadros.iter().map(|q| imagem::redimensionar(q, fw, fh)).collect());
+    }
+    if pretos.len() != brancos.len() {
+        return Err(format!("{} quadros pretos e {} brancos: as listas precisam ter o mesmo número", pretos.len(), brancos.len()));
+    }
+    let (ps, bs) = (carregar(pretos)?, carregar(brancos)?);
+    let (w, h) = (ps[0].w, ps[0].h);
+    if let Some(q) = ps.iter().chain(bs.iter()).find(|q| (q.w, q.h) != (w, h)) {
+        return Err(format!("quadro de {}x{} junto de {w}x{h}: preto e branco precisam ter o mesmo tamanho", q.w, q.h));
+    }
+    Ok(ps.iter().zip(&bs).map(|(p, b)| imagem::de_preto_branco(p, b)).collect())
+}
+
+fn carregar(caminhos: &[&str]) -> Result<Vec<imagem::Imagem>, String> {
+    caminhos.iter().map(|c| imagem::abrir_png(Path::new(c))).collect()
 }
 
 /// `glint assets ligar <efeito.glint> <textura[.camada]> <id>`: grava o id em `assets.txt` ao lado do .glint.

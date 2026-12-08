@@ -451,3 +451,151 @@ fn criacao_pasta_inexistente_sai_1() {
     let e = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(e.contains("Criação desligada ou não encontrada"), "{e}");
 }
+
+fn gravar_rgba(caminho: &Path, w: u32, h: u32, rgba: &[u8]) {
+    let arq = std::fs::File::create(caminho).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(arq), w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(rgba).unwrap();
+}
+
+fn ler_rgba(caminho: &Path) -> (usize, usize, Vec<u8>) {
+    let arq = std::io::BufReader::new(std::fs::File::open(caminho).unwrap());
+    let mut leitor = png::Decoder::new(arq).read_info().unwrap();
+    let mut buf = vec![0; leitor.output_buffer_size().unwrap()];
+    let info = leitor.next_frame(&mut buf).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    (info.width as usize, info.height as usize, buf)
+}
+
+/// Quadro quadrado: cinza `g` dentro de uma margem de 4 px, transparente fora.
+fn quadro_cinza(lado: u32, g: u8) -> Vec<u8> {
+    let mut v = Vec::new();
+    for y in 0..lado {
+        for x in 0..lado {
+            let dentro = (4..lado - 4).contains(&x) && (4..lado - 4).contains(&y);
+            v.extend(if dentro { [g, g, g, 255] } else { [0, 0, 0, 0] });
+        }
+    }
+    v
+}
+
+/// Quadro 32x32 com forma própria (quadrado, disco, cruz, triângulo), cinza `g`. Formas
+/// diferentes para a folha passar na checagem de mudança de forma. As formas são simétricas
+/// em torno do centro (15,5), com margem de 4 px nas quatro bordas.
+fn quadro_forma(k: usize, g: u8) -> Vec<u8> {
+    let dentro = |x: i32, y: i32| {
+        // Coordenadas dobradas: o centro do quadro fica em 0 e o passo é 2 px.
+        let (dx, dy) = (2 * x - 31, 2 * y - 31);
+        match k {
+            0 => (4..28).contains(&x) && (4..28).contains(&y),
+            1 => dx * dx + dy * dy <= 529,
+            2 => (dx.abs() <= 8 && (4..28).contains(&y)) || (dy.abs() <= 8 && (4..28).contains(&x)),
+            _ => (4..28).contains(&y) && dx.abs() <= y - 3,
+        }
+    };
+    let mut v = Vec::new();
+    for y in 0..32 {
+        for x in 0..32 {
+            v.extend(if dentro(x, y) { [g, g, g, 255] } else { [0, 0, 0, 0] });
+        }
+    }
+    v
+}
+
+#[test]
+fn tex_importar_grade_2x2_em_ordem_de_linha() {
+    let dir = pasta_temp("tex-importar-grade");
+    let mut nomes = Vec::new();
+    for k in 0..4usize {
+        let p = dir.join(format!("q{k}.png"));
+        gravar_rgba(&p, 32, 32, &quadro_forma(k, 40 + 50 * k as u8));
+        nomes.push(texto(&p).to_string());
+    }
+    let saida = dir.join("folha.png");
+    let mut args = vec!["tex", "importar", texto(&saida), "--grid", "2x2"];
+    args.extend(nomes.iter().map(String::as_str));
+    let o = glint(&args);
+    assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+
+    let (w, h, rgba) = ler_rgba(&saida);
+    assert_eq!((w, h), (64, 64));
+    let pixel = |x: usize, y: usize| {
+        let i = (y * w + x) * 4;
+        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+    };
+    for k in 0..4usize {
+        let (ox, oy) = ((k % 2) * 32, (k / 2) * 32);
+        let g = 40 + 50 * k as u8;
+        assert_eq!(pixel(ox + 16, oy + 16), [g, g, g, 255], "quadro {}", k + 1);
+        assert_eq!(pixel(ox, oy)[3], 0, "canto do quadro {} deveria ser transparente", k + 1);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tex_importar_preto_branco_recupera_alfa_e_cor() {
+    let dir = pasta_temp("tex-importar-pb");
+    let preto = dir.join("p.png");
+    let branco = dir.join("b.png");
+    // Pixel vermelho com alfa 0.5: sobre preto (0.5,0,0), sobre branco (1,0.5,0.5).
+    gravar_rgba(&preto, 1, 1, &[128, 0, 0, 255]);
+    gravar_rgba(&branco, 1, 1, &[255, 128, 128, 255]);
+    let saida = dir.join("folha.png");
+    let o = glint(&[
+        "tex", "importar", texto(&saida), "--grid", "1x1", "--preto", texto(&preto), "--branco", texto(&branco),
+    ]);
+    // Um pixel vermelho visível dispara a regra de moderação do validador (Erro): a folha sai
+    // com código 1 mesmo com alfa e cor certos. Por isso a asserção é 1, e não 0.
+    assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(stdout(&o).contains("moderar"), "{}", stdout(&o));
+
+    let (_, _, rgba) = ler_rgba(&saida);
+    let alfa = rgba[3] as f32 / 255.0;
+    assert!((alfa - 0.5).abs() <= 0.01, "alfa {alfa}");
+    for (c, esperado) in [(0, 1.0f32), (1, 0.0), (2, 0.0)] {
+        let cor = rgba[c] as f32 / 255.0;
+        assert!((cor - esperado).abs() <= 0.02, "canal {c}: {cor}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tex_importar_folha_com_erro_sai_1() {
+    let dir = pasta_temp("tex-importar-erro");
+    let mut nomes = Vec::new();
+    for k in 0..4 {
+        let p = dir.join(format!("q{k}.png"));
+        // Quatro quadros de mesma forma: a folha gravada tem Erro (não muda de forma).
+        gravar_rgba(&p, 32, 32, &quadro_cinza(32, 100));
+        nomes.push(texto(&p).to_string());
+    }
+    let saida = dir.join("folha.png");
+    let mut args = vec!["tex", "importar", texto(&saida), "--grid", "2x2"];
+    args.extend(nomes.iter().map(String::as_str));
+    let o = glint(&args);
+    assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(stdout(&o).contains("não de forma"), "{}", stdout(&o));
+    assert!(saida.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tex_importar_quadros_a_mais_sai_2() {
+    let dir = pasta_temp("tex-importar-excesso");
+    let mut nomes = Vec::new();
+    for k in 0..5u8 {
+        let p = dir.join(format!("q{k}.png"));
+        gravar_rgba(&p, 32, 32, &quadro_cinza(32, 100));
+        nomes.push(texto(&p).to_string());
+    }
+    let saida = dir.join("folha.png");
+    let mut args = vec!["tex", "importar", texto(&saida), "--grid", "2x2"];
+    args.extend(nomes.iter().map(String::as_str));
+    let o = glint(&args);
+    assert_eq!(codigo(&o), 2, "{}", stdout(&o));
+    assert!(!String::from_utf8_lossy(&o.stderr).is_empty());
+    assert!(!saida.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
