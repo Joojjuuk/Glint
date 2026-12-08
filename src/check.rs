@@ -131,6 +131,7 @@ fn checar_props(e: &Efeito, o: &Objeto, msgs: &mut Vec<Msg>) {
         }
     }
     avisos(c, &lidos, msgs);
+    avisos_estilo(e, o, &lidos, msgs);
 }
 
 /// Confere uma prop de `c` com o texto `txt`: existe, não é obsoleta, é escrevível,
@@ -398,6 +399,32 @@ fn avisos(c: &str, lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
     }
 }
 
+/// Avisos do estilo do efeito (PLANO §5, Camada 3): anime pede troca seca de quadro,
+/// realista pede quadros misturados (criacao/estilos/*.md). Nunca viram erro.
+fn avisos_estilo(e: &Efeito, o: &Objeto, lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
+    if o.classe != "ParticleEmitter" {
+        return;
+    }
+    let lido = |nome: &str| lidos.iter().find(|(p, _)| p.nome == nome);
+    match e.estilo.as_ref().map(|(nome, _)| nome.as_str()) {
+        Some("anime") => {
+            if let Some((p, Valor::Bool(true))) = lido("FlipbookBlendFrames") {
+                let texto = "estilo anime: FlipbookBlendFrames = true mistura os quadros (anime pede troca seca)";
+                msgs.push(aviso(p.linha, texto));
+            }
+        }
+        Some("realista") => {
+            let com_flipbook = matches!(lido("FlipbookLayout"), Some((_, Valor::Enum(l))) if l != "None");
+            let mistura = matches!(lido("FlipbookBlendFrames"), Some((_, Valor::Bool(true))));
+            if com_flipbook && !mistura {
+                let texto = "estilo realista: flipbook sem FlipbookBlendFrames = true (realista pede quadros misturados)";
+                msgs.push(aviso(o.linha, texto));
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Candidato de menor distância de edição (o primeiro, em caso de empate).
 fn mais_parecida<'a>(alvo: &str, cands: impl Iterator<Item = &'a str>) -> Option<(&'a str, usize)> {
     cands.map(|c| (c, distancia(alvo, c))).min_by_key(|(_, d)| *d)
@@ -622,6 +649,36 @@ mod testes {
         let m = com_props("FlipbookMode = OneShot, FlipbookFramerate = 20");
         assert!(tem(&m, Nivel::Aviso, 3, "FlipbookFramerate é ignorada em OneShot"));
         assert!(com_props("FlipbookFramerate = 20").is_empty());
+    }
+
+    /// Efeito com `style estilo` numa linha 2, âncora na 3 e um ParticleEmitter `c` na 4 com `props`.
+    fn com_estilo(estilo: &str, props: &str) -> Vec<Msg> {
+        checar(&format!("effect x\n  style {estilo}\nAttachment a on root\nlayer c: ParticleEmitter in a {{ {props} }}"))
+    }
+
+    #[test]
+    fn aviso_estilo_anime_com_blend_na_linha_da_prop() {
+        let m = com_estilo("anime", "FlipbookBlendFrames = true");
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!(tem(&m, Nivel::Aviso, 4, "estilo anime: FlipbookBlendFrames = true mistura os quadros"));
+        assert!(com_estilo("anime", "FlipbookBlendFrames = false").is_empty());
+    }
+
+    #[test]
+    fn aviso_estilo_realista_flipbook_sem_blend_na_linha_do_objeto() {
+        let m = com_estilo("realista", "FlipbookLayout = Grid4x4");
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!(tem(&m, Nivel::Aviso, 4, "estilo realista: flipbook sem FlipbookBlendFrames = true"));
+        assert!(com_estilo("realista", "FlipbookLayout = Grid4x4, FlipbookBlendFrames = true").is_empty());
+        assert!(com_estilo("realista", "FlipbookLayout = None").is_empty());
+        assert!(com_estilo("realista", "Rate = 5").is_empty());
+    }
+
+    #[test]
+    fn estilo_so_avisa_no_proprio_estilo() {
+        assert!(com_props("FlipbookBlendFrames = true").is_empty());
+        assert!(com_estilo("livre", "FlipbookBlendFrames = true").is_empty());
+        assert!(com_estilo("livre", "FlipbookLayout = Grid4x4").is_empty());
     }
 
     #[test]

@@ -161,9 +161,10 @@ fn distancia(f: &Chamada, v: f64, x: f64, y: f64) -> f64 {
             let pontas = ler(f, v, "points", 5.0);
             let (r_out, r_in) = (ler(f, v, "r_out", 0.4), ler(f, v, "r_in", 0.15));
             let rot = ler(f, v, "rot", 90.0);
+            let sharp = ler(f, v, "sharp", 1.0);
             let a = 360.0 / pontas;
             let phi = (theta - rot).rem_euclid(a) / a;
-            let raio = r_in + (r_out - r_in) * (1.0 - 2.0 * phi).abs();
+            let raio = r_in + (r_out - r_in) * (1.0 - 2.0 * phi).abs().powf(sharp);
             rho - raio
         }
         "spark" => {
@@ -272,7 +273,7 @@ fn params(nome: &str) -> Option<&'static [&'static str]> {
     Some(match nome {
         "arc" => &["r", "sweep", "width", "taper", "start"],
         "ring" => &["r", "width"],
-        "star" => &["points", "r_out", "r_in", "rot"],
+        "star" => &["points", "r_out", "r_in", "rot", "sharp"],
         "spark" => &["len", "width", "angle"],
         "rip" => &["amount", "scale", "seed"],
         "holes" => &["from", "amount", "scale", "seed"],
@@ -367,6 +368,23 @@ tex corte 256 grid 2x2 style anime
         assert!(alfa_em(&a, 64, 0.0, 0.38) > 0.5);
         let (x, y) = (0.3 * 126f64.to_radians().cos(), 0.3 * 126f64.to_radians().sin());
         assert_eq!(alfa_em(&a, 64, x, y), 0.0);
+    }
+
+    #[test]
+    fn star_sharp_1_e_o_padrao_e_sharp_3_afina_a_ponta() {
+        let (padrao, s1, s3) = (
+            tex("tex a 64 grid 1x1\nshape x = star()\nout c = x\n"),
+            tex("tex a 64 grid 1x1\nshape x = star(sharp = 1)\nout c = x\n"),
+            tex("tex a 64 grid 1x1\nshape x = star(sharp = 3)\nout c = x\n"),
+        );
+        assert_eq!(quadro_alfa(&padrao, "x", 0.0, 64), quadro_alfa(&s1, "x", 0.0, 64));
+        // Ponto a 1/4 do caminho da ponta (90°) ao vale (126°): theta = 108°, phi = 0.25.
+        // Raio do contorno: sharp 1 -> 0.275; sharp 3 -> 0.15 + 0.25 * 0.5^3 = 0.18125.
+        let (x, y) = (0.25 * 108f64.to_radians().cos(), 0.25 * 108f64.to_radians().sin());
+        assert!(alfa_em(&quadro_alfa(&s1, "x", 0.0, 64), 64, x, y) > 0.99);
+        assert_eq!(alfa_em(&quadro_alfa(&s3, "x", 0.0, 64), 64, x, y), 0.0);
+        // A ponta continua alcançando perto de r_out com sharp 3 (0.33 < raio ~0.37 na ponta).
+        assert!(alfa_em(&quadro_alfa(&s3, "x", 0.0, 64), 64, 0.0, 0.33) > 0.99);
     }
 
     #[test]
