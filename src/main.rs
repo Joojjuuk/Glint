@@ -1,5 +1,6 @@
 mod assets;
 mod check;
+mod criacao;
 mod desenho;
 mod esquema;
 mod exportar;
@@ -18,12 +19,16 @@ use std::path::{Path, PathBuf};
 use esquema::Tipo;
 
 const USO: &str = "uso: glint check <arquivo>
-     glint spec [--topic particle]
+     glint spec [--topic particle|criacao]
      glint run <efeito.glint> [--saida <pasta>] [--dur <s>]
      glint tex <arquivo.glint> [--saida <pasta>]
      glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]
      glint assets ligar <arquivo.glint> <textura[.camada]> <id>
      glint export <efeito.glint> --luau <saida.luau>
+     glint criacao receita <tipo> [--style <estilo>]
+     glint criacao principio <id>
+     glint criacao estilo <nome>
+  (a pasta da Criação é GLINT_CRIACAO, se definida, senão criacao/)
 ";
 
 /// Texturas prontas por chave: `nome` (primeiro out ou o PNG), `nome.out` ou o `nome` de um PNG.
@@ -59,6 +64,8 @@ fn main() {
             print!("{}", spec_particle());
             0
         }
+        ["spec", "--topic", "criacao"] => criacao::spec(),
+        ["criacao", resto @ ..] => criacao::executar(resto),
         ["tex", "validar", resto @ ..] => validar_png(resto),
         ["tex", resto @ ..] => gerar_tex(resto),
         ["assets", "ligar", resto @ ..] => ligar_asset(resto),

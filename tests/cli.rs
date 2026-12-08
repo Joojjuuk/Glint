@@ -297,3 +297,41 @@ fn run_dur_invalida_sai_2() {
         assert_eq!(codigo(&o), 2, "--dur {d}: {}", stdout(&o));
     }
 }
+
+#[test]
+fn criacao_receita_com_estilo_imprime_partida() {
+    let o = glint(&["criacao", "receita", "slash", "--style", "anime"]);
+    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let s = stdout(&o);
+    assert!(s.contains("partida"), "{s}");
+    assert!(s.contains("effect slash_azul"), "{s}");
+}
+
+#[test]
+fn criacao_receita_estilo_inexistente_lista_os_que_existem() {
+    let o = glint(&["criacao", "receita", "slash", "--style", "pixel"]);
+    assert_eq!(codigo(&o), 1);
+    let e = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(e.contains("anime") && e.contains("realista"), "{e}");
+}
+
+#[test]
+fn criacao_spec_topico_lista_principios_e_receitas() {
+    let o = glint(&["spec", "--topic", "criacao"]);
+    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let s = stdout(&o);
+    assert!(s.contains("pico-primeiro-quarto"), "{s}");
+    assert!(s.contains("slash"), "{s}");
+}
+
+#[test]
+fn criacao_pasta_inexistente_sai_1() {
+    let o = Command::new(env!("CARGO_BIN_EXE_glint"))
+        .args(["criacao", "principio", "pico-primeiro-quarto"])
+        .env("GLINT_CRIACAO", "pasta_que_nao_existe_glint")
+        .output()
+        .expect("não consegui rodar o glint");
+    assert_eq!(codigo(&o), 1);
+    let e = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(e.contains("Criação desligada ou não encontrada"), "{e}");
+}
