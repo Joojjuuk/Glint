@@ -3,6 +3,7 @@ mod desenho;
 mod esquema;
 mod formato;
 mod imagem;
+mod previa;
 mod render;
 mod sim;
 mod textura;

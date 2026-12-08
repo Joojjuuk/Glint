@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+gif = "0.14"
 png = "0.18.1"
 rbx_reflection = "7"
 rbx_reflection_database = "=3.0.1"
