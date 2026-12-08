@@ -62,7 +62,10 @@ pub fn salvar_png(img: &Imagem, caminho: &Path) -> Result<(), String> {
 
 pub fn abrir_png(caminho: &Path) -> Result<Imagem, String> {
     let arq = File::open(caminho).map_err(|e| format!("não consegui abrir {}: {e}", caminho.display()))?;
-    let mut leitor = png::Decoder::new(BufReader::new(arq)).read_info().map_err(|e| e.to_string())?;
+    // EXPAND: paleta vira RGB(A) (tRNS vira alfa) e cinza de 1, 2 e 4 bits vira 8 bits. STRIP_16: 16 bits viram 8.
+    let mut decoder = png::Decoder::new(BufReader::new(arq));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut leitor = decoder.read_info().map_err(|e| e.to_string())?;
     let tamanho = leitor.output_buffer_size().ok_or("imagem grande demais")?;
     let mut buf = vec![0; tamanho];
     let info = leitor.next_frame(&mut buf).map_err(|e| e.to_string())?;
@@ -127,6 +130,43 @@ mod testes {
         escrever(png::ColorType::GrayscaleAlpha, &[100, 7, 200, 9]);
         let ga = abrir_png(&caminho).unwrap();
         assert_eq!(ga.rgba, vec![100, 100, 100, 7, 200, 200, 200, 9]);
+
+        let _ = std::fs::remove_dir_all(caminho.parent().unwrap());
+    }
+
+    #[test]
+    fn imagem_abre_indexado_com_trns() {
+        let caminho = caminho_temp("indexado");
+        std::fs::create_dir_all(caminho.parent().unwrap()).unwrap();
+        let arq = File::create(&caminho).unwrap();
+        let mut enc = png::Encoder::new(BufWriter::new(arq), 2, 1);
+        enc.set_color(png::ColorType::Indexed);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.set_palette(vec![255, 0, 0, 0, 0, 255]);
+        enc.set_trns(vec![255, 0]);
+        enc.write_header().unwrap().write_image_data(&[0, 1]).unwrap();
+        let img = abrir_png(&caminho).unwrap();
+        assert_eq!(img.rgba, vec![255, 0, 0, 255, 0, 0, 255, 0]);
+        let _ = std::fs::remove_dir_all(caminho.parent().unwrap());
+    }
+
+    #[test]
+    fn imagem_abre_cinza_1_bit_e_rgb_16_bits() {
+        let caminho = caminho_temp("cinza-16");
+        std::fs::create_dir_all(caminho.parent().unwrap()).unwrap();
+        let escrever = |cor: png::ColorType, bits: png::BitDepth, dados: &[u8]| {
+            let arq = File::create(&caminho).unwrap();
+            let mut enc = png::Encoder::new(BufWriter::new(arq), 2, 1);
+            enc.set_color(cor);
+            enc.set_depth(bits);
+            enc.write_header().unwrap().write_image_data(dados).unwrap();
+        };
+
+        escrever(png::ColorType::Grayscale, png::BitDepth::One, &[0b1000_0000]);
+        assert_eq!(abrir_png(&caminho).unwrap().rgba, vec![255, 255, 255, 255, 0, 0, 0, 255]);
+
+        escrever(png::ColorType::Rgb, png::BitDepth::Sixteen, &[0xFF, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00]);
+        assert_eq!(abrir_png(&caminho).unwrap().rgba, vec![255, 0, 128, 255, 0, 255, 0, 255]);
 
         let _ = std::fs::remove_dir_all(caminho.parent().unwrap());
     }

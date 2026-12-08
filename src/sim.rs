@@ -59,7 +59,7 @@ struct Ajustes {
     vida: (f64, f64),
     velocidade: (f64, f64),
     direcao: [f64; 3],
-    spread: [f64; 2], // graus 🟡
+    spread: [f64; 2], // graus, ±valor 🟢 medido em Top e Front
     drag: f64,
     aceleracao: [f64; 3],
     rot: (f64, f64),
@@ -741,9 +741,9 @@ fn criar(f: &Fonte, rng: &mut Rng) -> Particula {
     // 🟡 aproximação, a calibrar no Studio: vida, velocidade e direção sorteadas uniformes nas faixas.
     let vida = rng.uniforme(aj.vida.0, aj.vida.1);
     let velocidade = rng.uniforme(aj.velocidade.0, aj.velocidade.1);
-    // 🟡 SpreadAngle em graus, ângulos uniformes em [-s/2, s/2] em cada eixo.
-    let ax = rng.uniforme(-aj.spread[0] / 2.0, aj.spread[0] / 2.0).to_radians();
-    let ay = rng.uniforme(-aj.spread[1] / 2.0, aj.spread[1] / 2.0).to_radians();
+    // 🟢 medido: SpreadAngle em graus é ±valor, ângulos uniformes em [-s, s] em cada eixo.
+    let ax = rng.uniforme(-aj.spread[0], aj.spread[0]).to_radians();
+    let ay = rng.uniforme(-aj.spread[1], aj.spread[1]).to_radians();
     let d = desviar(aj.direcao, ax, ay);
     // 🟡 rotação inicial e velocidade de rotação uniformes nas faixas; a prévia só guarda o valor.
     let rot0 = rng.uniforme(aj.rot.0, aj.rot.1);
@@ -762,14 +762,17 @@ fn criar(f: &Fonte, rng: &mut Rng) -> Particula {
     }
 }
 
-/// Gira `d` por `ax` em torno de um eixo perpendicular u e depois por `ay` em torno de v.
+/// Desvia `d` como o Studio, com eixos do mundo (o emissor não gira): a componente X gira em torno
+/// de X, e a componente Y gira em torno de `d × X` normalizado (🟢 medido para Top e Front).
+/// Se `d` é ±X, o eixo X vira Y no lugar de X (🟡 não medido).
 fn desviar(d: [f64; 3], ax: f64, ay: f64) -> [f64; 3] {
-    let ajuda = if d[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
-    let c = cruz(d, ajuda);
+    const X: [f64; 3] = [1.0, 0.0, 0.0];
+    const Y: [f64; 3] = [0.0, 1.0, 0.0];
+    let eixo_x = if d[1].abs() + d[2].abs() < 1e-9 { Y } else { X };
+    let c = cruz(d, eixo_x);
     let n = produto(c, c).sqrt();
-    let u = c.map(|x| x / n);
-    let v = cruz(d, u);
-    rodriga(rodriga(d, u, ax), v, ay)
+    let k = c.map(|x| x / n);
+    rodriga(rodriga(d, eixo_x, ax), k, ay)
 }
 
 /// Rotação de `x` em torno do eixo unitário `k`, ângulo `th` em radianos (Rodrigues).
@@ -1239,6 +1242,27 @@ mod testes {
         assert_eq!(s.vivas().len(), 50);
         assert!(s.vivas().iter().all(|p| (0.25..=0.3).contains(&p.vida)));
         assert!(s.vivas().iter().any(|p| p.vida != s.vivas()[0].vida));
+    }
+
+    /// Velocidades unitárias de 500 partículas emitidas com `SpreadAngle = spread`, direção Top.
+    fn sorteios(spread: &str) -> Vec<[f64; 3]> {
+        let fonte = format!("effect t\nAttachment a on root\nlayer c: ParticleEmitter in a {{ Rate = 0, EmissionDirection = Top, SpreadAngle = {spread}, Speed = 10..10 }}\ntimeline {{\n0.00 emit c 500\n}}\n");
+        let s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        assert_eq!(s.vivas().len(), 500);
+        s.vivas().iter().map(|p| p.vel.map(|x| x / 10.0)).collect()
+    }
+
+    #[test]
+    fn spread_e_mais_ou_menos_valor_nos_eixos_do_mundo() {
+        // Top com (30, 0): X gira em torno de X, então x fica 0 e o ângulo com +Y chega a 30°.
+        let v = sorteios("(30, 0)");
+        assert!(v.iter().all(|p| p[0].abs() < 1e-9));
+        let angulos: Vec<f64> = v.iter().map(|p| p[1].clamp(-1.0, 1.0).acos().to_degrees()).collect();
+        assert!(angulos.iter().all(|a| *a <= 30.0 + 1e-6), "passa de 30°");
+        assert!(angulos.iter().any(|a| *a > 25.0), "não chega perto de 30°");
+        // Com (0, 30): Y gira em torno de Z (d × X), então z fica 0.
+        let v = sorteios("(0, 30)");
+        assert!(v.iter().all(|p| p[2].abs() < 1e-9));
     }
 
     #[test]

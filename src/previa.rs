@@ -226,7 +226,8 @@ fn raio(cam: &Camera, px: u32, py: u32) -> V3 {
     soma(frente, soma(escala(direita, dx), escala(cima, dy)))
 }
 
-/// 🟡 Luz pontual: soma ao chão cor*brilho*0.15*max(0, 1 - dist/alcance).
+/// 🟡 Luz pontual: soma ao chão cor*brilho*0.06*max(0, 1 - dist/alcance).
+/// 🟡 1 ponto medido: a prévia ficava ~2,6× mais forte.
 fn luzes(q: &mut Quadro, chao: &[(usize, V3)], luzes: &[(V3, [f32; 3], f64, f64)]) {
     for &(pos, cor, brilho, alcance) in luzes {
         if alcance <= 0.0 {
@@ -234,7 +235,7 @@ fn luzes(q: &mut Quadro, chao: &[(usize, V3)], luzes: &[(V3, [f32; 3], f64, f64)
         }
         for &(i, p) in chao {
             let d = len(sub(p, pos));
-            let k = (brilho.max(0.0) * 0.15 * (1.0 - d / alcance).max(0.0)) as f32;
+            let k = (brilho.max(0.0) * 0.06 * (1.0 - d / alcance).max(0.0)) as f32;
             for c in 0..3 {
                 q.cor[i][c] += cor[c] * k;
             }
@@ -407,7 +408,8 @@ fn desenhar_particula(
     let centro = soma(p.pos, escala(para_cam, em.zoffset));
     let velocidade = len(p.vel);
     let dir_vel = if velocidade > 1e-9 { escala(p.vel, 1.0 / velocidade) } else { dir_base };
-    let meio = tamanho / 2.0;
+    // 🟢 medido: lado = 2·Size (Size 4 mediu 8 studs de lado).
+    let meio = tamanho;
     let rot = (p.rot0 + p.rotvel * p.idade).to_radians();
     let (_, direita, cima) = eixos(cam);
     let cantos = match em.orientacao.as_str() {
@@ -424,11 +426,23 @@ fn desenhar_particula(
     render::quad_texturizado(q, cam, cantos, uv, &alfa, cor, opacidade, aditivo);
 }
 
-/// LightEmission e Brightness, como nas partículas: com emissão, a cor vai ao brilho.
+/// Brightness multiplica a cor em espaço linear, com qualquer LightEmission, cortada em 1
+/// (🟢 medido: cinza 0,5 com Brightness 3 e LightEmission 0 mediu 207/255 no Studio).
 /// O peso da mistura aditiva é a própria emissão (0..1).
 fn mistura_luz(emissao: f64, brilho: f64, cor: [f32; 3]) -> ([f32; 3], f32) {
-    let cor = if emissao > 0.0 { cor.map(|c| c * brilho.max(1.0) as f32) } else { cor };
+    let b = brilho.max(0.0) as f32;
+    let cor = cor.map(|c| srgb(linear(c) * b).min(1.0));
     (cor, emissao.clamp(0.0, 1.0) as f32)
+}
+
+/// sRGB → linear, fórmula IEC 61966-2-1.
+fn linear(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+/// Linear → sRGB, fórmula IEC 61966-2-1 (inversa de `linear`).
+fn srgb(l: f32) -> f32 {
+    if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }
 }
 
 /// Quad centrado em `c` com meios-lados (hw, hh) ao longo de e1 e e2, girado por `ang` (rad) no plano.
@@ -676,5 +690,21 @@ mod testes {
         // Com curva, o ponto em t = 0.25 sai da reta (P1 empurra para +X e P2 para -X).
         let p = bezier(a0, a1, [2.0, 2.0], 0.25);
         assert!(len(cross(sub(p, a0), sub(a1, a0))) > 1.0, "curva reta em {p:?}");
+    }
+
+    #[test]
+    fn brilho_multiplica_em_linear_sem_emissao() {
+        let (cor, peso) = mistura_luz(0.0, 3.0, [0.5; 3]);
+        for c in cor {
+            assert!((c - 0.83).abs() <= 0.01, "canal {c}");
+        }
+        assert_eq!(peso, 0.0);
+        // Brilho 1 não muda a cor, com ou sem emissão.
+        for emissao in [0.0, 1.0] {
+            let (cor, _) = mistura_luz(emissao, 1.0, [0.2, 0.5, 0.9]);
+            for (c, o) in cor.iter().zip([0.2, 0.5, 0.9]) {
+                assert!((c - o).abs() < 1e-4, "{c} != {o}");
+            }
+        }
     }
 }
