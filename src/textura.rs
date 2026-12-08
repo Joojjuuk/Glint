@@ -36,6 +36,9 @@ pub enum Expr {
     Add(Box<Expr>, Box<Expr>),
     /// `max(a, b)`: máximo das alfas. Operandos: shape ou outro add/max.
     Max(Box<Expr>, Box<Expr>),
+    /// `color(<expr>, #RRGGBB@pos, ...)`: a alfa de `expr` vira cor pela rampa (2 a 8 paradas,
+    /// pos crescente em 0..1).
+    Color { expr: Box<Expr>, rampa: Vec<(f64, [u8; 3])> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +58,13 @@ pub struct Tex {
     pub vida: (f64, f64),
     pub shapes: Vec<Shape>,
     pub outs: Vec<Out>,
+}
+
+impl Tex {
+    /// Se a folha `out` leva a regra de tingida (branca). Folha de `color` é colorida de propósito.
+    pub fn tingida(&self, out: &str) -> bool {
+        self.outs.iter().find(|o| o.nome == out).map_or(true, |o| !matches!(o.expr, Expr::Color { .. }))
+    }
 }
 
 const FORMAS: [&str; 7] = ["arc", "ring", "star", "spark", "circle", "rays", "blob"];
@@ -277,7 +287,47 @@ fn saida(linha: usize, resto: &str) -> Result<Out, String> {
     if !ident(nome) {
         return Err(format!("nome de camada inválido: `{nome}`"));
     }
-    Ok(Out { linha, nome: nome.to_string(), expr: expressao(expr.trim())? })
+    let expr = expr.trim();
+    let expr = if expr.starts_with("color(") { colorida(expr)? } else { expressao(expr)? };
+    Ok(Out { linha, nome: nome.to_string(), expr })
+}
+
+/// `color(<expr>, #RRGGBB@<pos>, ...)`: 2 a 8 paradas, pos em 0..1 e em ordem crescente.
+fn colorida(s: &str) -> Result<Expr, String> {
+    let erro = || format!("color mal formada: `{s}` (use color(<expr>, #RRGGBB@<pos>, ...) com 2 a 8 paradas)");
+    let corpo = s.strip_prefix("color(").and_then(|c| c.strip_suffix(')')).ok_or_else(erro)?;
+    let (expr, paradas) = separa2(corpo).ok_or_else(erro)?;
+    let expr = Box::new(expressao(expr.trim())?);
+    let mut rampa: Vec<(f64, [u8; 3])> = Vec::new();
+    for parada in paradas.split(',') {
+        let parada = parada.trim();
+        let (hex, pos) = parada
+            .split_once('@')
+            .ok_or_else(|| format!("parada `{parada}` sem posição (use #RRGGBB@<pos>)"))?;
+        let (hex, pos) = (hex.trim(), pos.trim());
+        let cor = cor_hex(hex).ok_or_else(|| format!("cor `{hex}` inválida (use #RRGGBB com 6 dígitos hex)"))?;
+        let p: f64 = pos.parse().map_err(|_| format!("posição `{pos}` inválida (use um número de 0 a 1)"))?;
+        if !(0.0..=1.0).contains(&p) {
+            return Err(format!("parada `{parada}` fora de 0..1"));
+        }
+        if let Some(&(anterior, _)) = rampa.last() {
+            if p < anterior {
+                return Err(format!("paradas fora de ordem: @{p} vem depois de @{anterior} (pos deve crescer)"));
+            }
+        }
+        rampa.push((p, cor));
+    }
+    if !(2..=8).contains(&rampa.len()) {
+        return Err(format!("color precisa de 2 a 8 paradas, veio {}", rampa.len()));
+    }
+    Ok(Expr::Color { expr, rampa })
+}
+
+/// `#RRGGBB` em três bytes.
+fn cor_hex(s: &str) -> Option<[u8; 3]> {
+    let h = s.strip_prefix('#').filter(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()))?;
+    let v = u32::from_str_radix(h, 16).ok()?;
+    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
 }
 
 /// Nomes de todas as shapes usadas numa expressão (add/max aninhados incluídos).
@@ -289,6 +339,7 @@ fn shapes_da_expr(e: &Expr) -> Vec<&String> {
             v.extend(shapes_da_expr(b));
             v
         }
+        Expr::Color { expr, .. } => shapes_da_expr(expr),
     }
 }
 
@@ -664,5 +715,63 @@ tex corte 1024 grid 4x4 style anime          # 16 quadros de 256 px
         assert_eq!(e.len(), 1, "{e:?}");
         assert_eq!(e[0].0, 2);
         assert!(e[0].1.contains("erode"), "{}", e[0].1);
+    }
+
+    #[test]
+    fn color_le_expr_e_rampa() {
+        let t = ok("tex a 64 grid 1x1\nshape arco = arc(r = 1)\nout c = color(arco, #FF0000@0, #FFFF00@1)\n");
+        assert_eq!(
+            t.outs[0].expr,
+            Expr::Color { expr: bx("arco"), rampa: vec![(0.0, [255, 0, 0]), (1.0, [255, 255, 0])] }
+        );
+        assert!(!t.tingida("c"));
+    }
+
+    #[test]
+    fn color_aceita_blur_e_add_como_expr() {
+        let t = ok("tex a 64 grid 1x1\nshape x = ring(r = 1)\nshape y = circle(r = 1)\nout c = color(blur(x, 4px) * 0.5, #000000@0, #FFFFFF@0.5, #FF0000@1)\nout d = color(add(x, y), #000000@0, #FFFFFF@1)\n");
+        let Expr::Color { expr, rampa } = &t.outs[0].expr else { panic!("{:?}", t.outs[0]) };
+        assert_eq!(**expr, Expr::Blur { shape: "x".into(), px: 4.0, k: 0.5 });
+        assert_eq!(rampa.len(), 3);
+        assert_eq!(t.outs[1].expr, Expr::Color { expr: Box::new(Expr::Add(bx("x"), bx("y"))), rampa: vec![(0.0, [0, 0, 0]), (1.0, [255, 255, 255])] });
+    }
+
+    #[test]
+    fn color_com_hex_invalido_da_erro() {
+        for cor in ["#FF00", "#GG0000", "FF0000", "#FF00000"] {
+            let e = erros(&format!("tex a 64 grid 1x1\nshape x = ring(r = 1)\nout c = color(x, {cor}@0, #FFFFFF@1)\n"));
+            assert_eq!(e.len(), 1, "{cor}: {e:?}");
+            assert_eq!(e[0].0, 3);
+            assert!(e[0].1.contains("cor") && e[0].1.contains(cor), "{cor}: {}", e[0].1);
+        }
+    }
+
+    #[test]
+    fn color_com_pos_fora_de_0_1_da_erro() {
+        for pos in ["1.5", "-0.1", "2"] {
+            let e = erros(&format!("tex a 64 grid 1x1\nshape x = ring(r = 1)\nout c = color(x, #000000@0, #FFFFFF@{pos})\n"));
+            assert_eq!(e.len(), 1, "{pos}: {e:?}");
+            assert!(e[0].1.contains("fora de 0..1"), "{pos}: {}", e[0].1);
+        }
+    }
+
+    #[test]
+    fn color_com_paradas_fora_de_ordem_da_erro() {
+        let e = erros("tex a 64 grid 1x1\nshape x = ring(r = 1)\nout c = color(x, #000000@0.7, #FFFFFF@0.3)\n");
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].1.contains("fora de ordem"), "{}", e[0].1);
+    }
+
+    #[test]
+    fn color_fora_de_2_a_8_paradas_da_erro() {
+        let uma = "x, #FFFFFF@0";
+        let nove = "x, #FFFFFF@0, #000000@0.1, #000000@0.2, #000000@0.3, #000000@0.4, #000000@0.5, #000000@0.6, #000000@0.7, #000000@0.8, #000000@0.9";
+        for corpo in [uma, nove] {
+            let e = erros(&format!("tex a 64 grid 1x1\nshape x = ring(r = 1)\nout c = color({corpo})\n"));
+            assert_eq!(e.len(), 1, "{corpo}: {e:?}");
+            assert!(e[0].1.contains("2 a 8 paradas"), "{corpo}: {}", e[0].1);
+        }
+        let e = erros("tex a 64 grid 1x1\nshape x = ring(r = 1)\nout c = color(x)\n");
+        assert!(e[0].1.contains("color mal formada"), "{e:?}");
     }
 }

@@ -162,7 +162,7 @@ fn gerar_tex(args: &[&str]) -> i32 {
             return 2;
         }
         let rotulo = png.display().to_string();
-        let achados = validar::validar(img, tex.colunas, tex.linhas, true);
+        let achados = validar::validar(img, tex.colunas, tex.linhas, tex.tingida(nome));
         erro |= imprimir_achados(&rotulo, &achados);
         let mudanca = validar::mudanca_forma(img, tex.colunas, tex.linhas);
         println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
@@ -490,7 +490,7 @@ fn textura_glint(
             2
         })?;
         let rotulo = png.display().to_string();
-        let achados = validar::validar(img, tex.colunas, tex.linhas, true);
+        let achados = validar::validar(img, tex.colunas, tex.linhas, tex.tingida(out));
         erro |= imprimir_achados(&rotulo, &achados);
         let mudanca = validar::mudanca_forma(img, tex.colunas, tex.linhas);
         println!("folha: {rotulo} · mudança de forma {mudanca:.2}");

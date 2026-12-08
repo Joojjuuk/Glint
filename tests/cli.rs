@@ -210,6 +210,26 @@ fn tex_circulo_magico_sai_0_e_passa_no_validador() {
 }
 
 #[test]
+fn tex_out_color_sai_0_sem_erro_de_tingida() {
+    let dir = pasta_temp("tex-color");
+    let fonte = dir.join("t.glint");
+    std::fs::write(
+        &fonte,
+        "tex t 128 grid 1x1\n\
+         shape a = circle(r = 0.2)\n\
+         out body = color(blur(a, 6px), #00FF00@0, #FFFF00@1)\n",
+    )
+    .unwrap();
+    let saida = dir.join("saida");
+    let o = glint(&["tex", texto(&fonte), "--saida", texto(&saida)]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    assert!(!stdout(&o).contains("tingida"), "{}", stdout(&o));
+    assert!(saida.join("t_body.png").exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn tex_com_erro_de_sintaxe_sai_1() {
     let dir = pasta_temp("tex-erro");
     let fonte = dir.join("ruim.glint");

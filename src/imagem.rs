@@ -15,14 +15,20 @@ pub fn nova(w: u32, h: u32) -> Imagem {
     Imagem { w, h, rgba: vec![0; (w as usize) * (h as usize) * 4] }
 }
 
-/// Imagem branca cujo alfa vem de `alfa` (0.0..1.0, fora de faixa é cortado).
-pub fn de_alfa(w: u32, h: u32, alfa: &[f32]) -> Imagem {
+/// Imagem de `[r, g, b, a]` por pixel, linha a linha (0.0..1.0, fora de faixa é cortado).
+pub fn de_rgba(w: u32, h: u32, px: &[[f32; 4]]) -> Imagem {
     let mut img = nova(w, h);
-    for (i, a) in alfa.iter().take((w as usize) * (h as usize)).enumerate() {
-        let a = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
-        img.rgba[i * 4..i * 4 + 4].copy_from_slice(&[255, 255, 255, a]);
+    for (i, c) in px.iter().take((w as usize) * (h as usize)).enumerate() {
+        let c = c.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
+        img.rgba[i * 4..i * 4 + 4].copy_from_slice(&c);
     }
     img
+}
+
+/// Imagem branca cujo alfa vem de `alfa` (0.0..1.0, fora de faixa é cortado).
+pub fn de_alfa(w: u32, h: u32, alfa: &[f32]) -> Imagem {
+    let px: Vec<[f32; 4]> = alfa.iter().map(|&a| [1.0, 1.0, 1.0, a]).collect();
+    de_rgba(w, h, &px)
 }
 
 /// Redimensiona por vizinho mais próximo (amostra o centro de cada pixel de destino).

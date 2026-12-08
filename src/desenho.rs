@@ -6,7 +6,8 @@ use std::f64::consts::PI;
 use crate::imagem::{self, Imagem};
 use crate::textura::{Arg, Chamada, Expr, Num, Shape, Tex};
 
-/// Uma folha por `out`, de `tamanho` x `tamanho`, com alfa branco vindo de cada quadro.
+/// Uma folha por `out`, de `tamanho` x `tamanho`. A alfa vem de cada quadro; em `color` a cor
+/// vem da rampa em cima dessa alfa, e nos outs brancos o RGB é branco.
 pub fn desenhar(t: &Tex) -> Result<Vec<(String, Imagem)>, String> {
     for sh in &t.shapes {
         checar(&sh.forma)?;
@@ -19,22 +20,56 @@ pub fn desenhar(t: &Tex) -> Result<Vec<(String, Imagem)>, String> {
     let s = cw.min(ch);
     let mut folhas = Vec::new();
     for o in &t.outs {
-        let mut alfa = vec![0f32; (t.tamanho * t.tamanho) as usize];
+        let (expr, rampa) = match &o.expr {
+            Expr::Color { expr, rampa } => (&**expr, Some(rampa)),
+            e => (e, None),
+        };
+        let total = (t.tamanho * t.tamanho) as usize;
+        let mut alfa = vec![0f32; total];
+        let mut cores = vec![[1f32; 3]; total];
         for i in 0..n {
             let v = vida_do_quadro(t, i, n);
-            let q = quadro_expr(t, &o.expr, v, s);
+            let q = quadro_expr(t, expr, v, s);
             // Célula do quadro i; se a célula não for quadrada, centraliza o quadro s x s.
             let x0 = (i % t.colunas) * cw + (cw - s) / 2;
             let y0 = (i / t.colunas) * ch + (ch - s) / 2;
             for py in 0..s {
                 for px in 0..s {
-                    alfa[((y0 + py) * t.tamanho + x0 + px) as usize] = q[(py * s + px) as usize];
+                    let a = q[(py * s + px) as usize];
+                    let idx = ((y0 + py) * t.tamanho + x0 + px) as usize;
+                    alfa[idx] = a;
+                    if let Some(r) = rampa {
+                        cores[idx] = cor_em(r, a);
+                    }
                 }
             }
         }
-        folhas.push((o.nome.clone(), imagem::de_alfa(t.tamanho, t.tamanho, &alfa)));
+        let img = match rampa {
+            None => imagem::de_alfa(t.tamanho, t.tamanho, &alfa),
+            Some(_) => {
+                let px: Vec<[f32; 4]> = cores.iter().zip(&alfa).map(|(c, a)| [c[0], c[1], c[2], *a]).collect();
+                imagem::de_rgba(t.tamanho, t.tamanho, &px)
+            }
+        };
+        folhas.push((o.nome.clone(), img));
     }
     Ok(folhas)
+}
+
+/// Cor (0..1 por canal) da rampa na intensidade `v`: interpolação linear entre as paradas;
+/// antes da primeira, a cor dela; depois da última, a cor da última.
+fn cor_em(rampa: &[(f64, [u8; 3])], v: f32) -> [f32; 3] {
+    let v = v as f64;
+    let cheia = |c: [u8; 3]| c.map(|x| f32::from(x) / 255.0);
+    match rampa.iter().position(|(p, _)| *p >= v) {
+        Some(0) => cheia(rampa[0].1),
+        Some(i) => {
+            let ((p0, c0), (p1, c1)) = (rampa[i - 1], rampa[i]);
+            let t = ((v - p0) / (p1 - p0)) as f32;
+            [0, 1, 2].map(|k| (f32::from(c0[k]) + (f32::from(c1[k]) - f32::from(c0[k])) * t) / 255.0)
+        }
+        None => cheia(rampa[rampa.len() - 1].1),
+    }
 }
 
 /// Alfa de uma shape num quadro de `s` x `s` px, com a vida `vida`. Shape inexistente = vazio.
@@ -73,6 +108,8 @@ fn quadro_expr(t: &Tex, e: &Expr, v: f64, s: u32) -> Vec<f32> {
         }
         Expr::Add(a, b) => combina(t, a, b, v, s, |x, y| (x + y).min(1.0)),
         Expr::Max(a, b) => combina(t, a, b, v, s, f32::max),
+        // A cor não mexe na alfa: vale a alfa da expressão de dentro.
+        Expr::Color { expr, .. } => quadro_expr(t, expr, v, s),
     }
 }
 
@@ -667,5 +704,28 @@ tex corte 256 grid 2x2 style anime
         let alfa = |i: usize| quadro_expr(&t, &t.outs[i].expr, 0.0, 64)[centro];
         assert!((alfa(0) - 1.0).abs() < 1e-6);
         assert!((alfa(1) - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn color_pinta_a_rampa_pela_intensidade_do_desfoque() {
+        let t = tex("tex a 64 grid 1x1\nshape x = circle(r = 0.3)\nout c = color(blur(x, 8px), #FF0000@0, #FFFF00@1)\n");
+        let folha = &desenhar(&t).unwrap()[0].1;
+        // Centro: alfa cheia, então a cor é a última parada (amarelo).
+        let centro = folha.px(32, 32);
+        assert!(centro[1] > 200 && centro[3] as f64 / 255.0 > 0.8, "{centro:?}");
+        // Borda do desfoque: primeiro pixel saindo do centro com alfa <= 0.3. Lá a cor fica
+        // perto da primeira parada (vermelho) e a alfa é baixa, mas não zero.
+        let borda = (33..64).map(|x| folha.px(x, 32)).find(|p| p[3] as f64 / 255.0 <= 0.3).expect("sem borda");
+        let a = borda[3] as f64 / 255.0;
+        assert!(borda[1] < 120 && a > 0.05 && a < 0.6, "{borda:?}");
+    }
+
+    #[test]
+    fn cor_em_interpola_e_satura_nas_pontas() {
+        let rampa = [(0.2, [0, 0, 0]), (0.6, [255, 255, 255])];
+        assert_eq!(cor_em(&rampa, 0.0), [0.0; 3]);
+        assert_eq!(cor_em(&rampa, 0.9), [1.0; 3]);
+        let meio = cor_em(&rampa, 0.4);
+        assert!(meio.iter().all(|c| (c - 0.5).abs() < 1e-6), "{meio:?}");
     }
 }

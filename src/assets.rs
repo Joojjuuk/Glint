@@ -226,7 +226,7 @@ pub fn subir(args: &[&str]) -> i32 {
                 return 2;
             }
             let rotulo = png.display().to_string();
-            com_erro |= crate::imprimir_achados(&rotulo, &validar::validar(img, tex.colunas, tex.linhas, true));
+            com_erro |= crate::imprimir_achados(&rotulo, &validar::validar(img, tex.colunas, tex.linhas, tex.tingida(out)));
             padrao.get_or_insert(png);
         }
         let Some(png) = padrao else {
