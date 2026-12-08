@@ -8,3 +8,4 @@ executor/node_modules/
 executor/*.log
 executor/registro_*.json
 executor/rodada.json
+refs/
