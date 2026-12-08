@@ -187,7 +187,7 @@ impl Sim {
             for k in 0..3 {
                 p.vel[k] += aj.aceleracao[k] * dt;
             }
-            // 🟡 doc: Drag é "taxa, em segundos, em que a partícula perde metade da velocidade".
+            // 🟢 medido no Studio em 2026-12-08 (FIDELIDADE.md): v·2^(-Drag·t). doc: Drag é "taxa, em segundos, em que a partícula perde metade da velocidade".
             // Lido aqui como fator 2^(-Drag*dt) por passo; a calibrar no Studio.
             let fator = 2f64.powf(-aj.drag * dt);
             for k in 0..3 {
