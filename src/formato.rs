@@ -145,7 +145,7 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
                     props: Vec::new(),
                     variante_de: None,
                 }),
-                Some(Layer::Variante(papel, base)) => match objetos.iter().find(|x| x.nome == base) {
+                Some(Layer::Variante(papel, base, pai)) => match objetos.iter().find(|x| x.nome == base) {
                     Some(b) => {
                         base_props = Some(b.props.clone());
                         Some(Objeto {
@@ -153,7 +153,7 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
                             classe: b.classe.clone(),
                             nome: papel.clone(),
                             papel: Some(papel),
-                            pai: b.pai.clone(),
+                            pai: pai.map_or_else(|| b.pai.clone(), Pai::Objeto),
                             props: Vec::new(),
                             variante_de: Some(base),
                         })
@@ -169,7 +169,7 @@ pub fn ler(fonte: &str) -> Result<Efeito, Vec<ErroSintaxe>> {
                 None => {
                     erros.push(ErroSintaxe {
                         linha: no,
-                        msg: "esperado `layer <papel>: <Classe> in <pai>` ou `layer <papel>: variant <base>`".into(),
+                        msg: "esperado `layer <papel>: <Classe> in <pai>` ou `layer <papel>: variant <base> [in <pai>]`".into(),
                     });
                     None
                 }
@@ -529,8 +529,8 @@ fn ler_cabecalho_objeto(cab: &str) -> Option<(String, String, Pai)> {
 enum Layer {
     /// (papel, classe, pai)
     Nova(String, String, String),
-    /// (papel, base)
-    Variante(String, String),
+    /// (papel, base, pai opcional: sem `in`, herda o pai da base)
+    Variante(String, String, Option<String>),
 }
 
 fn ler_layer(cab: &str) -> Option<Layer> {
@@ -541,7 +541,10 @@ fn ler_layer(cab: &str) -> Option<Layer> {
         return None;
     }
     match r.split_whitespace().collect::<Vec<_>>().as_slice() {
-        ["variant", base] => Some(Layer::Variante(papel.to_string(), base.to_string())),
+        ["variant", base] => Some(Layer::Variante(papel.to_string(), base.to_string(), None)),
+        ["variant", base, "in", pai] => {
+            Some(Layer::Variante(papel.to_string(), base.to_string(), Some(pai.to_string())))
+        }
         [classe, "in", pai] if eh_classe(classe) => {
             Some(Layer::Nova(papel.to_string(), classe.to_string(), pai.to_string()))
         }
@@ -846,6 +849,27 @@ mod testes {
         assert_eq!(prop(c, "B").linha, 3);
         assert_eq!(prop(c, "C").valor, "4");
         assert_eq!(c.classe, "ParticleEmitter");
+    }
+
+    #[test]
+    fn variant_in_troca_o_pai() {
+        let e = ler("effect x\nParticleEmitter a in r { A = 1 }\nlayer b: variant a in outro { Rate = 0 }\nlayer c: variant a { Rate = 1 }")
+            .unwrap();
+        let b = objeto(&e, "b");
+        assert_eq!(b.pai, Pai::Objeto("outro".into()));
+        assert_eq!(b.variante_de.as_deref(), Some("a"));
+        assert_eq!(b.classe, "ParticleEmitter");
+        assert_eq!(prop(b, "Rate").valor, "0");
+        let c = objeto(&e, "c");
+        assert_eq!(c.pai, Pai::Objeto("r".into()));
+        assert_eq!(c.variante_de.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn variant_in_troca_pai_de_ancora() {
+        let e = ler("effect x\nAttachment p on root\nParticleEmitter a on root { A = 1 }\nlayer b: variant a in p")
+            .unwrap();
+        assert_eq!(objeto(&e, "b").pai, Pai::Objeto("p".into()));
     }
 
     #[test]

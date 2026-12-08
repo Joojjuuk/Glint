@@ -752,6 +752,18 @@ mod testes {
     }
 
     #[test]
+    fn variant_in_confere_o_attachment() {
+        let m = checar(&format!("{CAB}layer c: ParticleEmitter in a\nlayer d: variant c in nada"));
+        assert!(tem(&m, Nivel::Erro, 4, "pai de ParticleEmitter tem de ser Attachment ou Part declarado: `nada`"));
+    }
+
+    #[test]
+    fn variant_in_attachment_existente_passa() {
+        let m = checar(&format!("{CAB}layer c: ParticleEmitter in a\nlayer d: variant c in a"));
+        assert!(!m.iter().any(|x| x.linha == 4), "{m:?}");
+    }
+
+    #[test]
     fn pai_que_e_layer_nao_serve() {
         let m = checar(&format!("{CAB}layer c: ParticleEmitter in a\nlayer d: ParticleEmitter in c"));
         assert!(tem(&m, Nivel::Erro, 4, "`c`"));
