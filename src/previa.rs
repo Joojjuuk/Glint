@@ -12,7 +12,7 @@ use std::path::Path;
 use crate::formato::{Efeito, Objeto};
 use crate::imagem::Imagem;
 use crate::render::{self, Camera, Quadro, V3, cross, dot, escala, len, norm, soma, sub};
-use crate::sim::{self, Emissor, Particula, Sim};
+use crate::sim::{self, Emissor, Feixe, Particula, Ponto, Rastro, Sim};
 
 /// Quadros da prévia: imagem, tempo de cada um (s) e fração da tela coberta por partículas.
 pub struct Saida {
@@ -40,6 +40,7 @@ pub fn simular(e: &Efeito, texturas: &HashMap<String, Imagem>, dur: f64, fps: f6
         }
         let mut q = Quadro { w, h, cor: base.cor.clone(), prof: base.prof.clone() };
         luzes(&mut q, &chao, &sim.luzes());
+        fitas(&mut q, &cam, &sim, texturas);
         particulas(&mut q, &cam, &sim, texturas, &dirs);
         s.cobertura.push(cobertura(&base, &q));
         s.quadros.push(q.para_imagem());
@@ -128,6 +129,99 @@ fn direcao_base(o: &Objeto) -> V3 {
     }
 }
 
+/// Fitas: Beam (se Enabled) e Trail. Desenhadas antes das partículas.
+fn fitas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Imagem>) {
+    for f in sim.feixes().iter().filter(|f| f.ativo) {
+        desenhar_feixe(q, cam, sim, f, texturas);
+    }
+    for r in sim.rastros() {
+        desenhar_rastro(q, cam, r);
+    }
+}
+
+/// 🟡 Bézier cúbica da doc: P0 = A0, P1 = A0 + X*CurveSize0, P2 = A1 - X*CurveSize1, P3 = A1.
+/// X é o RightVector dos Attachments, +X, porque a cena não tem rotação.
+fn bezier(a0: V3, a1: V3, curva: [f64; 2], t: f64) -> V3 {
+    let p1 = soma(a0, [curva[0], 0.0, 0.0]);
+    let p2 = sub(a1, [curva[1], 0.0, 0.0]);
+    let u = 1.0 - t;
+    std::array::from_fn(|k| {
+        u.powi(3) * a0[k] + 3.0 * u * u * t * p1[k] + 3.0 * u * t * t * p2[k] + t.powi(3) * a1[k]
+    })
+}
+
+/// Beam: `segmentos` quads ao longo da bézier de A0 a A1, com largura de Width0 a Width1.
+/// 🟡 O lado do quad é perpendicular à tangente e à direção da câmera (FaceCamera do banco).
+/// 🟡 Cor e transparência são as do ponto médio de cada quad.
+fn desenhar_feixe(q: &mut Quadro, cam: &Camera, sim: &Sim, f: &Feixe, texturas: &HashMap<String, Imagem>) {
+    let (a0, a1) = (sim.posicao(&f.att0), sim.posicao(&f.att1));
+    let n = f.segmentos;
+    let pontos: Vec<V3> = (0..=n).map(|i| bezier(a0, a1, f.curva, i as f64 / n as f64)).collect();
+    // Comprimento acumulado ao longo da curva, para o UV de Wrap e Static.
+    let mut acumulado = vec![0.0; n + 1];
+    for i in 0..n {
+        acumulado[i + 1] = acumulado[i] + len(sub(pontos[i + 1], pontos[i]));
+    }
+    let comp_tex = f.comprimento_textura.max(1e-9);
+    // u ao longo do comprimento; Stretch leva t (0..1) a TextureLength. TextureSpeed vale em ciclos/s.
+    let deslocamento = f.vel_textura * sim.agora();
+    let u_de = |i: usize| -> f64 {
+        let base = if f.modo == "Stretch" { i as f64 / n as f64 * comp_tex } else { acumulado[i] / comp_tex };
+        base + deslocamento
+    };
+
+    // Sem textura, alfa 1 (linha sólida). Com textura, u e v repetem, como o atlas das partículas.
+    let img = f.textura.as_ref().and_then(|k| texturas.get(k));
+    let alfa = |u: f64, v: f64| -> f32 {
+        match img {
+            Some(im) => {
+                let x = ((u.rem_euclid(1.0) * im.w as f64) as u32).min(im.w - 1);
+                let y = ((v.rem_euclid(1.0) * im.h as f64) as u32).min(im.h - 1);
+                im.alfa(x, y) as f32 / 255.0
+            }
+            None => 1.0,
+        }
+    };
+
+    for i in 0..n {
+        let (p, s) = (pontos[i], pontos[i + 1]);
+        let tang = sub(s, p);
+        let lado = |ponto: V3| perp(tang, sub(cam.pos, ponto));
+        let (lp, ls) = (lado(p), lado(s));
+        let largura = |k: usize| f.largura[0] + (f.largura[1] - f.largura[0]) * k as f64 / n as f64;
+        let (wp, ws) = (largura(i) / 2.0, largura(i + 1) / 2.0);
+        let cantos = [sub(p, escala(lp, wp)), soma(p, escala(lp, wp)), soma(s, escala(ls, ws)), sub(s, escala(ls, ws))];
+        let (ua, ub) = (u_de(i), u_de(i + 1));
+        let uv = [[ua, 0.0], [ua, 1.0], [ub, 1.0], [ub, 0.0]];
+        let tm = (i as f64 + 0.5) / n as f64;
+        let (cor, aditivo) = mistura_luz(f.emissao_luz, f.brilho, sim::avaliar_cor(&f.cor, tm));
+        let opacidade = (1.0 - sim::avaliar_seq(&f.transp, &[], tm)).clamp(0.0, 1.0) as f32;
+        render::quad_texturizado(q, cam, cantos, uv, &alfa, cor, opacidade, aditivo);
+    }
+}
+
+/// Trail 🟡: um quad por par de pontos seguidos. Cada ponto é a fita entre A0 e A1,
+/// centrada no meio, com largura |A1 - A0| * WidthScale (pela idade / Lifetime).
+fn desenhar_rastro(q: &mut Quadro, cam: &Camera, r: &Rastro) {
+    let vida = r.vida.max(1e-9);
+    let t_de = |p: &Ponto| (p.idade / vida).clamp(0.0, 1.0);
+    let borda = |p: &Ponto| -> (V3, V3) {
+        let meio = escala(soma(p.a0, p.a1), 0.5);
+        let meia = escala(sub(p.a1, p.a0), sim::avaliar_seq(&r.escala_largura, &[], t_de(p)) * 0.5);
+        (sub(meio, meia), soma(meio, meia))
+    };
+    for par in r.pontos.windows(2) {
+        let (p, s) = (&par[0], &par[1]);
+        let (lp, rp) = borda(p);
+        let (ls, rs) = borda(s);
+        let tm = (t_de(p) + t_de(s)) / 2.0;
+        let cor = sim::avaliar_cor(&r.cor, tm);
+        let opacidade = (1.0 - sim::avaliar_seq(&r.transp, &[], tm)).clamp(0.0, 1.0) as f32;
+        let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        render::quad_texturizado(q, cam, [lp, rp, rs, ls], uv, &|_, _| 1.0, cor, opacidade, 0.0);
+    }
+}
+
 /// Desenha as partículas de trás para frente (maior profundidade primeiro).
 fn particulas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Imagem>, dirs: &HashMap<String, V3>) {
     let (frente, _, _) = eixos(cam);
@@ -151,13 +245,7 @@ fn desenhar_particula(
     let t = (p.idade / p.vida).clamp(0.0, 1.0);
     let tamanho = sim::avaliar_seq(&em.tamanho, &p.env_size, t);
     let opacidade = (1.0 - sim::avaliar_seq(&em.transp, &p.env_transp, t)).clamp(0.0, 1.0) as f32;
-    let mut cor = sim::avaliar_cor(&em.cor, t);
-    if em.emissao_luz > 0.0 {
-        let brilho = em.brilho.max(1.0) as f32;
-        cor = cor.map(|c| c * brilho);
-    }
-    // LightEmission (0..1) é o peso da mistura aditiva.
-    let aditivo = em.emissao_luz.clamp(0.0, 1.0) as f32;
+    let (cor, aditivo) = mistura_luz(em.emissao_luz, em.brilho, sim::avaliar_cor(&em.cor, t));
 
     // Flipbook: grade (c, l), n quadros. OneShot para em t; Loop repete pela taxa mínima.
     let (c, l) = (em.grade.0.max(1), em.grade.1.max(1));
@@ -208,6 +296,13 @@ fn desenhar_particula(
     };
 
     render::quad_texturizado(q, cam, cantos, uv, &alfa, cor, opacidade, aditivo);
+}
+
+/// LightEmission e Brightness, como nas partículas: com emissão, a cor vai ao brilho.
+/// O peso da mistura aditiva é a própria emissão (0..1).
+fn mistura_luz(emissao: f64, brilho: f64, cor: [f32; 3]) -> ([f32; 3], f32) {
+    let cor = if emissao > 0.0 { cor.map(|c| c * brilho.max(1.0) as f32) } else { cor };
+    (cor, emissao.clamp(0.0, 1.0) as f32)
 }
 
 /// Quad centrado em `c` com meios-lados (hw, hh) ao longo de e1 e e2, girado por `ang` (rad) no plano.
@@ -346,5 +441,31 @@ mod testes {
     #[test]
     fn numeros_tem_pico() {
         assert!(numeros(&saida_slash()).contains("pico"));
+    }
+
+    const FEIXE: &str = "effect t\nAttachment a on root at (0, 1.5, -3)\nAttachment b on root at (0, 1.5, -8)\nBeam f in a { Attachment0 = a, Attachment1 = b }\n";
+
+    fn cobertura_max(fonte: &str) -> f64 {
+        let e = crate::formato::ler(fonte).expect("lê");
+        simular(&e, &HashMap::new(), 0.1, 30.0, 160, 90).cobertura.iter().copied().fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn beam_aparece_e_some_com_enabled_false() {
+        assert!(cobertura_max(FEIXE) > 0.0);
+        let desligado = format!("{FEIXE}timeline {{\n0.00 set f.Enabled = false\n}}\n");
+        assert_eq!(cobertura_max(&desligado), 0.0);
+    }
+
+    #[test]
+    fn bezier_com_curva_zero_e_reta() {
+        let (a0, a1) = ([0.0, 1.5, -3.0], [0.0, 1.5, -8.0]);
+        for i in 0..=10 {
+            let p = bezier(a0, a1, [0.0, 0.0], i as f64 / 10.0);
+            assert!(len(cross(sub(p, a0), sub(a1, a0))) < 1e-9, "fora da reta em t={i}/10: {p:?}");
+        }
+        // Com curva, o ponto em t = 0.25 sai da reta (P1 empurra para +X e P2 para -X).
+        let p = bezier(a0, a1, [2.0, 2.0], 0.25);
+        assert!(len(cross(sub(p, a0), sub(a1, a0))) > 1.0, "curva reta em {p:?}");
     }
 }

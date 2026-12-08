@@ -77,15 +77,84 @@ struct Luz {
     alcance: f64,
 }
 
+/// Valores de um tween: número (campo animável) ou posição (Attachment.Position).
+#[derive(Clone, Copy)]
+enum Valores {
+    Num(f64, f64),
+    Pos([f64; 3], [f64; 3]),
+}
+
 struct Tween {
     alvo: String,
     prop: String,
-    de: f64,
-    para: f64,
+    valores: Valores,
     ini: f64,
     dur: f64,
     estilo: String,
     dir: String,
+}
+
+/// Attachment com a posição atual (muda com `set` e `tween` de Position).
+struct Att {
+    nome: String,
+    pos: [f64; 3],
+}
+
+/// Posição de um Attachment num instante, dada de fora (trilha de movimento). Vale como `set` de Position.
+#[derive(Debug, Clone)]
+pub struct Posicao {
+    pub t: f64,
+    pub att: String,
+    pub pos: [f64; 3],
+}
+
+/// Beam já lido. Liga dois Attachments; a prévia desenha a curva.
+#[derive(Debug, Clone)]
+pub struct Feixe {
+    pub nome: String,
+    pub att0: String,
+    pub att1: String,
+    pub ativo: bool,
+    pub segmentos: usize,
+    /// CurveSize0 e CurveSize1.
+    pub curva: [f64; 2],
+    /// Width0 e Width1.
+    pub largura: [f64; 2],
+    pub cor: Vec<(f64, [u8; 3])>,
+    pub transp: Vec<[f64; 3]>,
+    pub emissao_luz: f64,
+    pub brilho: f64,
+    pub textura: Option<String>,
+    pub modo: String,
+    /// TextureLength e TextureSpeed (ciclos/s).
+    pub comprimento_textura: f64,
+    pub vel_textura: f64,
+}
+
+/// Ponto gravado por um Trail: posição dos dois Attachments e idade em segundos.
+#[derive(Debug, Clone, Copy)]
+pub struct Ponto {
+    pub a0: [f64; 3],
+    pub a1: [f64; 3],
+    pub idade: f64,
+}
+
+/// Trail já lido, com os pontos vivos, do mais velho ao mais novo.
+#[derive(Debug, Clone)]
+pub struct Rastro {
+    pub nome: String,
+    pub att0: String,
+    pub att1: String,
+    pub cor: Vec<(f64, [u8; 3])>,
+    pub transp: Vec<[f64; 3]>,
+    /// WidthScale, pela idade / Lifetime.
+    pub escala_largura: Vec<[f64; 3]>,
+    pub vida: f64,
+    pub min_comp: f64,
+    pub max_comp: f64,
+    pub pontos: Vec<Ponto>,
+    /// Posições dos Attachments no último ponto gravado (o que MinLength compara).
+    ultimo: ([f64; 3], [f64; 3]),
 }
 
 /// xorshift64 (13, 7, 17). Gerador próprio, sem crate.
@@ -120,6 +189,11 @@ pub struct Sim {
     linha: Vec<Evento>,
     feitos: Vec<bool>,
     tweens: Vec<Tween>,
+    atts: Vec<Att>,
+    feixes: Vec<Feixe>,
+    rastros: Vec<Rastro>,
+    trilha: Vec<Posicao>,
+    trilha_feita: Vec<bool>,
 }
 
 impl Sim {
@@ -127,7 +201,13 @@ impl Sim {
     /// A linha do tempo roda uma vez a partir de t = 0, com ou sem `per hit`.
     /// Com `per hit` (`por_golpe`), isso é um golpe; as marcas (vários golpes) ficam para o export (m1-13).
     pub fn nova(e: &Efeito) -> Sim {
+        Sim::nova_com(e, None)
+    }
+
+    /// Como `nova`, com uma trilha opcional de posições de Attachments por instante.
+    pub fn nova_com(e: &Efeito, trilha: Option<&[Posicao]>) -> Sim {
         let pal = &e.paletas;
+        let trilha = trilha.unwrap_or(&[]).to_vec();
         let mut sim = Sim {
             agora: 0.0,
             por_golpe: e.por_golpe,
@@ -139,9 +219,17 @@ impl Sim {
             linha: e.timeline.clone(),
             feitos: vec![false; e.timeline.len()],
             tweens: Vec::new(),
+            atts: Vec::new(),
+            feixes: Vec::new(),
+            rastros: Vec::new(),
+            trilha_feita: vec![false; trilha.len()],
+            trilha,
         };
         for o in &e.objetos {
             match o.classe.as_str() {
+                "Attachment" => sim.atts.push(Att { nome: o.nome.clone(), pos: pos_attachment(o) }),
+                "Beam" => sim.feixes.push(feixe(e, o)),
+                "Trail" => sim.rastros.push(rastro(e, o)),
                 "ParticleEmitter" => {
                     let pos = pos_do_pai(e, o);
                     sim.fontes.push(fonte(e, o, pos));
@@ -153,11 +241,19 @@ impl Sim {
                     brilho: num(ler_prop(o, "Brightness", "1", pal)),
                     alcance: num(ler_prop(o, "Range", "8", pal)),
                 }),
-                _ => {} // Attachment só dá posição aos filhos
+                _ => {}
             }
         }
         sim.eventos();
+        sim.aplicar_trilha();
         sim.avancar_tweens();
+        // Trail começa no ponto onde os Attachments estão em t = 0 (depois de set e tween de t <= 0).
+        let atts = &sim.atts;
+        for r in sim.rastros.iter_mut() {
+            let (a0, a1) = (pos_att(atts, &r.att0), pos_att(atts, &r.att1));
+            r.pontos.push(Ponto { a0, a1, idade: 0.0 });
+            r.ultimo = (a0, a1);
+        }
         sim
     }
 
@@ -196,7 +292,9 @@ impl Sim {
             }
             true
         });
+        self.aplicar_trilha();
         self.avancar_tweens();
+        self.atualizar_rastros(dt);
     }
 
     pub fn agora(&self) -> f64 {
@@ -219,6 +317,19 @@ impl Sim {
         &self.fontes.iter().find(|f| f.em.nome == nome).expect("emissor não existe").em
     }
 
+    pub fn feixes(&self) -> &[Feixe] {
+        &self.feixes
+    }
+
+    pub fn rastros(&self) -> &[Rastro] {
+        &self.rastros
+    }
+
+    /// Posição atual de um Attachment (zero se não existe).
+    pub fn posicao(&self, nome: &str) -> [f64; 3] {
+        pos_att(&self.atts, nome)
+    }
+
     /// Dispara uma vez cada evento com t <= agora, na ordem do arquivo.
     fn eventos(&mut self) {
         for i in 0..self.linha.len() {
@@ -237,17 +348,26 @@ impl Sim {
                 }
                 Acao::Set { obj, prop, valor: txt } => self.set(&obj, &prop, &txt),
                 Acao::Tween { obj, prop, de, para, dur, estilo, direcao } => {
-                    // 🟡 só números (Brightness, Range, Rate); tween de cor é ignorado aqui.
-                    let (Ok(Valor::Num(de)), Ok(Valor::Num(para))) =
-                        (valor::ler(&Tipo::Numero, &de), valor::ler(&Tipo::Numero, &para))
-                    else {
-                        continue;
+                    // 🟡 só números (Brightness, Range, Rate) e Position; tween de cor é ignorado aqui.
+                    let valores = if prop == "Position" {
+                        let (Ok(Valor::V3(de)), Ok(Valor::V3(para))) =
+                            (valor::ler(&Tipo::Vector3, &de), valor::ler(&Tipo::Vector3, &para))
+                        else {
+                            continue;
+                        };
+                        Valores::Pos(de, para)
+                    } else {
+                        let (Ok(Valor::Num(de)), Ok(Valor::Num(para))) =
+                            (valor::ler(&Tipo::Numero, &de), valor::ler(&Tipo::Numero, &para))
+                        else {
+                            continue;
+                        };
+                        Valores::Num(de, para)
                     };
                     self.tweens.push(Tween {
                         alvo: obj,
                         prop,
-                        de,
-                        para,
+                        valores,
                         ini: t,
                         dur,
                         estilo: estilo.unwrap_or_else(|| "Quad".into()),
@@ -260,8 +380,17 @@ impl Sim {
 
     fn set(&mut self, alvo: &str, prop: &str, txt: &str) {
         if prop == "Enabled" {
+            let ativo = matches!(lerv(&Tipo::Bool, txt, &[]), Valor::Bool(true));
             if let Some(f) = self.fontes.iter_mut().find(|f| f.em.nome == alvo) {
-                f.aj.ativo = matches!(lerv(&Tipo::Bool, txt, &[]), Valor::Bool(true));
+                f.aj.ativo = ativo;
+            }
+            if let Some(f) = self.feixes.iter_mut().find(|f| f.nome == alvo) {
+                f.ativo = ativo;
+            }
+        } else if prop == "Position" {
+            let v = v3(lerv(&Tipo::Vector3, txt, &self.paletas));
+            if let Some(p) = self.att_mut(alvo) {
+                *p = v;
             }
         } else if prop == "Color" {
             if let Some(l) = self.luzes.iter_mut().find(|l| l.nome == alvo) {
@@ -293,13 +422,64 @@ impl Sim {
         let mut tweens = std::mem::take(&mut self.tweens);
         tweens.retain(|tw| {
             let p = if tw.dur <= 0.0 { 1.0 } else { ((agora - tw.ini) / tw.dur).clamp(0.0, 1.0) };
-            let v = tw.de + (tw.para - tw.de) * easing(&tw.estilo, &tw.dir, p);
-            if let Some(c) = self.campo(&tw.alvo, &tw.prop) {
-                *c = v;
+            let k = easing(&tw.estilo, &tw.dir, p);
+            match tw.valores {
+                Valores::Num(de, para) => {
+                    if let Some(c) = self.campo(&tw.alvo, &tw.prop) {
+                        *c = de + (para - de) * k;
+                    }
+                }
+                Valores::Pos(de, para) => {
+                    if let Some(pos) = self.att_mut(&tw.alvo) {
+                        *pos = std::array::from_fn(|i| de[i] + (para[i] - de[i]) * k);
+                    }
+                }
             }
             p < 1.0
         });
         self.tweens = tweens;
+    }
+
+    /// Aplica as posições da trilha com t <= agora que ainda não foram aplicadas, na ordem dada.
+    fn aplicar_trilha(&mut self) {
+        for i in 0..self.trilha.len() {
+            if self.trilha_feita[i] || self.trilha[i].t > self.agora {
+                continue;
+            }
+            self.trilha_feita[i] = true;
+            let (att, pos) = (self.trilha[i].att.clone(), self.trilha[i].pos);
+            if let Some(p) = self.att_mut(&att) {
+                *p = pos;
+            }
+        }
+    }
+
+    fn att_mut(&mut self, nome: &str) -> Option<&mut [f64; 3]> {
+        self.atts.iter_mut().find(|a| a.nome == nome).map(|a| &mut a.pos)
+    }
+
+    /// Trail: grava um ponto quando algum Attachment andou >= MinLength desde o último ponto gravado.
+    /// Envelhece os pontos, tira os que passaram do Lifetime e corta os mais velhos pelo MaxLength.
+    fn atualizar_rastros(&mut self, dt: f64) {
+        let atts = &self.atts;
+        for r in self.rastros.iter_mut() {
+            for p in r.pontos.iter_mut() {
+                p.idade += dt;
+            }
+            let (a0, a1) = (pos_att(atts, &r.att0), pos_att(atts, &r.att1));
+            if dist(a0, r.ultimo.0).max(dist(a1, r.ultimo.1)) >= r.min_comp {
+                r.pontos.push(Ponto { a0, a1, idade: 0.0 });
+                r.ultimo = (a0, a1);
+            }
+            let vida = r.vida;
+            r.pontos.retain(|p| p.idade < vida);
+            // 🟡 MaxLength em studs, medido pelo caminho do A0; tira os mais velhos até caber.
+            if r.max_comp > 0.0 {
+                while r.pontos.len() > 1 && comprimento(&r.pontos) > r.max_comp {
+                    r.pontos.remove(0);
+                }
+            }
+        }
     }
 }
 
@@ -425,14 +605,19 @@ fn produto(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// Posição de um Attachment: âncora + offset. Sem rotação.
+/// Posição do pai Attachment de `o`.
 fn pos_do_pai(e: &Efeito, o: &Objeto) -> [f64; 3] {
     let Pai::Objeto(att) = &o.pai else {
         return [0.0; 3];
     };
-    let Some(a) = e.objetos.iter().find(|x| x.nome == *att) else {
-        return [0.0; 3];
-    };
+    match e.objetos.iter().find(|x| x.nome == *att) {
+        Some(a) => pos_attachment(a),
+        None => [0.0; 3],
+    }
+}
+
+/// Posição de um Attachment: âncora + offset. Sem rotação. Attachment dentro de Part fica na origem.
+fn pos_attachment(a: &Objeto) -> [f64; 3] {
     match &a.pai {
         Pai::Ancora { nome, pos } => {
             let base = ancora(nome);
@@ -444,6 +629,66 @@ fn pos_do_pai(e: &Efeito, o: &Objeto) -> [f64; 3] {
         }
         Pai::Objeto(_) => [0.0; 3],
     }
+}
+
+fn pos_att(atts: &[Att], nome: &str) -> [f64; 3] {
+    atts.iter().find(|a| a.nome == nome).map_or([0.0; 3], |a| a.pos)
+}
+
+fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+}
+
+/// Comprimento do rastro: soma das distâncias entre pontos seguidos do A0.
+fn comprimento(pontos: &[Ponto]) -> f64 {
+    pontos.windows(2).map(|w| dist(w[0].a0, w[1].a0)).sum()
+}
+
+/// Beam com os padrões do banco quando a prop falta. Attachment0 e Attachment1 vêm do texto cru.
+fn feixe(e: &Efeito, o: &Objeto) -> Feixe {
+    let pal = &e.paletas;
+    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
+    Feixe {
+        nome: o.nome.clone(),
+        att0: att_prop(o, "Attachment0"),
+        att1: att_prop(o, "Attachment1"),
+        ativo: matches!(p("Enabled", "true"), Valor::Bool(true)),
+        segmentos: num(p("Segments", "10")).max(1.0) as usize,
+        curva: [num(p("CurveSize0", "0")), num(p("CurveSize1", "0"))],
+        largura: [num(p("Width0", "1")), num(p("Width1", "1"))],
+        cor: seq_cor(p("Color", "#FFFFFF")),
+        transp: seq_num(p("Transparency", "[0:0, 1:0]")),
+        emissao_luz: num(p("LightEmission", "0")),
+        brilho: num(p("Brightness", "1")),
+        textura: textura(e, o),
+        modo: texto(p("TextureMode", "Wrap")),
+        comprimento_textura: num(p("TextureLength", "1")),
+        vel_textura: num(p("TextureSpeed", "0")),
+    }
+}
+
+/// Trail com os padrões do banco (Lifetime 2 e MinLength 0.1 são os da prévia).
+fn rastro(e: &Efeito, o: &Objeto) -> Rastro {
+    let pal = &e.paletas;
+    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
+    Rastro {
+        nome: o.nome.clone(),
+        att0: att_prop(o, "Attachment0"),
+        att1: att_prop(o, "Attachment1"),
+        cor: seq_cor(p("Color", "#FFFFFF")),
+        transp: seq_num(p("Transparency", "[0:0, 1:0]")),
+        escala_largura: seq_num(p("WidthScale", "[0:1, 1:1]")),
+        vida: num(p("Lifetime", "2")),
+        min_comp: num(p("MinLength", "0.1")),
+        max_comp: num(p("MaxLength", "0")),
+        pontos: Vec::new(),
+        ultimo: ([0.0; 3], [0.0; 3]),
+    }
+}
+
+/// Nome do Attachment ligado por `prop` (Attachment0 ou Attachment1).
+fn att_prop(o: &Objeto, prop: &str) -> String {
+    o.props.iter().find(|p| p.nome == prop).map_or(String::new(), |p| p.valor.trim().to_string())
 }
 
 /// Âncoras da cena de prévia (genérica, não é medida do Roblox).
@@ -744,5 +989,74 @@ mod testes {
             assert_eq!(p.pos, q.pos);
             assert_eq!(p.vida, q.vida);
         }
+    }
+
+    const ATT: &str = "effect t\nAttachment a on root\nAttachment b on root at (0, 0, -5)\n";
+
+    #[test]
+    fn set_position_move_attachment() {
+        let fonte = format!("{ATT}timeline {{\n0.00 set a.Position = (1, 2, 3)\n}}\n");
+        let s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        assert_eq!(s.posicao("a"), [1.0, 2.0, 3.0]);
+        assert_eq!(s.posicao("b"), [0.0, 0.0, -5.0]);
+    }
+
+    #[test]
+    fn tween_position_move_attachment() {
+        let fonte = format!("{ATT}timeline {{\n0.10 tween a.Position (0, 0, 0) -> (2, 0, 0) 0.2\n}}\n");
+        let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        ate_exato(&mut s, 0.05);
+        assert_eq!(s.posicao("a")[0], 0.0);
+        ate_exato(&mut s, 0.2);
+        let x = s.posicao("a")[0];
+        assert!(x > 0.0 && x < 2.0, "x {x}");
+        ate_exato(&mut s, 0.5);
+        assert!((s.posicao("a")[0] - 2.0).abs() < 1e-9);
+    }
+
+    const TRAIL_MOVIDO: &str = "\ntimeline {\n0.10 tween a.Position (0, 0, 0) -> (2, 0, 0) 0.2\n}\n";
+
+    #[test]
+    fn trail_cria_pontos_e_expira_depois_do_lifetime() {
+        let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, Lifetime = 0.5 }}{TRAIL_MOVIDO}");
+        let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        ate_exato(&mut s, 0.25);
+        let pontos = &s.rastros()[0].pontos;
+        assert!(pontos.len() > 1, "pontos {}", pontos.len());
+        assert!(pontos.iter().all(|p| p.idade < 0.5));
+        ate_exato(&mut s, 0.9);
+        assert!(s.rastros()[0].pontos.is_empty());
+    }
+
+    #[test]
+    fn trail_min_length_nao_grava_movimento_pequeno() {
+        let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, MinLength = 100 }}{TRAIL_MOVIDO}");
+        let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        ate_exato(&mut s, 0.3);
+        assert_eq!(s.rastros()[0].pontos.len(), 1);
+    }
+
+    #[test]
+    fn trilha_move_attachment_e_trail_reage() {
+        let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, Lifetime = 0.5 }}\n");
+        let trilha = [Posicao { t: 0.1, att: "a".into(), pos: [2.0, 0.0, 0.0] }];
+        let mut s = Sim::nova_com(&formato::ler(&fonte).expect("lê"), Some(&trilha));
+        ate_exato(&mut s, 0.05);
+        assert_eq!(s.posicao("a"), [0.0; 3]);
+        ate_exato(&mut s, 0.2);
+        assert_eq!(s.posicao("a"), [2.0, 0.0, 0.0]);
+        assert!(s.rastros()[0].pontos.len() > 1, "pontos {}", s.rastros()[0].pontos.len());
+        ate_exato(&mut s, 0.9);
+        assert!(s.rastros()[0].pontos.is_empty());
+    }
+
+    #[test]
+    fn trail_max_length_corta_os_mais_velhos() {
+        let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, MaxLength = 0.5 }}{TRAIL_MOVIDO}");
+        let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        ate_exato(&mut s, 0.3);
+        let pontos = &s.rastros()[0].pontos;
+        assert!(comprimento(pontos) <= 0.5 + 1e-9, "comprimento {}", comprimento(pontos));
+        assert!(pontos.len() >= 2);
     }
 }
