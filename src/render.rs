@@ -263,7 +263,10 @@ pub fn triangulo(q: &mut Quadro, cam: &Camera, a: V3, b: V3, c: V3, cor: [f32; 3
 /// Quad com textura, sem escrever profundidade. `tex` dá o RGBA (0..1) em (u, v); o alfa do texel vezes
 /// `opacidade` é a cobertura. A cor do pixel é `cor * texel` por canal (🟡 doc: Color se aplica à textura;
 /// multiplicação a confirmar no Studio).
-/// Mistura: normal = dst*(1-a) + c*a; aditiva = dst + c*a; resultado = normal*(1-aditivo) + aditiva*aditivo.
+/// Mistura: normal = dst*(1-a) + c*a; aditiva = dst + c*a; resultado = normal*(1-e) + aditiva*e, com e = `emissao` em 0..1.
+/// 🟡 Emissão negativa escurece e satura: res = normal - |e|*a*(dst*(1-c) + 0.12), cortado em 0..1, sem limite em |e|.
+/// Medido no Studio (2026-12-08, sparkles_main, Color (255,80,20), parede (60,65,77)): LE 1 centro (221,135,98),
+/// LE 0 centro (182,54,13), LE -1 centro (159,16,0), meio (105,4,0), halo (67,15,7). O G do fundo 65 vira 4.
 // ponytail: a mistura do Roblox não é pública; esta fórmula é uma aproximação a calibrar contra o Studio.
 pub fn quad_texturizado(
     q: &mut Quadro,
@@ -273,7 +276,7 @@ pub fn quad_texturizado(
     tex: &dyn Fn(f64, f64) -> [f32; 4],
     cor: [f32; 3],
     opacidade: f32,
-    aditivo: f32,
+    emissao: f32,
 ) {
     let Some(pc) = projetar_todos(cam, cantos) else { return };
     let (w, h) = (q.w, q.h);
@@ -304,8 +307,12 @@ pub fn quad_texturizado(
             let mut res = [0.0f32; 3];
             for k in 0..3 {
                 let normal = dst[k] * (1.0 - a) + c[k] * a;
-                let aditiva = dst[k] + c[k] * a;
-                res[k] = normal * (1.0 - aditivo) + aditiva * aditivo;
+                res[k] = if emissao < 0.0 {
+                    (normal - (-emissao) * a * (dst[k] * (1.0 - c[k]) + 0.12)).clamp(0.0, 1.0)
+                } else {
+                    let aditiva = dst[k] + c[k] * a;
+                    normal * (1.0 - emissao) + aditiva * emissao
+                };
             }
             q.cor[i] = res;
         });
@@ -510,6 +517,33 @@ mod testes {
         let mut q = Quadro::novo(100, 100, [0.5, 0.5, 0.5]);
         quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| [1.0; 4], [0.5, 0.0, 0.0], 1.0, 1.0);
         assert_eq!(q.cor[50 * 100 + 50], [1.0, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn emissao_negativa_escurece_e_satura() {
+        let cantos = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
+        let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let fundo = [60.0 / 255.0, 65.0 / 255.0, 77.0 / 255.0];
+        let cor = [1.0, 80.0 / 255.0, 20.0 / 255.0];
+        let mut q = Quadro::novo(100, 100, fundo);
+        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| [1.0; 4], cor, 1.0, -1.0);
+        let c = q.cor[50 * 100 + 50];
+        assert!(c[1] < 0.1 && c[0] > 0.5, "LE -1 deveria escurecer e saturar, veio {c:?}");
+    }
+
+    #[test]
+    fn emissao_zero_e_mistura_normal() {
+        let cantos = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
+        let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let fundo = [60.0 / 255.0, 65.0 / 255.0, 77.0 / 255.0];
+        let cor = [1.0, 80.0 / 255.0, 20.0 / 255.0];
+        let mut q = Quadro::novo(100, 100, fundo);
+        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| [1.0; 4], cor, 0.5, 0.0);
+        let c = q.cor[50 * 100 + 50];
+        for k in 0..3 {
+            let esperado = fundo[k] * 0.5 + cor[k] * 0.5;
+            assert!((c[k] - esperado).abs() < 1e-6, "canal {k}: {} != {esperado}", c[k]);
+        }
     }
 
     #[test]

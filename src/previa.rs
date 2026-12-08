@@ -341,9 +341,9 @@ fn desenhar_feixe(q: &mut Quadro, cam: &Camera, sim: &Sim, f: &Feixe, texturas: 
         let (ua, ub) = (u_de(i), u_de(i + 1));
         let uv = [[ua, 0.0], [ua, 1.0], [ub, 1.0], [ub, 0.0]];
         let tm = (i as f64 + 0.5) / n as f64;
-        let (cor, aditivo) = mistura_luz(f.emissao_luz, f.brilho, sim::avaliar_cor(&f.cor, tm));
+        let (cor, emissao) = mistura_luz(f.emissao_luz, f.brilho, sim::avaliar_cor(&f.cor, tm));
         let opacidade = (1.0 - sim::avaliar_seq(&f.transp, &[], tm)).clamp(0.0, 1.0) as f32;
-        render::quad_texturizado(q, cam, cantos, uv, &texel, cor, opacidade, aditivo);
+        render::quad_texturizado(q, cam, cantos, uv, &texel, cor, opacidade, emissao);
     }
 }
 
@@ -392,7 +392,12 @@ fn desenhar_particula(
     let t = (p.idade / p.vida).clamp(0.0, 1.0);
     let tamanho = sim::avaliar_seq(&em.tamanho, &p.env_size, t);
     let opacidade = (1.0 - sim::avaliar_seq(&em.transp, &p.env_transp, t)).clamp(0.0, 1.0) as f32;
-    let (cor, aditivo) = mistura_luz(em.emissao_luz, em.brilho, sim::avaliar_cor(&em.cor, t));
+    let (cor, emissao) = mistura_luz(em.emissao_luz, em.brilho, sim::avaliar_cor(&em.cor, t));
+    // 🟡 Squash ao longo da vida, com envelope como Size. s > 0 estreita a largura (×(1 - s)) e alonga a altura
+    // (×(1 + 0.25 s)); s < 0 faz o contrário (largura ×(1 + 0.25|s|), altura ×(1 - |s|)). Medido: s = 0.5 deu largura
+    // 0.44× e altura 1.12×. s é limitado a -1..1 para a altura não inverter.
+    let s = sim::avaliar_seq(&em.squash, &p.env_squash, t).clamp(-1.0, 1.0);
+    let (fw, fh) = if s >= 0.0 { (1.0 - s, 1.0 + 0.25 * s) } else { (1.0 + 0.25 * -s, 1.0 + s) };
 
     // Flipbook: grade (c, l), n quadros. OneShot para em t; Loop repete pela taxa mínima.
     let (c, l) = (em.grade.0.max(1), em.grade.1.max(1));
@@ -432,27 +437,30 @@ fn desenhar_particula(
     let meio = tamanho;
     let rot = (p.rot0 + p.rotvel * p.idade).to_radians();
     let (_, direita, cima) = eixos(cam);
+    // O squash age nos meios-lados antes da rotação: e1 é sempre a largura, e2 a altura.
+    let (hw, hh) = (meio * fw, meio * fh);
     let cantos = match em.orientacao.as_str() {
         "VelocityPerpendicular" => {
             let e1 = perp(dir_vel, [1.0, 0.0, 0.0]);
-            quad(centro, e1, cross(dir_vel, e1), (meio, meio), rot)
+            quad(centro, e1, cross(dir_vel, e1), (hw, hh), rot)
         }
         // Lado voltado para a câmera; o comprimento vai ao longo da velocidade (fator 2, 🟡).
-        "VelocityParallel" => quad(centro, perp(dir_vel, para_cam), dir_vel, (meio, 2.0 * meio), 0.0),
-        "FacingCameraWorldUp" => quad(centro, direita, [0.0, 1.0, 0.0], (meio, meio), 0.0),
-        _ => quad(centro, direita, cima, (meio, meio), rot), // FacingCamera
+        "VelocityParallel" => quad(centro, perp(dir_vel, para_cam), dir_vel, (hw, 2.0 * hh), 0.0),
+        "FacingCameraWorldUp" => quad(centro, direita, [0.0, 1.0, 0.0], (hw, hh), 0.0),
+        _ => quad(centro, direita, cima, (hw, hh), rot), // FacingCamera
     };
 
-    render::quad_texturizado(q, cam, cantos, uv, &texel, cor, opacidade, aditivo);
+    render::quad_texturizado(q, cam, cantos, uv, &texel, cor, opacidade, emissao);
 }
 
 /// Brightness multiplica a cor em espaço linear, com qualquer LightEmission, cortada em 1
 /// (🟢 medido: cinza 0,5 com Brightness 3 e LightEmission 0 mediu 207/255 no Studio).
-/// O peso da mistura aditiva é a própria emissão (0..1).
+/// O peso da mistura aditiva é a própria emissão, cortada em 1 para cima. 🟡 Emissão negativa passa
+/// sem corte e escurece em `quad_texturizado`.
 fn mistura_luz(emissao: f64, brilho: f64, cor: [f32; 3]) -> ([f32; 3], f32) {
     let b = brilho.max(0.0) as f32;
     let cor = cor.map(|c| srgb(linear(c) * b).min(1.0));
-    (cor, emissao.clamp(0.0, 1.0) as f32)
+    (cor, emissao.min(1.0) as f32)
 }
 
 /// sRGB → linear, fórmula IEC 61966-2-1.
@@ -736,6 +744,49 @@ mod testes {
                 assert!((c - o).abs() < 1e-4, "{c} != {o}");
             }
         }
+    }
+
+    /// Quadro com mais pixels da cor dada (a partícula ainda não existe no quadro 0).
+    fn quadro_de_pico(s: &Saida, cor: [u8; 4]) -> &Imagem {
+        s.quadros.iter().max_by_key(|q| q.rgba.chunks(4).filter(|p| *p == cor).count()).expect("sem quadros")
+    }
+
+    /// Largura e altura, em pixels, da caixa que envolve os pixels da cor dada no quadro de pico.
+    fn caixa_da_cor(s: &Saida, cor: [u8; 4]) -> (u32, u32) {
+        let im = quadro_de_pico(s, cor);
+        let pts: Vec<(u32, u32)> = im.rgba.chunks(4).enumerate().filter(|(_, p)| *p == cor).map(|(i, _)| (i as u32 % im.w, i as u32 / im.w)).collect();
+        let x0 = pts.iter().map(|p| p.0).min().expect("cor ausente");
+        let x1 = pts.iter().map(|p| p.0).max().expect("cor ausente");
+        let y0 = pts.iter().map(|p| p.1).min().expect("cor ausente");
+        let y1 = pts.iter().map(|p| p.1).max().expect("cor ausente");
+        (x1 - x0 + 1, y1 - y0 + 1)
+    }
+
+    /// Um emissor de partículas paradas (Speed 0) com textura vermelha cheia, de Size 2 e o Squash dado.
+    fn saida_de_emissor_com_squash(squash: &str) -> (Saida, u32, u32) {
+        let extra = if squash.is_empty() { String::new() } else { format!(", Squash = {squash}") };
+        // Na frente do boneco (que está na origem), para a oclusão não cortar a caixa.
+        let fonte = format!("effect t\nAttachment a on root at (0, 1.5, 3)\nParticleEmitter p in a {{ Texture = \"red\", Rate = 50, Lifetime = 1, Speed = 0, Color = #FFFFFF, Size = 2{extra} }}\n");
+        let mut texturas = HashMap::new();
+        texturas.insert("red".to_string(), Imagem { w: 8, h: 8, rgba: [255, 0, 0, 255].repeat(64) });
+        let s = simular(&crate::formato::ler(&fonte).expect("lê"), &texturas, 0.1, 30.0, 160, 90, Enquadre::default());
+        let (w, h) = caixa_da_cor(&s, [255, 0, 0, 255]);
+        (s, w, h)
+    }
+
+    #[test]
+    fn squash_positivo_estreita_a_particula() {
+        let (_, w, h) = saida_de_emissor_com_squash("0.5");
+        assert!((w as f64 / h as f64) < 0.7, "caixa {w}x{h}");
+    }
+
+    #[test]
+    fn sem_squash_particula_e_quadrada_e_cheia() {
+        let (s, w, h) = saida_de_emissor_com_squash("");
+        let ratio = w as f64 / h as f64;
+        assert!((0.8..=1.25).contains(&ratio), "caixa {w}x{h}");
+        let cheios = quadro_de_pico(&s, [255, 0, 0, 255]).rgba.chunks(4).filter(|p| *p == [255, 0, 0, 255]).count() as u32;
+        assert_eq!(cheios, w * h, "textura quadrada não cheia em {w}x{h}");
     }
 
     /// Luminância média da cena base (sem efeito), de 0 a 1.

@@ -20,7 +20,7 @@ const SEMENTE: u64 = 1;
 pub const ANCORAS: [&str; 6] = ["root", "hand", "weapon.base", "weapon.tip", "target", "world"];
 
 /// Uma partícula viva. `env_size` e `env_transp` têm um envelope por ponto das
-/// sequências de Size e de Transparency, sorteado na emissão.
+/// sequências de Size, de Transparency e de Squash, sorteado na emissão.
 #[derive(Debug, Clone)]
 pub struct Particula {
     pub emissor: String,
@@ -32,15 +32,17 @@ pub struct Particula {
     pub rotvel: f64,
     pub env_size: Vec<f64>,
     pub env_transp: Vec<f64>,
+    pub env_squash: Vec<f64>,
 }
 
-/// Emissor já lido. `tamanho` e `transp` são [tempo, valor, envelope].
+/// Emissor já lido. `tamanho`, `transp` e `squash` são [tempo, valor, envelope].
 #[derive(Debug, Clone)]
 pub struct Emissor {
     pub nome: String,
     pub pos: [f64; 3],
     pub tamanho: Vec<[f64; 3]>,
     pub transp: Vec<[f64; 3]>,
+    pub squash: Vec<[f64; 3]>,
     pub cor: Vec<(f64, [u8; 3])>,
     pub emissao_luz: f64,
     pub brilho: f64,
@@ -759,6 +761,7 @@ fn criar(f: &Fonte, rng: &mut Rng) -> Particula {
         // 🟡 envelope: uniforme em [-e, e] por ponto da sequência.
         env_size: f.em.tamanho.iter().map(|p| rng.uniforme(-p[2], p[2])).collect(),
         env_transp: f.em.transp.iter().map(|p| rng.uniforme(-p[2], p[2])).collect(),
+        env_squash: f.em.squash.iter().map(|p| rng.uniforme(-p[2], p[2])).collect(),
     }
 }
 
@@ -967,7 +970,7 @@ fn ancora(nome: &str) -> [f64; 3] {
 }
 
 /// Monta o emissor e seus ajustes, com os padrões do banco quando a prop falta.
-/// Squash (padrão `[0:0, 1:0]` do banco) não é lido: a prévia não deforma partículas.
+/// Squash (padrão `[0:0, 1:0]` do banco, sem deformação) é lido como sequência, como Size.
 fn fonte(e: &Efeito, o: &Objeto, pos: [f64; 3]) -> Fonte {
     let pal = &e.paletas;
     let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
@@ -986,6 +989,7 @@ fn fonte(e: &Efeito, o: &Objeto, pos: [f64; 3]) -> Fonte {
             pos,
             tamanho: seq_num(p("Size", "[0:1, 1:1]")),
             transp: seq_num(p("Transparency", "[0:0, 1:0]")),
+            squash: seq_num(p("Squash", "[0:0, 1:0]")),
             cor: seq_cor(p("Color", "#FFFFFF")),
             emissao_luz: num(p("LightEmission", "0")),
             brilho: num(p("Brightness", "1")),
