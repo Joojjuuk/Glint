@@ -1,0 +1,7 @@
+tex corte_realista 1024 grid 4x4 style realista
+  shape arco = arc(r = 0.33, sweep = 170deg, width = 0.07 -> 0.02, taper = start, start = 80deg)
+             | rip(amount = 0.12, scale = 8, seed = 9)
+             | sweep(angle = 0deg -> 35deg)
+             | holes(from = 0.6, amount = 0 -> 0.8, scale = 6, seed = 3)
+  out body = blur(arco, 3px)
+  out glow = blur(arco, 10px) * 0.8
