@@ -1,0 +1,17 @@
+# um erro de cada tipo do marco 0 (o check tem de apontar todos)
+effect com_erros
+
+Attachment centro on root at (0, 1.5, -3)
+Attachment solto on mao
+
+layer core: ParticleEmitter in centro {
+  SpreadAngel = (15, 120)
+  VelocitySpread = 30
+  FlipbookLayout = Grid5x5
+  LightInfluence = 2
+  Size = [0.1:6, 1:8]
+  Rate = 500
+  Lifetime = 0.5..0.2
+}
+layer orfa: ParticleEmitter in nada { Rate = 0 }
+Fire fogo in centro { }
