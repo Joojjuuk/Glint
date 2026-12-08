@@ -24,12 +24,19 @@ fn ferramentas() -> Value {
     json!([
         {"name": "spec", "description": "Formato do .glint e tópicos (particle, criacao)",
          "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}}},
-        {"name": "run", "description": "Gera texturas, verifica, desenha prévia e mede um efeito .glint",
-         "inputSchema": {"type": "object", "properties": {"arquivo": arq, "saida": saida}, "required": ["arquivo"]}},
+        {"name": "run", "description": "Gera texturas, verifica, desenha prévia e mede um efeito .glint; com ref, compara com a referência",
+         "inputSchema": {"type": "object", "properties": {"arquivo": arq, "saida": saida,
+                         "ref": {"type": "string", "description": "Nome de uma referência (ref add)"}},
+                         "required": ["arquivo"]}},
         {"name": "tex", "description": "Gera as texturas (flipbooks) descritas num .glint",
          "inputSchema": {"type": "object", "properties": {"arquivo": arq, "saida": saida}, "required": ["arquivo"]}},
-        {"name": "ref", "description": "Comparação com referência em vídeo (marco 3)",
-         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "ref", "description": "Referência em vídeo: add grava a impressão digital, list lista, show mostra",
+         "inputSchema": {"type": "object", "properties": {
+             "acao": {"type": "string", "enum": ["add", "list", "show"]},
+             "nome": {"type": "string", "description": "Nome da referência (letras, números, - e _)"},
+             "video": {"type": "string", "description": "Vídeo de referência (só para add)"},
+             "trecho": {"type": "string", "description": "Intervalo a-b em segundos (só para add)"}},
+             "required": ["acao"]}},
         {"name": "export", "description": "Grava o efeito .glint como ModuleScript Luau",
          "inputSchema": {"type": "object", "properties": {"arquivo": arq, "luau": {"type": "string"}},
                          "required": ["arquivo", "luau"]}},
@@ -45,9 +52,31 @@ fn chamar(nome: &str, a: &Value) -> String {
     match nome {
         "spec" if s("topic").is_empty() => rodar_cli(&["spec"]),
         "spec" => rodar_cli(&["spec", "--topic", &s("topic")]),
-        "run" => com_saida("run"),
+        "run" => {
+            let mut args = vec!["run", arq.as_str()];
+            if !saida.is_empty() {
+                args.extend(["--saida", saida.as_str()]);
+            }
+            let referencia = s("ref");
+            if !referencia.is_empty() {
+                args.extend(["--ref", referencia.as_str()]);
+            }
+            rodar_cli(&args)
+        }
         "tex" => com_saida("tex"),
-        "ref" => "saida: 0\ncomparação com vídeo chega no marco 3\n".into(),
+        "ref" => {
+            let (acao, nome_ref, video, trecho) = (s("acao"), s("nome"), s("video"), s("trecho"));
+            let mut args = match acao.as_str() {
+                "add" => vec!["ref", "add", nome_ref.as_str(), video.as_str()],
+                "list" => vec!["ref", "list"],
+                "show" => vec!["ref", "show", nome_ref.as_str()],
+                _ => return format!("saida: 2\nação desconhecida: `{acao}` (use add, list ou show)\n"),
+            };
+            if acao == "add" && !trecho.is_empty() {
+                args.extend(["--trecho", trecho.as_str()]);
+            }
+            rodar_cli(&args)
+        }
         "export" => rodar_cli(&["export", &arq, "--luau", &s("luau")]),
         _ => format!("saida: 2\nferramenta desconhecida: {nome}\n"),
     }

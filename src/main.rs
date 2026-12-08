@@ -25,7 +25,7 @@ use esquema::Tipo;
 
 const USO: &str = "uso: glint check <arquivo>
      glint spec [--topic particle|criacao]
-     glint run <efeito.glint> [--saida <pasta>] [--dur <s>] [--trilha <t.csv>]
+     glint run <efeito.glint> [--saida <pasta>] [--dur <s>] [--trilha <t.csv>] [--ref <nome>]
      glint tex <arquivo.glint> [--saida <pasta>]
      glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]
      glint assets ligar <arquivo.glint> <textura[.camada]> <id>
@@ -157,16 +157,25 @@ fn gerar_tex(args: &[&str]) -> i32 {
     if erro { 1 } else { 0 }
 }
 
-/// `glint run <efeito.glint> [--saida <pasta>] [--dur <s>]`: check, texturas, prévia e números.
-/// 0 = ok, 1 = Erro no efeito, numa textura ou numa folha, 2 = uso ou arquivo ilegível.
+/// `glint run <efeito.glint> [--saida <pasta>] [--dur <s>] [--ref <nome>]`: check, texturas, prévia e números.
+/// 0 = ok, 1 = Erro no efeito, numa textura ou numa folha, ou referência inexistente,
+/// 2 = uso ou arquivo ilegível.
 fn rodar(args: &[&str]) -> i32 {
     let Some((&arquivo, resto)) = args.split_first() else {
         eprint!("{USO}");
         return 2;
     };
-    let Some((saida, dur, trilha_csv)) = opcoes_run(resto) else {
+    let Some((saida, dur, trilha_csv, ref_nome)) = opcoes_run(resto) else {
         eprint!("{USO}");
         return 2;
+    };
+    // A referência é lida antes da simulação: nome errado falha sem gastar a prévia.
+    let ref_carregada = match ref_nome.map(carregar_ref).transpose() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("glint: {e}");
+            return 1;
+        }
     };
     let fonte = match std::fs::read_to_string(arquivo) {
         Ok(f) => f,
@@ -315,12 +324,77 @@ fn rodar(args: &[&str]) -> i32 {
     println!("---");
     println!("prévia: {} · {} · {}", arq_folha.display(), arq_densa.display(), arq_gif.display());
     println!("efeito: {}", previa::numeros(&s));
+    if let Some((quadros_ref, rgb_ref)) = &ref_carregada {
+        let nome = ref_nome.unwrap_or_default();
+        if let Err(e) = comparar_ref(nome, &efeito.nome, &s, quadros_ref, rgb_ref, &pasta) {
+            eprintln!("glint: {e}");
+            return 2;
+        }
+    }
     0
 }
 
-/// `--saida <pasta>`, `--dur <s>` e `--trilha <t.csv>`, em qualquer ordem. None = uso errado.
-fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Option<&'a str>)> {
-    let (mut saida, mut dur, mut trilha) = (None, None, None);
+/// Lê `.glint/refs/<nome>.json` e decodifica de novo o vídeo: o JSON só tem as medidas, não os pixels.
+/// Devolve os quadros medidos e os RGB, na mesma ordem.
+fn carregar_ref(nome: &str) -> Result<(Vec<referencia::QuadroRef>, Vec<Vec<u8>>), String> {
+    if !nome_ref_valido(nome) {
+        return Err(format!("nome de referência inválido `{nome}`"));
+    }
+    let caminho = caminho_ref(nome, ".json");
+    if !caminho.exists() {
+        return Err(format!("referência `{nome}` não existe (crie com `glint ref add {nome} <vídeo>`)"));
+    }
+    let texto = std::fs::read_to_string(&caminho).map_err(|e| format!("não consegui ler {}: {e}", caminho.display()))?;
+    let (_, _, quadros) = referencia::ler_json(&texto).map_err(|e| format!("{}: {e}", caminho.display()))?;
+    let (video, trecho) = referencia::origem(&texto)?;
+    let rgb = decodificar(&video, trecho)?;
+    Ok((quadros, rgb))
+}
+
+/// `--ref`: mede a prévia com as métricas da referência, alinha pelo primeiro pico, imprime a tabela
+/// e grava `<pasta>/<efeito>_vs_<nome>.png` (referência em cima, prévia embaixo).
+fn comparar_ref(
+    nome: &str,
+    efeito: &str,
+    s: &previa::Saida,
+    quadros_ref: &[referencia::QuadroRef],
+    rgb_ref: &[Vec<u8>],
+    pasta: &Path,
+) -> Result<(), String> {
+    if s.quadros.is_empty() {
+        return Err("sem quadros na prévia para comparar".into());
+    }
+    let fps = 30.0;
+    let medidos = previa::medir(s, fps);
+    let (ev_ref, ev_previa) = (referencia::eventos_de(quadros_ref, referencia::FPS), referencia::eventos_de(&medidos, fps));
+    // Prévia atrasada por `desloc`: o pico dela cai no do primeiro evento da referência.
+    let desloc = match (ev_ref.first(), ev_previa.first()) {
+        (Some(a), Some(b)) => {
+            let (pr, pp) = (referencia::virgula(a.pico, 2), referencia::virgula(b.pico, 2));
+            println!("alinhamento: pico da referência {pr} s · pico da prévia {pp} s");
+            a.pico - b.pico
+        }
+        _ => {
+            println!("alinhamento: sem evento em uma das duas; prévia sem deslocamento");
+            0.0
+        }
+    };
+    print!("{}", referencia::formatar(&referencia::comparar(quadros_ref, &medidos, referencia::FPS)));
+
+    let n = quadros_ref.len().min(rgb_ref.len());
+    let quadros: Vec<(f64, &[u8])> = referencia::instantes(&ev_ref, n, referencia::FPS)
+        .into_iter()
+        .map(|i| (quadros_ref[i].t, rgb_ref[i].as_slice()))
+        .collect();
+    let caminho = pasta.join(format!("{efeito}_vs_{nome}.png"));
+    imagem::salvar_png(&referencia::lado_a_lado(&quadros, s, desloc), &caminho)?;
+    println!("lado a lado: {}", caminho.display());
+    Ok(())
+}
+
+/// `--saida <pasta>`, `--dur <s>`, `--trilha <t.csv>` e `--ref <nome>`, em qualquer ordem. None = uso errado.
+fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Option<&'a str>, Option<&'a str>)> {
+    let (mut saida, mut dur, mut trilha, mut referencia) = (None, None, None, None);
     let mut it = args.iter();
     while let Some(&flag) = it.next() {
         let valor = *it.next()?;
@@ -330,10 +404,11 @@ fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Opt
                 dur = Some(valor.parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.)?)
             }
             "--trilha" => trilha = Some(valor),
+            "--ref" => referencia = Some(valor),
             _ => return None,
         }
     }
-    Some((saida, dur, trilha))
+    Some((saida, dur, trilha, referencia))
 }
 
 /// Lê e desenha uma textura `.glint`: salva uma folha por out em `<pasta>/tex/` e põe no mapa
@@ -393,6 +468,7 @@ fn sub(s: &previa::Saida, idx: &[usize]) -> previa::Saida {
         vivas: idx.iter().map(|&i| s.vivas[i]).collect(),
         pico: 0,
         mascara_pico: Vec::new(),
+        base: s.base.clone(),
     }
 }
 

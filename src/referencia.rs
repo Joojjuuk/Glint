@@ -6,6 +6,7 @@ use std::f64::consts::PI;
 use serde_json::{json, Value};
 
 use crate::imagem::Imagem;
+use crate::previa::Saida;
 use crate::validar::normalizar;
 
 /// Tamanho dos quadros e taxa. `FILTRO` pede exatamente isso ao ffmpeg.
@@ -96,46 +97,50 @@ pub fn mascaras(quadros: &[Vec<u8>], w: usize, h: usize) -> Vec<Vec<bool>> {
 /// `t` é `i / fps`, a partir de 0.
 pub fn medir(quadros: &[Vec<u8>], w: usize, h: usize, fps: f64) -> Vec<QuadroRef> {
     let masc = mascaras(quadros, w, h);
-    let total = (w * h) as f64;
     quadros
         .iter()
         .zip(&masc)
         .enumerate()
-        .map(|(i, (rgb, m))| {
-            let (mut n, mut soma_l, mut soma_rgb) = (0u64, 0f64, [0u64; 3]);
-            let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
-            for (p, &efeito) in m.iter().enumerate() {
-                if !efeito {
-                    continue;
-                }
-                let px = &rgb[p * 3..p * 3 + 3];
-                let (x, y) = ((p % w) as u32, (p / w) as u32);
-                n += 1;
-                soma_l += lum(px) as f64;
-                for c in 0..3 {
-                    soma_rgb[c] += px[c] as u64;
-                }
-                x0 = x0.min(x);
-                y0 = y0.min(y);
-                x1 = x1.max(x);
-                y1 = y1.max(y);
-            }
-            let (cor, caixa) = if n == 0 {
-                ([0; 3], [0; 4])
-            } else {
-                let cor = soma_rgb.map(|s| ((s + n / 2) / n) as u8);
-                (cor, [x0, y0, x1, y1])
-            };
-            QuadroRef {
-                t: i as f64 / fps,
-                cobertura: n as f64 / total,
-                brilho: soma_l / total,
-                cor,
-                caixa,
-                forma: normalizar(m, w, h),
-            }
-        })
+        .map(|(i, (rgb, m))| quadro_ref(rgb, m, w, h, i as f64 / fps))
         .collect()
+}
+
+/// Impressão digital de um quadro: `m` marca os pixels de efeito e `rgb` é o quadro (w x h, RGB).
+/// A referência usa a máscara da mediana; a prévia, a diferença para a cena base.
+pub fn quadro_ref(rgb: &[u8], m: &[bool], w: usize, h: usize, t: f64) -> QuadroRef {
+    let total = (w * h) as f64;
+    let (mut n, mut soma_l, mut soma_rgb) = (0u64, 0f64, [0u64; 3]);
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
+    for (p, &efeito) in m.iter().enumerate() {
+        if !efeito {
+            continue;
+        }
+        let px = &rgb[p * 3..p * 3 + 3];
+        let (x, y) = ((p % w) as u32, (p / w) as u32);
+        n += 1;
+        soma_l += lum(px) as f64;
+        for c in 0..3 {
+            soma_rgb[c] += px[c] as u64;
+        }
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    let (cor, caixa) = if n == 0 {
+        ([0; 3], [0; 4])
+    } else {
+        let cor = soma_rgb.map(|s| ((s + n / 2) / n) as u8);
+        (cor, [x0, y0, x1, y1])
+    };
+    QuadroRef {
+        t,
+        cobertura: n as f64 / total,
+        brilho: soma_l / total,
+        cor,
+        caixa,
+        forma: normalizar(m, w, h),
+    }
 }
 
 /// Folha de até 16 quadros igualmente espaçados, 4 colunas, com o efeito pintado de magenta.
@@ -177,7 +182,7 @@ pub fn resumo(nome: &str, quadros: &[QuadroRef]) -> String {
     }
 }
 
-fn virgula(x: f64, casas: usize) -> String {
+pub fn virgula(x: f64, casas: usize) -> String {
     format!("{x:.casas$}").replace('.', ",")
 }
 
@@ -380,6 +385,141 @@ fn um_menos_iou(a: &[bool], b: &[bool]) -> f64 {
         .zip(b)
         .fold((0u32, 0u32), |(i, u), (p, q)| (i + (*p && *q) as u32, u + (*p || *q) as u32));
     if uniao == 0 { 0.0 } else { 1.0 - inter as f64 / uniao as f64 }
+}
+
+/// Colunas da folha lado a lado (PLANO §8: quadros da referência em cima, da prévia embaixo).
+pub const COLUNAS_LADO: usize = 8;
+
+/// Eventos da curva de brilho de uma série de quadros.
+pub fn eventos_de(qs: &[QuadroRef], fps: f64) -> Vec<Evento> {
+    let curva: Vec<f64> = qs.iter().map(|q| q.brilho).collect();
+    eventos(&curva, fps)
+}
+
+/// Uma linha da tabela: `dif` é prévia menos referência; `ok` é se cabe na tolerância.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Linha {
+    pub metrica: String,
+    pub r: String,
+    pub p: String,
+    pub dif: String,
+    pub tol: String,
+    pub ok: bool,
+}
+
+/// Linha de número com tolerância `max(abs, rel * |ref|)`. Sem um dos lados, não passa.
+fn linha(metrica: &str, r: Option<f64>, p: Option<f64>, abs: f64, rel: f64, tol: &str) -> Linha {
+    let fmt = |v: Option<f64>| v.map_or("–".to_string(), |x| virgula(x, 2));
+    let (dif, ok) = match (r, p) {
+        (Some(r), Some(p)) => (format!("{:+.2}", p - r).replace('.', ","), (p - r).abs() <= abs.max(rel * r.abs())),
+        _ => ("–".to_string(), false),
+    };
+    Linha { metrica: metrica.into(), r: fmt(r), p: fmt(p), dif, tol: tol.into(), ok }
+}
+
+fn hex(c: [u8; 3]) -> String {
+    format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2])
+}
+
+/// Mede a referência e a prévia com as mesmas métricas (PLANO §8, passo 4). Os tempos já devem
+/// estar alinhados pelo pico: só a contagem e os intervalos entre eventos não dependem disso.
+pub fn comparar(r: &[QuadroRef], p: &[QuadroRef], fps: f64) -> Vec<Linha> {
+    let (er, ep) = (eventos_de(r, fps), eventos_de(p, fps));
+    let mut linhas = vec![Linha {
+        metrica: "nº de eventos".into(),
+        r: er.len().to_string(),
+        p: ep.len().to_string(),
+        dif: format!("{:+}", ep.len() as i64 - er.len() as i64),
+        tol: "igual".into(),
+        ok: er.len() == ep.len(),
+    }];
+    // Intervalo médio entre picos seguidos: só existe com 2 ou mais eventos.
+    let intervalo = |ev: &[Evento]| (ev.len() >= 2).then(|| (ev[ev.len() - 1].pico - ev[0].pico) / (ev.len() - 1) as f64);
+    if let Some(ir) = intervalo(&er) {
+        linhas.push(linha("intervalo entre picos (s)", Some(ir), intervalo(&ep), 0.05, 0.0, "±0,05 s"));
+    }
+    // Duração do 1º evento.
+    if let Some(a) = er.first() {
+        let b = ep.first();
+        linhas.push(linha("subida (s)", Some(a.pico - a.inicio), b.map(|e| e.pico - e.inicio), 0.0, 0.5, "±50%"));
+        linhas.push(linha("queda (s)", Some(a.fim - a.pico), b.map(|e| e.fim - e.pico), 0.0, 0.5, "±50%"));
+        linhas.push(linha("sobra (s)", Some(a.sobra), b.map(|e| e.sobra), 0.1, 0.5, "±50% ou ±0,1 s"));
+    }
+    let (cr, cp) = (cor_dominante(r), cor_dominante(p));
+    let de = delta_e(cr, cp);
+    linhas.push(Linha {
+        metrica: "ΔE da cor dominante".into(),
+        r: hex(cr),
+        p: hex(cp),
+        dif: virgula(de, 1),
+        tol: "< 20".into(),
+        ok: de < 20.0,
+    });
+    let formas = |qs: &[QuadroRef]| qs.iter().map(|q| q.forma.clone()).collect::<Vec<_>>();
+    linhas.push(linha("mudança de forma", Some(mudanca_forma(&formas(r))), Some(mudanca_forma(&formas(p))), 0.15, 0.0, "< 0,15"));
+    linhas
+}
+
+/// Tabela de `comparar` em texto, com a linha final sobre forma e cobertura.
+pub fn formatar(linhas: &[Linha]) -> String {
+    let mut s = format!("{:<24} | {:>8} | {:>8} | {:>8} | {:<14} | ok/x\n", "métrica", "ref", "prévia", "dif", "tolerância");
+    for l in linhas {
+        let ok = if l.ok { "ok" } else { "x" };
+        s += &format!("{:<24} | {:>8} | {:>8} | {:>8} | {:<14} | {ok}\n", l.metrica, l.r, l.p, l.dif, l.tol);
+    }
+    s += "forma e cobertura não comparadas: enquadramento diferente\n";
+    s
+}
+
+/// `COLUNAS_LADO` índices de quadros da referência, espaçados entre o início do 1º evento e o fim
+/// da sobra do último (com 0,1 s de folga antes). Sem evento, espaçados na referência inteira.
+pub fn instantes(evs: &[Evento], n: usize, fps: f64) -> Vec<usize> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let (ini, fim) = match (evs.first(), evs.last()) {
+        (Some(a), Some(b)) => ((a.inicio - 0.1).max(0.0), b.fim + b.sobra),
+        _ => (0.0, (n - 1) as f64 / fps),
+    };
+    let i0 = ((ini * fps).round() as usize).min(n - 1);
+    let i1 = ((fim * fps).round() as usize).min(n - 1).max(i0);
+    (0..COLUNAS_LADO).map(|k| i0 + k * (i1 - i0) / (COLUNAS_LADO - 1)).collect()
+}
+
+/// Índice do quadro cujo tempo está mais perto de `t`.
+fn mais_perto(tempos: &[f64], t: f64) -> usize {
+    tempos.iter().enumerate().min_by(|a, b| (a.1 - t).abs().total_cmp(&(b.1 - t).abs())).map_or(0, |(i, _)| i)
+}
+
+/// Grade de `COLUNAS_LADO` colunas (W x H cada, 2 px de separação): `refs` (tempo, RGB) em cima e,
+/// embaixo, a prévia no tempo `t - desloc`, que é quando ela casa com a referência em `t`.
+/// A prévia é reamostrada por vizinho mais próximo. `s` não pode estar sem quadros.
+pub fn lado_a_lado(refs: &[(f64, &[u8])], s: &Saida, desloc: f64) -> Imagem {
+    let (cw, ch) = (W, H);
+    let k = refs.len();
+    let (w, h) = (k * cw + k.saturating_sub(1) * 2, 2 * ch + 2);
+    let mut out = Imagem { w: w as u32, h: h as u32, rgba: [0, 0, 0, 255].repeat(w * h) };
+    for (c, (t, rgb)) in refs.iter().enumerate() {
+        let x0 = c * (cw + 2);
+        let quadro = &s.quadros[mais_perto(&s.tempos, t - desloc)];
+        for p in 0..cw * ch {
+            let (x, y) = (p % cw, p / cw);
+            let (xo, yo) = ((x0 + x) as u32, y as u32);
+            out.por(xo, yo, [rgb[p * 3], rgb[p * 3 + 1], rgb[p * 3 + 2], 255]);
+            let sx = (((x as f64 + 0.5) * quadro.w as f64 / cw as f64) as u32).min(quadro.w - 1);
+            let sy = (((y as f64 + 0.5) * quadro.h as f64 / ch as f64) as u32).min(quadro.h - 1);
+            out.por(xo, (ch + 2 + y) as u32, quadro.px(sx, sy));
+        }
+    }
+    out
+}
+
+/// `video` e `trecho` do JSON de `gerar_json`: o que é preciso para ler de novo os quadros.
+pub fn origem(texto: &str) -> Result<(String, Option<(f64, f64)>), String> {
+    let v: Value = serde_json::from_str(texto).map_err(|e| format!("JSON ilegível: {e}"))?;
+    let video = v["video"].as_str().ok_or("campo `video` ausente")?.to_string();
+    let trecho = v["trecho"].as_array().and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?)));
+    Ok((video, trecho))
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use std::path::Path;
 
 use crate::formato::{Efeito, Objeto};
 use crate::imagem::Imagem;
+use crate::referencia;
 use crate::render::{self, Camera, Quadro, V3, cross, dot, escala, len, norm, soma, sub};
 use crate::sim::{self, Emissor, Feixe, Particula, Ponto, Rastro, Sim};
 
@@ -24,8 +25,12 @@ pub struct Saida {
     pub vivas: Vec<usize>,
     pub pico: usize,
     pub mascara_pico: Vec<bool>,
+    /// Cena sem efeito: a referência de "o que é efeito" para `medir`.
+    pub base: Imagem,
 }
 
+/// Canal de um pixel conta como efeito se difere da cena base em mais de 24/255.
+const LIMIAR_EFEITO: i16 = 24;
 const FUNDO: [f32; 3] = [0.55, 0.62, 0.72];
 const CHAO_Y: f64 = -3.0;
 /// Caixa do alvo da cena: é também o Adornee do Highlight.
@@ -51,6 +56,7 @@ pub fn simular(e: &Efeito, texturas: &HashMap<String, Imagem>, dur: f64, fps: f6
         vivas: Vec::with_capacity(n),
         pico: 0,
         mascara_pico: Vec::new(),
+        base: base.para_imagem(),
     };
     let mut melhor = -1.0;
     for i in 0..n {
@@ -497,6 +503,31 @@ pub fn gif(s: &Saida, caminho: &Path, fps: f64) -> Result<(), String> {
         enc.write_frame(&frame).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Impressão digital da prévia, com as mesmas métricas de `referencia::medir`. O efeito é o pixel
+/// que difere da cena base (`s.base`) em mais de 24/255 em algum canal.
+pub fn medir(s: &Saida, fps: f64) -> Vec<referencia::QuadroRef> {
+    let (w, h) = (s.base.w as usize, s.base.h as usize);
+    let base = rgb_de(&s.base);
+    s.quadros
+        .iter()
+        .enumerate()
+        .map(|(i, q)| {
+            let rgb = rgb_de(q);
+            let m: Vec<bool> = base
+                .chunks_exact(3)
+                .zip(rgb.chunks_exact(3))
+                .map(|(a, b)| (0..3).any(|k| (a[k] as i16 - b[k] as i16).abs() > LIMIAR_EFEITO))
+                .collect();
+            referencia::quadro_ref(&rgb, &m, w, h, i as f64 / fps)
+        })
+        .collect()
+}
+
+/// RGB de uma imagem RGBA (sem alfa).
+fn rgb_de(img: &Imagem) -> Vec<u8> {
+    img.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect()
 }
 
 /// Resumo de uma linha: pico de cobertura, quando ocorre e quanto sobra no último quadro.
