@@ -44,8 +44,14 @@ fn aviso(linha: usize, texto: &str) -> Msg {
     Msg { nivel: Nivel::Aviso, linha, texto: texto.into(), conserto: None }
 }
 
-/// Verifica a fonte de um .glint. Vazio = nada a corrigir; ordenado por linha.
+/// Verifica a fonte de um .glint, com os avisos de estilo se a Criação estiver ligada.
+/// Vazio = nada a corrigir; ordenado por linha.
 pub fn checar(fonte: &str) -> Vec<Msg> {
+    checar_com(fonte, crate::criacao::ligada())
+}
+
+/// Como `checar`, com a Criação ligada ou não (os avisos de estilo só valem ligada).
+pub fn checar_com(fonte: &str, criacao: bool) -> Vec<Msg> {
     let efeito = match formato::ler(fonte) {
         Ok(e) => e,
         Err(erros) => return erros.into_iter().map(|e| erro(e.linha, e.msg, None)).collect(),
@@ -69,7 +75,7 @@ pub fn checar(fonte: &str) -> Vec<Msg> {
             continue;
         }
         checar_pai(&efeito, o, &mut msgs);
-        checar_props(&efeito, o, &mut msgs);
+        checar_props(&efeito, o, criacao, &mut msgs);
         checar_obrigatorias(o, &mut msgs);
     }
     checar_highlights(&efeito, &mut msgs);
@@ -254,7 +260,7 @@ fn checar_highlights(e: &Efeito, msgs: &mut Vec<Msg>) {
     }
 }
 
-fn checar_props(e: &Efeito, o: &Objeto, msgs: &mut Vec<Msg>) {
+fn checar_props(e: &Efeito, o: &Objeto, criacao: bool, msgs: &mut Vec<Msg>) {
     let c = o.classe.as_str();
     let mut vistas: Vec<&str> = Vec::new();
     let mut lidos: Vec<(&PropBruta, Valor)> = Vec::new();
@@ -271,7 +277,9 @@ fn checar_props(e: &Efeito, o: &Objeto, msgs: &mut Vec<Msg>) {
         }
     }
     avisos(c, &lidos, msgs);
-    avisos_estilo(e, o, &lidos, msgs);
+    if criacao {
+        avisos_estilo(e, o, &lidos, msgs);
+    }
 }
 
 /// Confere uma prop de `c` com o texto `txt`: existe, não é obsoleta, é escrevível,
@@ -821,7 +829,8 @@ mod testes {
 
     /// Efeito com `style estilo` numa linha 2, âncora na 3 e um ParticleEmitter `c` na 4 com `props`.
     fn com_estilo(estilo: &str, props: &str) -> Vec<Msg> {
-        checar(&format!("effect x\n  style {estilo}\nAttachment a on root\nlayer c: ParticleEmitter in a {{ {props} }}"))
+        // `checar_com(.., true)`: o teste não depende de `.glint/config` no diretório de trabalho.
+        checar_com(&format!("effect x\n  style {estilo}\nAttachment a on root\nlayer c: ParticleEmitter in a {{ {props} }}"), true)
     }
 
     #[test]

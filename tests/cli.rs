@@ -93,6 +93,75 @@ fn texto(p: &Path) -> &str {
 }
 
 #[test]
+fn config_criacao_off_desliga_receitas_e_avisos_de_estilo() {
+    let dir = pasta_temp("config-criacao");
+    // Um aviso de estilo (anime + FlipbookBlendFrames) e, fora dele, um erro e dois avisos comuns.
+    let fonte = dir.join("anime.glint");
+    std::fs::write(
+        &fonte,
+        "effect x\n  style anime\nAttachment a on root\n\
+         layer c: ParticleEmitter in a { FlipbookBlendFrames = true, Rate = 500 }\n\
+         layer d: ParticleEmitter in a { Zzz = 1, Lifetime = 0 }\n",
+    )
+    .unwrap();
+
+    let o = glint_em(&dir, &["config"]);
+    assert_eq!(codigo(&o), 0);
+    assert!(stdout(&o).contains("criacao = on"), "{}", stdout(&o));
+    let check_sem_config = glint_em(&dir, &["check", texto(&fonte)]);
+
+    let o = glint_em(&dir, &["config", "criacao", "off"]);
+    assert_eq!(codigo(&o), 0);
+    assert_eq!(std::fs::read_to_string(dir.join(".glint/config")).unwrap(), "criacao = off\n");
+
+    let o = glint_em(&dir, &["criacao", "receita", "slash"]);
+    assert_eq!(codigo(&o), 0);
+    assert!(stdout(&o).contains("Criação desligada (glint config criacao on para ligar)"), "{}", stdout(&o));
+    assert!(!stdout(&o).contains("# receita: slash"));
+
+    // Argumentos inválidos também saem 0 com a Criação desligada.
+    for args in [&["criacao", "foo"][..], &["criacao", "receita"], &["criacao"]] {
+        let o = glint_em(&dir, args);
+        assert_eq!(codigo(&o), 0, "{args:?}");
+        assert!(stdout(&o).contains("Criação desligada (glint config criacao on para ligar)"), "{}", stdout(&o));
+    }
+
+    let o = glint_em(&dir, &["spec", "--topic", "criacao"]);
+    assert_eq!(codigo(&o), 0);
+    assert!(stdout(&o).contains("Criação desligada (glint config criacao on para ligar)"), "{}", stdout(&o));
+
+    let off = glint_em(&dir, &["check", texto(&fonte)]);
+    assert_eq!(codigo(&off), 1, "{}", stdout(&off));
+    let saida_off = stdout(&off);
+    assert!(!saida_off.contains("estilo anime"), "{saida_off}");
+    assert!(saida_off.contains("Rate = 500 fora de"), "{saida_off}");
+    assert!(saida_off.contains("Rate acima de 100/s"), "{saida_off}");
+    assert!(saida_off.contains("Zzz"), "{saida_off}");
+    assert!(saida_off.contains("Lifetime 0 não emite nada"), "{saida_off}");
+
+    let o = glint_em(&dir, &["config", "criacao", "on"]);
+    assert_eq!(codigo(&o), 0);
+
+    let o = glint_em(&dir, &["criacao", "foo"]);
+    assert_eq!(codigo(&o), 2);
+
+    let o = glint_em(&dir, &["criacao", "receita", "slash"]);
+    assert_eq!(codigo(&o), 0);
+    assert!(stdout(&o).contains("# receita: slash"), "{}", stdout(&o));
+
+    // Ligada, a saída é a desligada mais o aviso de estilo; os demais achados são iguais nos dois modos.
+    let on = glint_em(&dir, &["check", texto(&fonte)]);
+    assert_eq!(codigo(&on), 1, "{}", stdout(&on));
+    let saida_on = stdout(&on);
+    assert!(saida_on.contains("estilo anime"), "{saida_on}");
+    let sem_estilo: Vec<&str> = saida_on.lines().filter(|l| !l.contains("estilo anime")).collect();
+    assert_eq!(sem_estilo, saida_off.lines().collect::<Vec<_>>());
+    assert_eq!(stdout(&check_sem_config), saida_on);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn tex_gera_folha_por_out_e_valida() {
     let dir = pasta_temp("tex-ok");
     let fonte = dir.join("t.glint");
@@ -336,9 +405,11 @@ fn run_trilha_move_o_braco_e_gera_cobertura() {
 }
 
 /// Roda o glint com `dir` como pasta atual (é ali que nasce `.glint/`, o acervo de impressões).
+/// A Criação é a do repositório (GLINT_CRIACAO), para o `.glint/config` de `dir` decidir sozinho.
 fn glint_em(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_glint"))
         .current_dir(dir)
+        .env("GLINT_CRIACAO", Path::new(env!("CARGO_MANIFEST_DIR")).join("criacao"))
         .args(args)
         .output()
         .expect("não consegui rodar o glint")

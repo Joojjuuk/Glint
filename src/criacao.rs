@@ -1,9 +1,51 @@
-//! Módulo de Criação (PLANO §6): lê a pasta de dados `criacao/`. Só lê, nunca grava.
+//! Módulo de Criação (PLANO §6): lê a pasta de dados `criacao/` e grava só `.glint/config`
+//! (`glint config criacao on|off`).
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const DESLIGADA: &str = "Criação desligada ou não encontrada (pasta criacao/ ou GLINT_CRIACAO)";
+const DESLIGADA_CONFIG: &str = "Criação desligada (glint config criacao on para ligar)";
+const CONFIG: &str = ".glint/config";
+
+/// A Criação está ligada? Sem `.glint/config` (ou sem a linha `criacao = off`), vale on.
+/// Config que existe mas não se lê (permissão, diretório, UTF-8 inválido) avisa em stderr e vale on.
+pub fn ligada() -> bool {
+    let texto = match fs::read_to_string(CONFIG) {
+        Ok(t) => t,
+        Err(e) if e.kind() == ErrorKind::NotFound => return true,
+        Err(e) => {
+            eprintln!("glint: não consegui ler {CONFIG} ({e}); Criação ligada");
+            return true;
+        }
+    };
+    !texto.lines().any(|l| l.split_once('=').is_some_and(|(k, v)| k.trim() == "criacao" && v.trim() == "off"))
+}
+
+/// `glint config` (mostra o estado) e `glint config criacao on|off` (grava `.glint/config`).
+/// 0 = ok, 1 = erro ao gravar, 2 = uso.
+pub fn config(args: &[&str]) -> i32 {
+    match args {
+        [] => {
+            println!("criacao = {}", if ligada() { "on" } else { "off" });
+            0
+        }
+        ["criacao", valor @ ("on" | "off")] => {
+            let gravar = fs::create_dir_all(".glint").and_then(|()| fs::write(CONFIG, format!("criacao = {valor}\n")));
+            if let Err(e) = gravar {
+                eprintln!("glint: não consegui gravar {CONFIG}: {e}");
+                return 1;
+            }
+            println!("criacao = {valor}");
+            0
+        }
+        _ => {
+            eprint!("{}", super::USO);
+            2
+        }
+    }
+}
 
 /// Pasta da Criação: GLINT_CRIACAO, se definida; senão `criacao` relativa ao diretório atual.
 fn pasta() -> Option<PathBuf> {
@@ -12,7 +54,12 @@ fn pasta() -> Option<PathBuf> {
 }
 
 /// Roda `f` na pasta da Criação. 0 = ok, 1 = pasta ausente ou nome inexistente.
+/// Com a Criação desligada na config, só avisa e sai 0.
 fn com_pasta(f: impl FnOnce(&Path) -> Result<String, String>) -> i32 {
+    if !ligada() {
+        println!("{DESLIGADA_CONFIG}");
+        return 0;
+    }
     let Some(dir) = pasta() else {
         eprintln!("{DESLIGADA}");
         return 1;
@@ -30,7 +77,12 @@ fn com_pasta(f: impl FnOnce(&Path) -> Result<String, String>) -> i32 {
 }
 
 /// `glint criacao receita|principio|estilo ...`. 0 = ok, 1 = pasta ausente ou nome inexistente, 2 = uso.
+/// Com a Criação desligada, avisa e sai 0, inclusive com argumentos inválidos.
 pub fn executar(args: &[&str]) -> i32 {
+    if !ligada() {
+        println!("{DESLIGADA_CONFIG}");
+        return 0;
+    }
     match args {
         ["receita", tipo] => com_pasta(|d| receita(d, tipo, None)),
         ["receita", tipo, "--style", estilo] => com_pasta(|d| receita(d, tipo, Some(estilo))),

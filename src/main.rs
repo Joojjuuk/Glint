@@ -38,6 +38,7 @@ const USO: &str = "uso: glint check <arquivo>
      glint criacao receita <tipo> [--style <estilo>]
      glint criacao principio <id>
      glint criacao estilo <nome>
+     glint config [criacao on|off]
   (a pasta da Criação é GLINT_CRIACAO, se definida, senão criacao/)
 ";
 
@@ -76,6 +77,7 @@ fn main() {
         }
         ["spec", "--topic", "criacao"] => criacao::spec(),
         ["criacao", resto @ ..] => criacao::executar(resto),
+        ["config", resto @ ..] => criacao::config(resto),
         ["tex", "validar", resto @ ..] => validar_png(resto),
         ["tex", "importar", resto @ ..] => importar_tex(resto),
         ["tex", resto @ ..] => gerar_tex(resto),
