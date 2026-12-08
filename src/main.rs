@@ -2,6 +2,7 @@ mod assets;
 mod check;
 mod desenho;
 mod esquema;
+mod exportar;
 mod formato;
 mod imagem;
 mod previa;
@@ -15,7 +16,7 @@ use std::path::Path;
 
 use esquema::Tipo;
 
-const USO: &str = "uso: glint check <arquivo>\n     glint spec [--topic particle]\n     glint tex <arquivo.glint> [--saida <pasta>]\n     glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]\n     glint assets ligar <arquivo.glint> <textura[.camada]> <id>\n";
+const USO: &str = "uso: glint check <arquivo>\n     glint spec [--topic particle]\n     glint tex <arquivo.glint> [--saida <pasta>]\n     glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]\n     glint assets ligar <arquivo.glint> <textura[.camada]> <id>\n     glint export <efeito.glint> --luau <saida.luau>\n";
 
 const SPEC_FORMATO: &str = "\
 Formato (marco 0):
@@ -50,6 +51,7 @@ fn main() {
         ["tex", "validar", resto @ ..] => validar_png(resto),
         ["tex", resto @ ..] => gerar_tex(resto),
         ["assets", "ligar", resto @ ..] => ligar_asset(resto),
+        ["export", arq, "--luau", saida] => exportar_luau(arq, saida),
         _ => {
             eprint!("{USO}");
             2
@@ -195,6 +197,46 @@ fn ligar_asset(args: &[&str]) -> i32 {
         return 2;
     }
     println!("ligado: {textura} = {normal}");
+    0
+}
+
+/// `glint export <efeito.glint> --luau <saida.luau>`: check, confere o id de cada textura e grava o ModuleScript.
+/// 0 = gravado, 1 = erro no .glint ou textura sem id, 2 = arquivo ilegível ou não gravável.
+fn exportar_luau(arquivo: &str, saida: &str) -> i32 {
+    let fonte = match std::fs::read_to_string(arquivo) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("glint: não consegui ler {arquivo}: {e}");
+            return 2;
+        }
+    };
+    let msgs = check::checar(&fonte);
+    if !msgs.is_empty() {
+        print!("{}", check::formatar(arquivo, &msgs));
+    }
+    if msgs.iter().any(|m| m.nivel == check::Nivel::Erro) {
+        return 1;
+    }
+    // Sem Erro do check, o formato lê: check já devolve os erros de sintaxe como Erro.
+    let Ok(efeito) = formato::ler(&fonte) else {
+        return 1;
+    };
+    let pasta = Path::new(arquivo).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let ids = assets::ler(pasta);
+    let luau = match exportar::gerar(&efeito, &ids, arquivo) {
+        Ok(t) => t,
+        Err(erros) => {
+            for (linha, msg) in erros {
+                println!("ERRO  {arquivo}:{linha}  {msg}");
+            }
+            return 1;
+        }
+    };
+    if let Err(e) = std::fs::write(saida, luau) {
+        eprintln!("glint: não consegui gravar {saida}: {e}");
+        return 2;
+    }
+    println!("luau: {saida}");
     0
 }
 
