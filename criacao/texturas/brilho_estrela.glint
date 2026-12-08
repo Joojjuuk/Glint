@@ -1,4 +1,4 @@
 tex brilho_estrela 256 grid 2x2 style anime
-  shape estrela = star(points = 4, r_out = 0.4 -> 0.25, r_in = 0.06, rot = 0deg -> 45deg)
+  shape estrela = star(points = 4, r_out = 0.4 -> 0.25, r_in = 0.06, sharp = 3, rot = 0deg -> 45deg)
   out body = estrela
   out glow = blur(estrela, 6px) * 0.8
