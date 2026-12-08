@@ -5,6 +5,7 @@ mod desenho;
 mod esquema;
 mod exportar;
 mod formato;
+mod impressao;
 mod imagem;
 mod mcp;
 mod previa;
@@ -188,6 +189,7 @@ fn rodar(args: &[&str]) -> i32 {
     let pasta = saida.map(PathBuf::from).unwrap_or_else(|| Path::new(".glint").join(&efeito.nome));
     let base = Path::new(arquivo).parent().unwrap_or(Path::new(""));
     let mut mapa: Mapa = HashMap::new();
+    let mut impressoes_tex = Vec::new();
     let mut erro = false;
     for t in &efeito.texturas {
         let caminho = base.join(&t.caminho);
@@ -196,7 +198,7 @@ fn rodar(args: &[&str]) -> i32 {
             return 1;
         }
         if t.caminho.ends_with(".glint") {
-            match textura_glint(&caminho, &t.nome, &pasta, &mut mapa) {
+            match textura_glint(&caminho, &t.nome, &pasta, &mut mapa, &mut impressoes_tex) {
                 Ok(achou) => erro |= achou,
                 Err(codigo) => return codigo,
             }
@@ -292,6 +294,18 @@ fn rodar(args: &[&str]) -> i32 {
         return 2;
     }
 
+    let nova = impressao::do_efeito(&s);
+    let avisos = match impressao::registrar(Path::new(impressao::ARQUIVO), &efeito.nome, nova, impressoes_tex) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("glint: {e}");
+            return 2;
+        }
+    };
+    let pico_vivas = s.vivas.iter().copied().max().unwrap_or(0);
+    for aviso in avisos.iter().chain(&impressao::custo(&ef, pico_vivas)) {
+        println!("{aviso}");
+    }
     println!("---");
     println!("prévia: {} · {} · {}", arq_folha.display(), arq_densa.display(), arq_gif.display());
     println!("efeito: {}", previa::numeros(&s));
@@ -317,13 +331,22 @@ fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Opt
 }
 
 /// Lê e desenha uma textura `.glint`: salva uma folha por out em `<pasta>/tex/` e põe no mapa
-/// `nome.out`; `nome` aponta para o primeiro out. Ok(true) = alguma folha tem Erro;
-/// Err(código) = encerra o `run` com esse código (já impresso).
-fn textura_glint(caminho: &Path, nome: &str, pasta: &Path, mapa: &mut Mapa) -> Result<bool, i32> {
+/// `nome.out`; `nome` aponta para o primeiro out. Cada folha também vai para `impressoes` (a
+/// impressão da unicidade). Ok(true) = alguma folha tem Erro; Err(código) = encerra o `run`
+/// com esse código (já impresso).
+fn textura_glint(
+    caminho: &Path,
+    nome: &str,
+    pasta: &Path,
+    mapa: &mut Mapa,
+    impressoes: &mut Vec<(String, impressao::Entrada)>,
+) -> Result<bool, i32> {
     let fonte = std::fs::read_to_string(caminho).map_err(|e| {
         println!("ERRO  {}  textura `{nome}`: {e}", caminho.display());
         1
     })?;
+    // Caminho canônico: o mesmo arquivo, visto de pastas diferentes, tem a mesma origem.
+    let origem = std::fs::canonicalize(caminho).unwrap_or_else(|_| caminho.to_path_buf()).display().to_string();
     let tex = textura::ler(&fonte).map_err(|erros| {
         for (linha, msg) in erros {
             println!("ERRO  {}:{linha}  {msg}", caminho.display());
@@ -346,6 +369,7 @@ fn textura_glint(caminho: &Path, nome: &str, pasta: &Path, mapa: &mut Mapa) -> R
         erro |= imprimir_achados(&rotulo, &achados);
         let mudanca = validar::mudanca_forma(img, tex.colunas, tex.linhas);
         println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
+        impressoes.push((impressao::chave_textura(&format!("{nome}.{out}")), impressao::da_textura(img, tex.colunas, tex.linhas, &origem)));
         mapa.insert(format!("{nome}.{out}"), img.clone());
         if k == 0 {
             mapa.insert(nome.to_string(), img.clone());
@@ -360,6 +384,9 @@ fn sub(s: &previa::Saida, idx: &[usize]) -> previa::Saida {
         quadros: idx.iter().map(|&i| s.quadros[i].clone()).collect(),
         tempos: idx.iter().map(|&i| s.tempos[i]).collect(),
         cobertura: idx.iter().map(|&i| s.cobertura[i]).collect(),
+        vivas: idx.iter().map(|&i| s.vivas[i]).collect(),
+        pico: 0,
+        mascara_pico: Vec::new(),
     }
 }
 

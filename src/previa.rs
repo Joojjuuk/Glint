@@ -15,10 +15,15 @@ use crate::render::{self, Camera, Quadro, V3, cross, dot, escala, len, norm, som
 use crate::sim::{self, Emissor, Feixe, Particula, Ponto, Rastro, Sim};
 
 /// Quadros da prévia: imagem, tempo de cada um (s) e fração da tela coberta por partículas.
+/// `vivas` é a contagem de partículas vivas por quadro. `pico` é o índice do quadro de maior
+/// cobertura, e `mascara_pico` são os pixels que ele altera em relação à cena base.
 pub struct Saida {
     pub quadros: Vec<Imagem>,
     pub tempos: Vec<f64>,
     pub cobertura: Vec<f64>,
+    pub vivas: Vec<usize>,
+    pub pico: usize,
+    pub mascara_pico: Vec<bool>,
 }
 
 const FUNDO: [f32; 3] = [0.55, 0.62, 0.72];
@@ -39,18 +44,35 @@ pub fn simular(e: &Efeito, texturas: &HashMap<String, Imagem>, dur: f64, fps: f6
         e.objetos.iter().filter(|o| o.classe == "ParticleEmitter").map(|o| (o.nome.clone(), direcao_base(o))).collect();
     let dt = 1.0 / fps;
     let n = (dur * fps).round() as usize;
-    let mut s = Saida { quadros: Vec::with_capacity(n), tempos: Vec::with_capacity(n), cobertura: Vec::with_capacity(n) };
+    let mut s = Saida {
+        quadros: Vec::with_capacity(n),
+        tempos: Vec::with_capacity(n),
+        cobertura: Vec::with_capacity(n),
+        vivas: Vec::with_capacity(n),
+        pico: 0,
+        mascara_pico: Vec::new(),
+    };
+    let mut melhor = -1.0;
     for i in 0..n {
         if i > 0 {
             sim.passo(dt);
         }
+        s.vivas.push(sim.vivas().len());
         let mut q = Quadro { w, h, cor: base.cor.clone(), prof: base.prof.clone() };
         luzes(&mut q, &chao, &sim.luzes());
         // Cobertura igual à de antes das Parts: só luzes, fitas e partículas sobre a cena base.
         // Quadro à parte, para Part parada não contar como efeito. Custa refazer fitas e partículas.
         let mut so_efeitos = q.clone();
         efeitos(&mut so_efeitos, &cam, &sim, texturas, &dirs);
-        s.cobertura.push(cobertura(&base, &so_efeitos));
+        let mascara = mascara(&base, &so_efeitos);
+        let c = mascara.iter().filter(|m| **m).count() as f64 / mascara.len() as f64;
+        s.cobertura.push(c);
+        // Pico: o primeiro quadro de maior cobertura (mesmo critério de `numeros`).
+        if c > melhor {
+            melhor = c;
+            s.pico = i;
+            s.mascara_pico = mascara;
+        }
         partes(&mut q, &cam, &sim);
         destaques(&mut q, &cam, &sim);
         efeitos(&mut q, &cam, &sim, texturas, &dirs);
@@ -424,15 +446,13 @@ fn perp(a: V3, b: V3) -> V3 {
     [0.0; 3]
 }
 
-/// Fração dos pixels cuja cor mudou mais de 0.08 (soma dos canais) em relação à cena base.
-fn cobertura(base: &Quadro, q: &Quadro) -> f64 {
-    let n = base
-        .cor
+/// Pixels cuja cor mudou mais de 0.08 (soma dos canais) em relação à cena base.
+fn mascara(base: &Quadro, q: &Quadro) -> Vec<bool> {
+    base.cor
         .iter()
         .zip(&q.cor)
-        .filter(|(a, b)| (0..3).map(|k| (a[k] - b[k]).abs()).sum::<f32>() > 0.08)
-        .count();
-    n as f64 / base.cor.len() as f64
+        .map(|(a, b)| (0..3).map(|k| (a[k] - b[k]).abs()).sum::<f32>() > 0.08)
+        .collect()
 }
 
 /// Quadros reduzidos (vizinho mais próximo, fator `escala`) numa grade, com 2 px pretos de separação.

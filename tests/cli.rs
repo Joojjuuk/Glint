@@ -319,6 +319,85 @@ fn run_trilha_move_o_braco_e_gera_cobertura() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Roda o glint com `dir` como pasta atual (é ali que nasce `.glint/`, o acervo de impressões).
+fn glint_em(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_glint"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("não consegui rodar o glint")
+}
+
+/// Caminho de um arquivo do repositório.
+fn do_repo(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+}
+
+/// Cópia do slash anime com outro nome. As texturas viram caminho absoluto, porque a cópia não
+/// mora em `exemplos/`.
+fn copia_do_slash(dir: &Path, nome: &str) -> PathBuf {
+    let tex = texto_barra(&do_repo("exemplos/tex"));
+    let fonte = std::fs::read_to_string(do_repo("exemplos/slash.glint"))
+        .unwrap()
+        .replace("effect slash_azul", &format!("effect {nome}"))
+        .replace("= tex/", &format!("= {tex}/"));
+    let caminho = dir.join(format!("{nome}.glint"));
+    std::fs::write(&caminho, fonte).unwrap();
+    caminho
+}
+
+fn texto_barra(p: &Path) -> String {
+    p.display().to_string().replace('\\', "/")
+}
+
+#[test]
+fn run_grava_impressao_e_avisa_copia_antes_do_resumo() {
+    let dir = pasta_temp("unicidade-copia");
+    let o = glint_em(&dir, &["run", texto(&do_repo("exemplos/slash.glint")), "--saida", "s1"]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    let acervo = std::fs::read_to_string(dir.join(".glint").join("impressoes.json")).expect("grava impressoes.json");
+    assert!(acervo.contains("\"slash_azul\": {\"silhueta\": \""), "{acervo}");
+
+    // Mesmo efeito, outro nome: a impressão é idêntica, então 100%.
+    let copia = copia_do_slash(&dir, "slash_copia");
+    let o = glint_em(&dir, &["run", texto(&copia), "--saida", "s2"]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    let s = stdout(&o);
+    let aviso = "AVISO unicidade: parece 100% com \"slash_azul\" do mesmo projeto";
+    assert!(s.contains(aviso), "{s}");
+    assert!(s.find(aviso) < s.find("---"), "aviso depois do resumo:\n{s}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn slash_anime_contra_realista_nao_avisa_unicidade() {
+    let dir = pasta_temp("unicidade-estilos");
+    let o = glint_em(&dir, &["run", texto(&do_repo("exemplos/slash.glint")), "--saida", "anime"]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    let o = glint_em(&dir, &["run", texto(&do_repo("criacao/receitas/slash_realista.glint")), "--saida", "realista"]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    assert!(!stdout(&o).contains("AVISO unicidade"), "{}", stdout(&o));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn custo_avisa_luzes_demais_sem_bloquear() {
+    let dir = pasta_temp("custo-luzes");
+    let mut fonte = String::from("effect luzes\nAttachment a on root\n");
+    for k in 0..5 {
+        fonte.push_str(&format!("PointLight l{k} in a {{ Brightness = 1 }}\n"));
+    }
+    let arquivo = dir.join("luzes.glint");
+    std::fs::write(&arquivo, fonte).unwrap();
+    let o = glint_em(&dir, &["run", texto(&arquivo), "--saida", "saida"]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    assert!(stdout(&o).contains("AVISO custo: 5 PointLight"), "{}", stdout(&o));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn criacao_receita_com_estilo_imprime_partida() {
     let o = glint(&["criacao", "receita", "slash", "--style", "anime"]);
