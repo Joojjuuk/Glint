@@ -8,9 +8,9 @@
 use std::path::Path;
 
 use crate::formato::Efeito;
-use crate::imagem::Imagem;
+use crate::image::Image;
 use crate::previa::Saida;
-use crate::validar;
+use crate::validate;
 
 pub const ARQUIVO: &str = ".glint/impressoes.json";
 const COLUNAS_GRADE: usize = 32;
@@ -53,7 +53,7 @@ pub fn do_efeito(s: &Saida) -> Entrada {
 }
 
 /// Impressão de uma folha de textura de `origem`: silhueta média dos quadros e mudança de forma.
-pub fn da_textura(img: &Imagem, colunas: u32, linhas: u32, origem: &str) -> Entrada {
+pub fn da_textura(img: &Image, colunas: u32, linhas: u32, origem: &str) -> Entrada {
     let (c, l) = (colunas as usize, linhas as usize);
     let (fw, fh) = (img.w as usize / c, img.h as usize / l);
     let mut media = vec![0.0; fw * fh];
@@ -61,7 +61,7 @@ pub fn da_textura(img: &Imagem, colunas: u32, linhas: u32, origem: &str) -> Entr
         let (x0, y0) = ((k % c) * fw, (k / c) * fh);
         for y in 0..fh {
             for x in 0..fw {
-                if img.alfa((x0 + x) as u32, (y0 + y) as u32) >= 128 {
+                if img.alpha((x0 + x) as u32, (y0 + y) as u32) >= 128 {
                     media[y * fw + x] += 1.0 / (c * l) as f64;
                 }
             }
@@ -71,7 +71,7 @@ pub fn da_textura(img: &Imagem, colunas: u32, linhas: u32, origem: &str) -> Entr
         silhueta: grade(&media, fw, fh),
         paleta: Vec::new(),
         mov: Vec::new(),
-        forma: Some(arredonda(validar::mudanca_forma(img, colunas, linhas))),
+        forma: Some(arredonda(validate::shape_change(img, colunas, linhas))),
         origem: Some(origem.to_string()),
     }
 }
@@ -169,7 +169,7 @@ fn grade(cobertura: &[f64], w: usize, h: usize) -> String {
 }
 
 /// Até 4 cores médias dos pixels alterados.
-fn paleta(q: &Imagem, mascara: &[bool]) -> Vec<[u8; 3]> {
+fn paleta(q: &Image, mascara: &[bool]) -> Vec<[u8; 3]> {
     let pontos: Vec<[f64; 3]> = mascara
         .iter()
         .enumerate()

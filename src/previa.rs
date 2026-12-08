@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::formato::{Efeito, Objeto};
-use crate::imagem::Imagem;
+use crate::image::Image;
 use crate::referencia;
 use crate::render::{self, Camera, Quadro, V3, cross, dot, escala, len, norm, soma, sub};
 use crate::sim::{self, Emissor, Feixe, Particula, Ponto, Rastro, Sim};
@@ -16,14 +16,14 @@ use crate::sim::{self, Emissor, Feixe, Particula, Ponto, Rastro, Sim};
 /// `vivas` é a contagem de partículas vivas por quadro. `pico` é o índice do quadro de maior
 /// cobertura, e `mascara_pico` são os pixels que ele altera em relação à cena base.
 pub struct Saida {
-    pub quadros: Vec<Imagem>,
+    pub quadros: Vec<Image>,
     pub tempos: Vec<f64>,
     pub cobertura: Vec<f64>,
     pub vivas: Vec<usize>,
     pub pico: usize,
     pub mascara_pico: Vec<bool>,
     /// Cena sem efeito: a referência de "o que é efeito" para `medir`.
-    pub base: Imagem,
+    pub base: Image,
 }
 
 /// Canal de um pixel conta como efeito se difere da cena base em mais de 24/255.
@@ -52,7 +52,7 @@ impl Default for Enquadre {
     }
 }
 
-pub fn simular(e: &Efeito, texturas: &HashMap<String, Imagem>, dur: f64, fps: f64, w: u32, h: u32, enq: Enquadre) -> Saida {
+pub fn simular(e: &Efeito, texturas: &HashMap<String, Image>, dur: f64, fps: f64, w: u32, h: u32, enq: Enquadre) -> Saida {
     let cam = Camera { pos: enq.pos, alvo: enq.alvo, fov_y: enq.fov_y, w, h };
     let (base, chao) = cena_base(&cam, enq.escuro);
     for aviso in nao_simulados(e) {
@@ -111,7 +111,7 @@ pub fn simular(e: &Efeito, texturas: &HashMap<String, Imagem>, dur: f64, fps: f6
 }
 
 /// Fitas e partículas: o que a cobertura mede (e que vai por cima das Parts).
-fn efeitos(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Imagem>, dirs: &HashMap<String, V3>) {
+fn efeitos(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Image>, dirs: &HashMap<String, V3>) {
     fitas(q, cam, sim, texturas);
     particulas(q, cam, sim, texturas, dirs);
 }
@@ -282,7 +282,7 @@ fn direcao_base(o: &Objeto) -> V3 {
 }
 
 /// Fitas: Beam (se Enabled) e Trail. Desenhadas antes das partículas.
-fn fitas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Imagem>) {
+fn fitas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Image>) {
     for f in sim.feixes().iter().filter(|f| f.ativo) {
         desenhar_feixe(q, cam, sim, f, texturas);
     }
@@ -305,7 +305,7 @@ fn bezier(a0: V3, a1: V3, x0: V3, x1: V3, curva: [f64; 2], t: f64) -> V3 {
 /// Beam: `segmentos` quads ao longo da bézier de A0 a A1, com largura de Width0 a Width1.
 /// 🟡 O lado do quad é perpendicular à tangente e à direção da câmera (FaceCamera do banco).
 /// 🟡 Cor e transparência são as do ponto médio de cada quad.
-fn desenhar_feixe(q: &mut Quadro, cam: &Camera, sim: &Sim, f: &Feixe, texturas: &HashMap<String, Imagem>) {
+fn desenhar_feixe(q: &mut Quadro, cam: &Camera, sim: &Sim, f: &Feixe, texturas: &HashMap<String, Image>) {
     let (a0, a1) = (sim.posicao(&f.att0), sim.posicao(&f.att1));
     let (x0, x1) = (sim.eixo_x(&f.att0), sim.eixo_x(&f.att1));
     let n = f.segmentos;
@@ -376,7 +376,7 @@ fn desenhar_rastro(q: &mut Quadro, cam: &Camera, r: &Rastro) {
 }
 
 /// Desenha as partículas de trás para frente (maior profundidade primeiro).
-fn particulas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Imagem>, dirs: &HashMap<String, V3>) {
+fn particulas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Image>, dirs: &HashMap<String, V3>) {
     let (frente, _, _) = eixos(cam);
     let profundidade = |p: &Particula| dot(sub(p.pos, cam.pos), frente);
     let mut vivas: Vec<&Particula> = sim.vivas().iter().collect();
@@ -392,7 +392,7 @@ fn desenhar_particula(
     cam: &Camera,
     em: &Emissor,
     p: &Particula,
-    texturas: &HashMap<String, Imagem>,
+    texturas: &HashMap<String, Image>,
     dir_base: V3,
 ) {
     let t = (p.idade / p.vida).clamp(0.0, 1.0);
@@ -510,14 +510,14 @@ fn mascara(base: &Quadro, q: &Quadro) -> Vec<bool> {
 }
 
 /// Quadros reduzidos (vizinho mais próximo, fator `escala`) numa grade, com 2 px pretos de separação.
-pub fn folha(s: &Saida, colunas: u32, escala: f64) -> Imagem {
+pub fn folha(s: &Saida, colunas: u32, escala: f64) -> Image {
     let (w0, h0) = s.quadros.first().map_or((0, 0), |q| (q.w, q.h));
     let cw = ((w0 as f64 * escala).round() as u32).max(1);
     let ch = ((h0 as f64 * escala).round() as u32).max(1);
     let colunas = colunas.max(1);
     let linhas = (s.quadros.len() as u32).div_ceil(colunas).max(1);
     let (w, h) = (colunas * cw + (colunas - 1) * 2, linhas * ch + (linhas - 1) * 2);
-    let mut out = Imagem { w, h, rgba: [0, 0, 0, 255].repeat((w * h) as usize) };
+    let mut out = Image { w, h, rgba: [0, 0, 0, 255].repeat((w * h) as usize) };
     for (i, q) in s.quadros.iter().enumerate() {
         let i = i as u32;
         let (x0, y0) = ((i % colunas) * (cw + 2), (i / colunas) * (ch + 2));
@@ -525,7 +525,7 @@ pub fn folha(s: &Saida, colunas: u32, escala: f64) -> Imagem {
             for x in 0..cw {
                 let sx = (((x as f64 + 0.5) * w0 as f64 / cw as f64) as u32).min(w0 - 1);
                 let sy = (((y as f64 + 0.5) * h0 as f64 / ch as f64) as u32).min(h0 - 1);
-                out.por(x0 + x, y0 + y, q.px(sx, sy));
+                out.put(x0 + x, y0 + y, q.px(sx, sy));
             }
         }
     }
@@ -574,7 +574,7 @@ pub fn medir(s: &Saida, fps: f64) -> Vec<referencia::QuadroRef> {
 }
 
 /// RGB de uma imagem RGBA (sem alfa).
-fn rgb_de(img: &Imagem) -> Vec<u8> {
+fn rgb_de(img: &Image) -> Vec<u8> {
     img.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect()
 }
 
@@ -673,7 +673,7 @@ mod testes {
     fn textura_vermelha_de_emissor_sai_vermelha() {
         let fonte = "effect t\nAttachment a on root at (0, 1.5, -3)\nParticleEmitter p in a { Texture = \"red\", Rate = 50, Lifetime = 1, Color = #FFFFFF, Size = 2 }\n";
         let mut texturas = HashMap::new();
-        texturas.insert("red".to_string(), Imagem { w: 8, h: 8, rgba: [255, 0, 0, 255].repeat(64) });
+        texturas.insert("red".to_string(), Image { w: 8, h: 8, rgba: [255, 0, 0, 255].repeat(64) });
         let s = simular(&crate::formato::ler(fonte).expect("lê"), &texturas, 0.3, 30.0, 160, 90, Enquadre::default());
         let vermelho = s.quadros.iter().flat_map(|q| q.rgba.chunks(4)).any(|p| p[0] > 127 && p[1] < 51);
         assert!(vermelho, "nenhum pixel vermelho na prévia");
@@ -763,7 +763,7 @@ mod testes {
     }
 
     /// Quadro com mais pixels da cor dada (a partícula ainda não existe no quadro 0).
-    fn quadro_de_pico(s: &Saida, cor: [u8; 4]) -> &Imagem {
+    fn quadro_de_pico(s: &Saida, cor: [u8; 4]) -> &Image {
         s.quadros.iter().max_by_key(|q| q.rgba.chunks(4).filter(|p| *p == cor).count()).expect("sem quadros")
     }
 
@@ -784,7 +784,7 @@ mod testes {
         // Na frente do boneco (que está na origem), para a oclusão não cortar a caixa.
         let fonte = format!("effect t\nAttachment a on root at (0, 1.5, 3)\nParticleEmitter p in a {{ Texture = \"red\", Rate = 50, Lifetime = 1, Speed = 0, Color = #FFFFFF, Size = 2{extra} }}\n");
         let mut texturas = HashMap::new();
-        texturas.insert("red".to_string(), Imagem { w: 8, h: 8, rgba: [255, 0, 0, 255].repeat(64) });
+        texturas.insert("red".to_string(), Image { w: 8, h: 8, rgba: [255, 0, 0, 255].repeat(64) });
         let s = simular(&crate::formato::ler(&fonte).expect("lê"), &texturas, 0.1, 30.0, 160, 90, Enquadre::default());
         let (w, h) = caixa_da_cor(&s, [255, 0, 0, 255]);
         (s, w, h)

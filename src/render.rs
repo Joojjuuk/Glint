@@ -2,7 +2,7 @@
 
 use std::f64::consts::PI;
 
-use crate::imagem::Imagem;
+use crate::image::Image;
 
 pub type V3 = [f64; 3];
 
@@ -82,7 +82,7 @@ impl Quadro {
         Quadro { w, h, cor: vec![fundo; n], prof: vec![f32::INFINITY; n] }
     }
 
-    pub fn para_imagem(&self) -> Imagem {
+    pub fn para_imagem(&self) -> Image {
         let rgba = self
             .cor
             .iter()
@@ -91,7 +91,7 @@ impl Quadro {
                 [b(c[0]), b(c[1]), b(c[2]), 255]
             })
             .collect();
-        Imagem { w: self.w, h: self.h, rgba }
+        Image { w: self.w, h: self.h, rgba }
     }
 }
 

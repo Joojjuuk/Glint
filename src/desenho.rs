@@ -3,12 +3,12 @@
 
 use std::f64::consts::PI;
 
-use crate::imagem::{self, Imagem};
+use crate::image::{self, Image};
 use crate::textura::{Arg, Chamada, Expr, Num, Shape, Tex};
 
 /// Uma folha por `out`, de `tamanho` x `tamanho`. A alfa vem de cada quadro; em `color` a cor
 /// vem da rampa em cima dessa alfa, e nos outs brancos o RGB é branco.
-pub fn desenhar(t: &Tex) -> Result<Vec<(String, Imagem)>, String> {
+pub fn desenhar(t: &Tex) -> Result<Vec<(String, Image)>, String> {
     for sh in &t.shapes {
         checar(&sh.forma)?;
         for m in &sh.mods {
@@ -45,10 +45,10 @@ pub fn desenhar(t: &Tex) -> Result<Vec<(String, Imagem)>, String> {
             }
         }
         let img = match rampa {
-            None => imagem::de_alfa(t.tamanho, t.tamanho, &alfa),
+            None => image::from_alpha(t.tamanho, t.tamanho, &alfa),
             Some(_) => {
                 let px: Vec<[f32; 4]> = cores.iter().zip(&alfa).map(|(c, a)| [c[0], c[1], c[2], *a]).collect();
-                imagem::de_rgba(t.tamanho, t.tamanho, &px)
+                image::from_rgba(t.tamanho, t.tamanho, &px)
             }
         };
         folhas.push((o.nome.clone(), img));
@@ -710,8 +710,8 @@ tex corte 256 grid 2x2 style anime
         a[py * s as usize + px]
     }
 
-    fn celula(img: &Imagem, col: u32, lin: u32, cs: u32) -> Vec<u8> {
-        (0..cs).flat_map(|y| (0..cs).map(move |x| img.alfa(col * cs + x, lin * cs + y))).collect()
+    fn celula(img: &Image, col: u32, lin: u32, cs: u32) -> Vec<u8> {
+        (0..cs).flat_map(|y| (0..cs).map(move |x| img.alpha(col * cs + x, lin * cs + y))).collect()
     }
 
     #[test]

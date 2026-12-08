@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::schema::{self, Type};
-use crate::{check, desenho, formato, imagem, textura, validar};
+use crate::{check, desenho, formato, image, textura, validate};
 
 const ARQUIVO: &str = "assets.txt";
 const API_PADRAO: &str = "https://apis.roblox.com";
@@ -254,12 +254,12 @@ pub fn subir(args: &[&str]) -> i32 {
         let mut pngs: Vec<(String, PathBuf)> = Vec::new();
         for (out, img) in &folhas {
             let png = tex_dir.join(format!("{}_{out}.png", tex.nome));
-            if let Err(e) = imagem::salvar_png(img, &png) {
+            if let Err(e) = image::save_png(img, &png) {
                 eprintln!("glint: {e}");
                 return 2;
             }
             let rotulo = png.display().to_string();
-            com_erro |= crate::imprimir_achados(&rotulo, &validar::validar(img, tex.colunas, tex.linhas, tex.tingida(out)));
+            com_erro |= crate::imprimir_achados(&rotulo, &validate::validate(img, tex.colunas, tex.linhas, tex.tingida(out)));
             pngs.push((out.clone(), png));
         }
         // A camada `nome` sem ponto é a primeira out.

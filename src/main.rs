@@ -7,15 +7,15 @@ mod exportar;
 mod formato;
 mod impressao;
 mod importar;
-mod imagem;
+mod image;
 mod mcp;
 mod previa;
 mod referencia;
 mod render;
 mod sim;
 mod textura;
-mod trilha;
-mod validar;
+mod track;
+mod validate;
 mod value;
 
 use std::collections::HashMap;
@@ -48,7 +48,7 @@ const USO: &str = "uso: glint check <arquivo>
 ";
 
 /// Texturas prontas por chave: `nome` (primeiro out ou o PNG), `nome.out` ou o `nome` de um PNG.
-type Mapa = HashMap<String, imagem::Imagem>;
+type Mapa = HashMap<String, image::Image>;
 
 const SPEC_FORMATO: &str = "\
 Formato (marco 0):
@@ -157,14 +157,14 @@ fn gerar_tex(args: &[&str]) -> i32 {
     let mut erro = false;
     for (nome, img) in &folhas {
         let png = Path::new(saida).join(format!("{}_{nome}.png", tex.nome));
-        if let Err(e) = imagem::salvar_png(img, &png) {
+        if let Err(e) = image::save_png(img, &png) {
             eprintln!("glint: {e}");
             return 2;
         }
         let rotulo = png.display().to_string();
-        let achados = validar::validar(img, tex.colunas, tex.linhas, tex.tingida(nome));
+        let achados = validate::validate(img, tex.colunas, tex.linhas, tex.tingida(nome));
         erro |= imprimir_achados(&rotulo, &achados);
-        let mudanca = validar::mudanca_forma(img, tex.colunas, tex.linhas);
+        let mudanca = validate::shape_change(img, tex.colunas, tex.linhas);
         println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
     }
     if erro { 1 } else { 0 }
@@ -231,7 +231,7 @@ fn rodar(args: &[&str]) -> i32 {
                 Err(codigo) => return codigo,
             }
         } else if t.caminho.ends_with(".png") {
-            match imagem::abrir_png(&caminho) {
+            match image::open_png(&caminho) {
                 Ok(img) => {
                     mapa.insert(t.nome.clone(), img);
                 }
@@ -277,7 +277,7 @@ fn rodar(args: &[&str]) -> i32 {
                 return 1;
             }
         };
-        match trilha::ler(&fonte_trilha) {
+        match track::parse(&fonte_trilha) {
             Ok(movs) => sim::com_trilha(&mut ef, &movs),
             Err((linha, msg)) => {
                 let onde = if linha == 0 { caminho.to_string() } else { format!("{caminho}:{linha}") };
@@ -313,8 +313,8 @@ fn rodar(args: &[&str]) -> i32 {
     let arq_densa = pasta.join("densa.png");
     let arq_gif = pasta.join("previa.gif");
     let gravar = || -> Result<(), String> {
-        imagem::salvar_png(&previa::folha(&sub(&s, &folha_idx), 6, 0.5), &arq_folha)?;
-        imagem::salvar_png(&previa::folha(&sub(&s, &densa_idx), 5, 0.5), &arq_densa)?;
+        image::save_png(&previa::folha(&sub(&s, &folha_idx), 6, 0.5), &arq_folha)?;
+        image::save_png(&previa::folha(&sub(&s, &densa_idx), 5, 0.5), &arq_densa)?;
         previa::gif(&s, &arq_gif, 30.0)
     };
     if let Err(e) = gravar() {
@@ -401,7 +401,7 @@ fn comparar_ref(
         .map(|i| (quadros_ref[i].t - quadros_ref[0].t, rgb_ref[i].as_slice()))
         .collect();
     let caminho = pasta.join(format!("{efeito}_vs_{nome}.png"));
-    imagem::salvar_png(&referencia::lado_a_lado(&quadros, s, desloc), &caminho)?;
+    image::save_png(&referencia::lado_a_lado(&quadros, s, desloc), &caminho)?;
     println!("lado a lado: {}", caminho.display());
     Ok(())
 }
@@ -485,14 +485,14 @@ fn textura_glint(
     let mut erro = false;
     for (k, (out, img)) in folhas.iter().enumerate() {
         let png = pasta.join("tex").join(format!("{nome}_{out}.png"));
-        imagem::salvar_png(img, &png).map_err(|e| {
+        image::save_png(img, &png).map_err(|e| {
             eprintln!("glint: {e}");
             2
         })?;
         let rotulo = png.display().to_string();
-        let achados = validar::validar(img, tex.colunas, tex.linhas, tex.tingida(out));
+        let achados = validate::validate(img, tex.colunas, tex.linhas, tex.tingida(out));
         erro |= imprimir_achados(&rotulo, &achados);
-        let mudanca = validar::mudanca_forma(img, tex.colunas, tex.linhas);
+        let mudanca = validate::shape_change(img, tex.colunas, tex.linhas);
         println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
         impressoes.push((impressao::chave_textura(&format!("{nome}.{out}")), impressao::da_textura(img, tex.colunas, tex.linhas, &origem)));
         mapa.insert(format!("{nome}.{out}"), img.clone());
@@ -531,16 +531,16 @@ fn validar_png(args: &[&str]) -> i32 {
         eprint!("{USO}");
         return 2;
     };
-    let img = match imagem::abrir_png(Path::new(arquivo)) {
+    let img = match image::open_png(Path::new(arquivo)) {
         Ok(i) => i,
         Err(e) => {
             eprintln!("glint: {e}");
             return 2;
         }
     };
-    let achados = validar::validar(&img, colunas, linhas, tingida);
+    let achados = validate::validate(&img, colunas, linhas, tingida);
     let erro = imprimir_achados(arquivo, &achados);
-    let mudanca = validar::mudanca_forma(&img, colunas, linhas);
+    let mudanca = validate::shape_change(&img, colunas, linhas);
     println!("folha: {arquivo} · mudança de forma {mudanca:.2}");
     if erro { 1 } else { 0 }
 }
@@ -587,16 +587,16 @@ fn importar_tex(args: &[&str]) -> i32 {
         println!("AVISO  {} quadros para {n} células: as {} restantes ficam vazias", quadros.len(), n - quadros.len());
     }
     let (fw, fh) = (quadros[0].w, quadros[0].h);
-    let mut folha = imagem::nova(colunas * fw, linhas * fh);
+    let mut folha = image::new(colunas * fw, linhas * fh);
     for (k, q) in quadros.iter().enumerate() {
         let (ox, oy) = ((k as u32 % colunas) * fw, (k as u32 / colunas) * fh);
         for y in 0..q.h {
             for x in 0..q.w {
-                folha.por(ox + x, oy + y, q.px(x, y));
+                folha.put(ox + x, oy + y, q.px(x, y));
             }
         }
     }
-    if let Err(e) = imagem::salvar_png(&folha, Path::new(*saida)) {
+    if let Err(e) = image::save_png(&folha, Path::new(*saida)) {
         eprintln!("glint: {e}");
         return 2;
     }
@@ -604,11 +604,11 @@ fn importar_tex(args: &[&str]) -> i32 {
 }
 
 /// Lê os quadros de um modo. Simples: todos no tamanho do primeiro. Preto/branco: converte os pares.
-fn montar_quadros(simples: &[&str], pretos: &[&str], brancos: &[&str]) -> Result<Vec<imagem::Imagem>, String> {
+fn montar_quadros(simples: &[&str], pretos: &[&str], brancos: &[&str]) -> Result<Vec<image::Image>, String> {
     if pretos.is_empty() {
         let quadros = carregar(simples)?;
         let (fw, fh) = (quadros[0].w, quadros[0].h);
-        return Ok(quadros.iter().map(|q| imagem::redimensionar(q, fw, fh)).collect());
+        return Ok(quadros.iter().map(|q| image::resize(q, fw, fh)).collect());
     }
     if pretos.len() != brancos.len() {
         return Err(format!("{} quadros pretos e {} brancos: as listas precisam ter o mesmo número", pretos.len(), brancos.len()));
@@ -618,11 +618,11 @@ fn montar_quadros(simples: &[&str], pretos: &[&str], brancos: &[&str]) -> Result
     if let Some(q) = ps.iter().chain(bs.iter()).find(|q| (q.w, q.h) != (w, h)) {
         return Err(format!("quadro de {}x{} junto de {w}x{h}: preto e branco precisam ter o mesmo tamanho", q.w, q.h));
     }
-    Ok(ps.iter().zip(&bs).map(|(p, b)| imagem::de_preto_branco(p, b)).collect())
+    Ok(ps.iter().zip(&bs).map(|(p, b)| image::from_black_white(p, b)).collect())
 }
 
-fn carregar(caminhos: &[&str]) -> Result<Vec<imagem::Imagem>, String> {
-    caminhos.iter().map(|c| imagem::abrir_png(Path::new(c))).collect()
+fn carregar(caminhos: &[&str]) -> Result<Vec<image::Image>, String> {
+    caminhos.iter().map(|c| image::open_png(Path::new(c))).collect()
 }
 
 /// `glint assets ligar <efeito.glint> <textura[.camada]> <id>`: grava o id em `assets.txt` ao lado do .glint.
@@ -734,7 +734,7 @@ fn ref_add(nome: &str, video: &str, trecho: Option<(f64, f64)>) -> i32 {
     }
     let masc = referencia::mascaras(&quadros, w, h);
     let folha = referencia::folha(&quadros, &masc, w, h);
-    if let Err(e) = imagem::salvar_png(&folha, &caminho_ref(nome, "_folha.png")) {
+    if let Err(e) = image::save_png(&folha, &caminho_ref(nome, "_folha.png")) {
         eprintln!("glint: {e}");
         return 2;
     }
@@ -927,24 +927,24 @@ fn grade_de(s: &str) -> Option<(u32, u32)> {
 }
 
 /// Imprime os achados de uma folha. Devolve true se algum é Erro.
-fn imprimir_achados(png: &str, achados: &[validar::Achado]) -> bool {
+fn imprimir_achados(png: &str, achados: &[validate::Finding]) -> bool {
     let mut erro = false;
     for a in achados {
-        let grav = match a.gravidade {
-            validar::Gravidade::Erro => {
+        let grav = match a.severity {
+            validate::Severity::Error => {
                 erro = true;
                 "ERRO"
             }
-            validar::Gravidade::Aviso => "AVISO",
+            validate::Severity::Warning => "AVISO",
         };
         // validar.rs já escreve "quadro N ..." (N = índice + 1) nos achados de margem; nesses,
         // não repete o prefixo. Os demais (ex.: "primeiro quadro vazio") ganham "quadro N: ".
-        let texto = match a.quadro {
-            Some(q) if !a.texto.starts_with("quadro ") => format!("quadro {}: {}", q + 1, a.texto),
-            _ => a.texto.clone(),
+        let texto = match a.frame {
+            Some(q) if !a.text.starts_with("frame ") => format!("frame {}: {}", q + 1, a.text),
+            _ => a.text.clone(),
         };
         println!("{grav:<5} {png}  {texto}");
-        println!("      fonte: {}", a.fonte);
+        println!("      fonte: {}", a.source);
     }
     erro
 }

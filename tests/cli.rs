@@ -284,8 +284,8 @@ fn tex_validar_achado_de_quadro_nao_repete_o_numero() {
     let o = glint(&["tex", "validar", texto(&png), "--grid", "2x2"]);
     assert_eq!(codigo(&o), 1, "{}", stdout(&o));
     let s = stdout(&o);
-    assert!(s.contains("quadro 1 encosta na borda"), "{s}");
-    assert!(!s.contains("quadro 1: quadro 1"), "número repetido:\n{s}");
+    assert!(s.contains("frame 1 touches the edge"), "{s}");
+    assert!(!s.contains("frame 1: frame 1"), "número repetido:\n{s}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -663,7 +663,7 @@ fn tex_importar_preto_branco_recupera_alfa_e_cor() {
     // Um pixel vermelho visível dispara a regra de moderação do validador (Erro): a folha sai
     // com código 1 mesmo com alfa e cor certos. Por isso a asserção é 1, e não 0.
     assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
-    assert!(stdout(&o).contains("moderar"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("moderate"), "{}", stdout(&o));
 
     let (_, _, rgba) = ler_rgba(&saida);
     let alfa = rgba[3] as f32 / 255.0;
@@ -690,7 +690,7 @@ fn tex_importar_folha_com_erro_sai_1() {
     args.extend(nomes.iter().map(String::as_str));
     let o = glint(&args);
     assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
-    assert!(stdout(&o).contains("não de forma"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("not shape"), "{}", stdout(&o));
     assert!(saida.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

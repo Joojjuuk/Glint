@@ -10,14 +10,14 @@ use std::f64::consts::PI;
 
 use crate::schema::{self, Type};
 use crate::formato::{Acao, Efeito, Evento, Objeto, Pai, Paleta};
-use crate::trilha::Mov;
+use crate::track::Motion;
 use crate::value::{self, Value};
 
 /// Semente fixa: a mesma entrada gera sempre a mesma simulação.
 const SEMENTE: u64 = 1;
 
 /// Âncoras de objeto: as que uma trilha pode mover (`camera` não é).
-pub const ANCORAS: [&str; 6] = ["root", "hand", "weapon.base", "weapon.tip", "target", "world"];
+pub const ANCHORS: [&str; 6] = ["root", "hand", "weapon.base", "weapon.tip", "target", "world"];
 
 /// Uma partícula viva. `env_size` e `env_transp` têm um envelope por ponto das
 /// sequências de Size, de Transparency e de Squash, sorteado na emissão.
@@ -664,19 +664,19 @@ impl Sim {
 /// Acrescenta à linha do tempo um `set` de Position em t = 0 (primeira posição) e um `tween` linear
 /// entre cada par de linhas. O `at (...)` de cada filho é somado. Antes da primeira linha vale a
 /// primeira posição; depois da última, a última (o último tween termina nela).
-pub fn com_trilha(e: &mut Efeito, movs: &[Mov]) {
+pub fn com_trilha(e: &mut Efeito, movs: &[Motion]) {
     let mut feitas: Vec<&str> = Vec::new();
     for m in movs {
-        if feitas.contains(&m.ancora.as_str()) {
+        if feitas.contains(&m.anchor.as_str()) {
             continue;
         }
-        feitas.push(&m.ancora);
-        let linhas: Vec<&Mov> = movs.iter().filter(|x| x.ancora == m.ancora).collect();
+        feitas.push(&m.anchor);
+        let linhas: Vec<&Motion> = movs.iter().filter(|x| x.anchor == m.anchor).collect();
         let filhos: Vec<(String, [f64; 3])> = e
             .objetos
             .iter()
             .filter(|o| matches!(o.classe.as_str(), "Attachment" | "Part"))
-            .filter(|o| matches!(&o.pai, Pai::Ancora { nome, .. } if *nome == m.ancora))
+            .filter(|o| matches!(&o.pai, Pai::Ancora { nome, .. } if *nome == m.anchor))
             .map(|o| (o.nome.clone(), deslocamento(o)))
             .collect();
         for (nome, d) in filhos {
@@ -1448,7 +1448,7 @@ timeline {
     #[test]
     fn trilha_de_ancora_move_attachment_e_part_por_interpolacao() {
         let mut e = formato::ler("effect t\nAttachment a on hand at (0, 0, -1)\nPart p on hand\n").expect("lê");
-        let movs = crate::trilha::ler("t,ancora,x,y,z\n0.1,hand,0,0,0\n0.3,hand,2,0,0\n").expect("trilha lê");
+        let movs = crate::track::parse("t,anchor,x,y,z\n0.1,hand,0,0,0\n0.3,hand,2,0,0\n").expect("trilha lê");
         com_trilha(&mut e, &movs);
         let mut s = Sim::nova(&e);
         // Antes da primeira linha: primeira posição (mais o offset do filho).

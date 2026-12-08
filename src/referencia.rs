@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 
 use serde_json::{json, Value};
 
-use crate::imagem::Imagem;
+use crate::image::Image;
 use crate::previa::Saida;
 
 /// Tamanho dos quadros e taxa. `FILTRO` pede exatamente isso ao ffmpeg.
@@ -143,7 +143,7 @@ pub fn quadro_ref(rgb: &[u8], m: &[bool], w: usize, h: usize, t: f64) -> QuadroR
 }
 
 /// Folha de até 16 quadros igualmente espaçados, 4 colunas, com o efeito pintado de magenta.
-pub fn folha(quadros: &[Vec<u8>], masc: &[Vec<bool>], w: usize, h: usize) -> Imagem {
+pub fn folha(quadros: &[Vec<u8>], masc: &[Vec<bool>], w: usize, h: usize) -> Image {
     let n = quadros.len();
     let k = n.min(MAX_FOLHA);
     let linhas = k.div_ceil(COLUNAS_FOLHA);
@@ -159,7 +159,7 @@ pub fn folha(quadros: &[Vec<u8>], masc: &[Vec<bool>], w: usize, h: usize) -> Ima
             rgba[o..o + 3].copy_from_slice(src);
         }
     }
-    Imagem { w: iw as u32, h: ih as u32, rgba }
+    Image { w: iw as u32, h: ih as u32, rgba }
 }
 
 /// `ref <nome>: N quadros, pico de cobertura X% em t=Y s`, com vírgula decimal como no resto do CLI.
@@ -580,21 +580,21 @@ fn mais_perto(tempos: &[f64], t: f64) -> usize {
 /// Grade de `COLUNAS_LADO` colunas (W x H cada, 2 px de separação): `refs` (tempo, RGB) em cima e,
 /// embaixo, a prévia no tempo `t - desloc`, que é quando ela casa com a referência em `t`.
 /// A prévia é reamostrada por vizinho mais próximo. `s` não pode estar sem quadros.
-pub fn lado_a_lado(refs: &[(f64, &[u8])], s: &Saida, desloc: f64) -> Imagem {
+pub fn lado_a_lado(refs: &[(f64, &[u8])], s: &Saida, desloc: f64) -> Image {
     let (cw, ch) = (W, H);
     let k = refs.len();
     let (w, h) = (k * cw + k.saturating_sub(1) * 2, 2 * ch + 2);
-    let mut out = Imagem { w: w as u32, h: h as u32, rgba: [0, 0, 0, 255].repeat(w * h) };
+    let mut out = Image { w: w as u32, h: h as u32, rgba: [0, 0, 0, 255].repeat(w * h) };
     for (c, (t, rgb)) in refs.iter().enumerate() {
         let x0 = c * (cw + 2);
         let quadro = &s.quadros[mais_perto(&s.tempos, t - desloc)];
         for p in 0..cw * ch {
             let (x, y) = (p % cw, p / cw);
             let (xo, yo) = ((x0 + x) as u32, y as u32);
-            out.por(xo, yo, [rgb[p * 3], rgb[p * 3 + 1], rgb[p * 3 + 2], 255]);
+            out.put(xo, yo, [rgb[p * 3], rgb[p * 3 + 1], rgb[p * 3 + 2], 255]);
             let sx = (((x as f64 + 0.5) * quadro.w as f64 / cw as f64) as u32).min(quadro.w - 1);
             let sy = (((y as f64 + 0.5) * quadro.h as f64 / ch as f64) as u32).min(quadro.h - 1);
-            out.por(xo, (ch + 2 + y) as u32, quadro.px(sx, sy));
+            out.put(xo, (ch + 2 + y) as u32, quadro.px(sx, sy));
         }
     }
     out
