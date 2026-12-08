@@ -6,6 +6,7 @@ mod esquema;
 mod exportar;
 mod formato;
 mod imagem;
+mod mcp;
 mod previa;
 mod render;
 mod sim;
@@ -25,6 +26,7 @@ const USO: &str = "uso: glint check <arquivo>
      glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]
      glint assets ligar <arquivo.glint> <textura[.camada]> <id>
      glint export <efeito.glint> --luau <saida.luau>
+     glint mcp                         (servidor MCP por stdio)
      glint criacao receita <tipo> [--style <estilo>]
      glint criacao principio <id>
      glint criacao estilo <nome>
@@ -71,6 +73,7 @@ fn main() {
         ["assets", "ligar", resto @ ..] => ligar_asset(resto),
         ["export", arq, "--luau", saida] => exportar_luau(arq, saida),
         ["run", resto @ ..] => rodar(resto),
+        ["mcp"] => mcp::servir(),
         _ => {
             eprint!("{USO}");
             2
