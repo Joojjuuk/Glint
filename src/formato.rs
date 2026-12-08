@@ -901,7 +901,7 @@ fn fecha_prop(
 mod testes {
     use super::*;
 
-    const EXEMPLO: &str = include_str!("../exemplos/slash_m0.glint");
+    const EXEMPLO: &str = include_str!("../examples/slash_m0.glint");
 
     fn prop<'a>(o: &'a Objeto, nome: &str) -> &'a PropBruta {
         o.props.iter().find(|p| p.nome == nome).expect("prop existe")
@@ -988,7 +988,7 @@ mod testes {
         assert!(erros[0].msg.contains("repetido"));
     }
 
-    const SLASH: &str = include_str!("../exemplos/slash.glint");
+    const SLASH: &str = include_str!("../examples/slash.glint");
 
     fn objeto<'a>(e: &'a Efeito, nome: &str) -> &'a Objeto {
         e.objetos.iter().find(|o| o.nome == nome).expect("objeto existe")
@@ -1018,7 +1018,7 @@ mod testes {
         assert_eq!(e.texturas.len(), 3);
         assert_eq!(
             e.texturas[0],
-            TexturaDecl { linha: 6, nome: "corte".into(), caminho: "tex/corte.glint".into() }
+            TexturaDecl { linha: 6, nome: "corte".into(), caminho: "tex/cut.glint".into() }
         );
         assert!(e.por_golpe);
     }

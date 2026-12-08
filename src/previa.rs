@@ -601,7 +601,7 @@ pub fn numeros(s: &Saida) -> String {
 mod testes {
     use super::*;
 
-    const SLASH: &str = include_str!("../exemplos/slash.glint");
+    const SLASH: &str = include_str!("../examples/slash.glint");
 
     fn saida_slash() -> Saida {
         let e = crate::formato::ler(SLASH).expect("slash.glint lê");

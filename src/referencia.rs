@@ -915,13 +915,13 @@ mod rotulado {
     /// Quadros por caso.
     const QUADROS: usize = 16;
 
-    const ANEL: &str = include_str!("../criacao/texturas/anel.glint");
-    const CORTE: &str = include_str!("../criacao/texturas/corte.glint");
-    const CORTE_REALISTA: &str = include_str!("../criacao/texturas/corte_realista.glint");
-    const ESTOURO: &str = include_str!("../criacao/texturas/estouro.glint");
-    const FUMACA: &str = include_str!("../criacao/texturas/fumaca.glint");
-    const VENTO: &str = include_str!("../criacao/texturas/vento.glint");
-    const BRILHO_ESTRELA: &str = include_str!("../criacao/texturas/brilho_estrela.glint");
+    const ANEL: &str = include_str!("../creation/textures/ring.glint");
+    const CORTE: &str = include_str!("../creation/textures/cut.glint");
+    const CORTE_REALISTA: &str = include_str!("../creation/textures/cut_realistic.glint");
+    const ESTOURO: &str = include_str!("../creation/textures/burst.glint");
+    const FUMACA: &str = include_str!("../creation/textures/smoke.glint");
+    const VENTO: &str = include_str!("../creation/textures/wind.glint");
+    const BRILHO_ESTRELA: &str = include_str!("../creation/textures/star_glint.glint");
 
     #[derive(Debug, Clone, Copy)]
     enum Parado {

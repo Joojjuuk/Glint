@@ -1,5 +1,0 @@
-tex fumaca 512 grid 4x4 style realista
-  shape nuvem = ring(r = 0.1 -> 0.2, width = 0.16 -> 0.1)
-              | rip(amount = 0.9, scale = 3, seed = 5)
-              | holes(from = 0.4, amount = 0 -> 0.6, scale = 3, seed = 8)
-  out body = blur(nuvem, 6px)

@@ -1,11 +1,11 @@
-//! Módulo de Criação (PLANO §6): lê a pasta de dados `criacao/` e grava só `.glint/config`
+//! Módulo de Criação (PLANO §6): lê a pasta de dados `creation/` e grava só `.glint/config`
 //! (`glint config criacao on|off`).
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-const DESLIGADA: &str = "Criação desligada ou não encontrada (pasta criacao/ ou GLINT_CRIACAO)";
+const DESLIGADA: &str = "Criação desligada ou não encontrada (pasta creation/ ou GLINT_CRIACAO)";
 const DESLIGADA_CONFIG: &str = "Criação desligada (glint config criacao on para ligar)";
 const CONFIG: &str = ".glint/config";
 
@@ -47,9 +47,9 @@ pub fn config(args: &[&str]) -> i32 {
     }
 }
 
-/// Pasta da Criação: GLINT_CRIACAO, se definida; senão `criacao` relativa ao diretório atual.
+/// Pasta da Criação: GLINT_CRIACAO, se definida; senão `creation` relativa ao diretório atual.
 fn pasta() -> Option<PathBuf> {
-    let p = std::env::var_os("GLINT_CRIACAO").map_or_else(|| PathBuf::from("criacao"), PathBuf::from);
+    let p = std::env::var_os("GLINT_CRIACAO").map_or_else(|| PathBuf::from("creation"), PathBuf::from);
     p.is_dir().then_some(p)
 }
 
@@ -86,8 +86,8 @@ pub fn executar(args: &[&str]) -> i32 {
     match args {
         ["receita", tipo] => com_pasta(|d| receita(d, tipo, None)),
         ["receita", tipo, "--style", estilo] => com_pasta(|d| receita(d, tipo, Some(estilo))),
-        ["principio", id] => com_pasta(|d| achar(d, "principios", id)),
-        ["estilo", nome] => com_pasta(|d| achar(d, "estilos", nome)),
+        ["principio", id] => com_pasta(|d| achar(d, "principles", id)),
+        ["estilo", nome] => com_pasta(|d| achar(d, "styles", nome)),
         _ => {
             eprint!("{}", super::USO);
             2
@@ -95,7 +95,7 @@ pub fn executar(args: &[&str]) -> i32 {
     }
 }
 
-/// `glint spec --topic criacao`: fluxo.md e as listas de ids.
+/// `glint spec --topic criacao`: workflow.md e as listas de ids.
 pub fn spec() -> i32 {
     com_pasta(spec_criacao)
 }
@@ -111,13 +111,13 @@ fn achar(dir: &Path, sub: &str, nome: &str) -> Result<String, String> {
     ler(&arq)
 }
 
-/// `receitas/<tipo>.md`; com estilo, depois o `receitas/<tipo>_<estilo>.glint` como partida.
+/// `recipes/<tipo>.md`; com estilo, depois o `recipes/<tipo>_<estilo>.glint` como partida.
 fn receita(dir: &Path, tipo: &str, estilo: Option<&str>) -> Result<String, String> {
-    let mut out = com_nl(achar(dir, "receitas", tipo)?);
+    let mut out = com_nl(achar(dir, "recipes", tipo)?);
     let Some(estilo) = estilo else {
         return Ok(out);
     };
-    let rec = dir.join("receitas");
+    let rec = dir.join("recipes");
     let nome = format!("{tipo}_{estilo}");
     let arq = rec.join(format!("{nome}.glint"));
     if estilo.contains(['/', '\\']) || !arq.is_file() {
@@ -132,16 +132,16 @@ fn receita(dir: &Path, tipo: &str, estilo: Option<&str>) -> Result<String, Strin
             lista(&estilos)
         ));
     }
-    out.push_str(&format!("--- partida: receitas/{nome}.glint\n"));
+    out.push_str(&format!("--- partida: recipes/{nome}.glint\n"));
     out.push_str(&com_nl(ler(&arq)?));
     Ok(out)
 }
 
 fn spec_criacao(dir: &Path) -> Result<String, String> {
-    let mut out = com_nl(ler(&dir.join("fluxo.md"))?);
-    out.push_str(&format!("principios: {}\n", lista(&nomes(&dir.join("principios"), "md"))));
-    out.push_str(&format!("estilos: {}\n", lista(&nomes(&dir.join("estilos"), "md"))));
-    out.push_str(&format!("receitas: {}\n", lista(&nomes(&dir.join("receitas"), "md"))));
+    let mut out = com_nl(ler(&dir.join("workflow.md"))?);
+    out.push_str(&format!("principios: {}\n", lista(&nomes(&dir.join("principles"), "md"))));
+    out.push_str(&format!("estilos: {}\n", lista(&nomes(&dir.join("styles"), "md"))));
+    out.push_str(&format!("receitas: {}\n", lista(&nomes(&dir.join("recipes"), "md"))));
     Ok(out)
 }
 

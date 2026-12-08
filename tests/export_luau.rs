@@ -58,7 +58,7 @@ fn fato(saida: &str, chave: &str) -> String {
 #[test]
 fn luau_exportado_roda_no_lune_e_dispara_emits_por_marca() {
     // Cópia do slash_m0 com uma timeline: duas marcas (0 e 0.3) entram pelo mock.
-    let mut fonte = fs::read_to_string(raiz().join("exemplos/slash_m0.glint")).expect("sem slash_m0");
+    let mut fonte = fs::read_to_string(raiz().join("examples/slash_m0.glint")).expect("sem slash_m0");
     fonte.push_str(
         "\nper hit {\n  timeline {\n    0.00  emit core 1, emit shadow 1, emit wind 4, emit sparks 30\n  }\n}\n",
     );
@@ -76,14 +76,14 @@ fn luau_exportado_roda_no_lune_e_dispara_emits_por_marca() {
 
 #[test]
 fn marco2_exportado_roda_no_lune_e_destroi_tudo() {
-    let fonte = fs::read_to_string(raiz().join("exemplos/marco2.glint")).expect("sem marco2");
+    let fonte = fs::read_to_string(raiz().join("examples/milestone2.glint")).expect("sem marco2");
     let (codigo, saida, erros_lune) = exporta_e_roda(&fonte, "marco2");
 
     assert_eq!(codigo, Some(0), "lune saiu com erro:\n{erros_lune}\n{saida}");
     assert!(erros_lune.trim().is_empty(), "lune escreveu em stderr:\n{erros_lune}");
 
     assert_eq!(fato(&saida, "erro"), "nenhum", "o Luau exportado falhou:\n{saida}");
-    // marco2.glint declara 10 objetos: Part, 2 Attachment, SpecialMesh, Decal, Beam, Trail, Highlight e 2 efeitos de tela.
+    // milestone2.glint declara 10 objetos: Part, 2 Attachment, SpecialMesh, Decal, Beam, Trail, Highlight e 2 efeitos de tela.
     assert_eq!(fato(&saida, "criadas"), "10", "saída:\n{saida}");
     // Nada fica vivo depois da limpeza automática: Parts, Highlight e efeitos de tela inclusive.
     assert_eq!(fato(&saida, "destruidas"), "10", "saída:\n{saida}");

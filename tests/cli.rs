@@ -22,14 +22,14 @@ fn codigo(o: &Output) -> i32 {
 
 #[test]
 fn check_arquivo_limpo_sai_0_sem_saida() {
-    let o = glint(&["check", "exemplos/slash_m0.glint"]);
+    let o = glint(&["check", "examples/slash_m0.glint"]);
     assert_eq!(codigo(&o), 0);
     assert_eq!(stdout(&o), "");
 }
 
 #[test]
 fn check_arquivo_com_erros_sai_1_e_aponta_tudo() {
-    let o = glint(&["check", "exemplos/erros_m0.glint"]);
+    let o = glint(&["check", "examples/errors_m0.glint"]);
     assert_eq!(codigo(&o), 1);
     let s = stdout(&o);
     for trecho in ["SpreadAngle", "VelocitySpread", "Grid5x5", "LightInfluence", "Rate", "Conserto:"] {
@@ -197,7 +197,7 @@ fn tex_gera_folha_por_out_e_valida() {
 fn tex_circulo_magico_sai_0_e_passa_no_validador() {
     let dir = pasta_temp("tex-circulo-magico");
     let saida = dir.join("saida");
-    let fonte = Path::new(env!("CARGO_MANIFEST_DIR")).join("criacao/texturas/circulo_magico.glint");
+    let fonte = Path::new(env!("CARGO_MANIFEST_DIR")).join("creation/textures/magic_circle.glint");
     let o = glint(&["tex", texto(&fonte), "--saida", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     assert!(stdout(&o).contains("mudança de forma"), "{}", stdout(&o));
@@ -294,7 +294,7 @@ fn tex_validar_achado_de_quadro_nao_repete_o_numero() {
 fn assets_ligar_recusa_textura_nao_declarada() {
     let dir = pasta_temp("assets-nao-declarada");
     let fonte = dir.join("efeito.glint");
-    std::fs::write(&fonte, "effect teste\ntexture corte = tex/corte.glint\n").unwrap();
+    std::fs::write(&fonte, "effect teste\ntexture corte = tex/cut.glint\n").unwrap();
 
     let o = glint(&["assets", "ligar", texto(&fonte), "fogo.glow", "123"]);
     assert_eq!(codigo(&o), 1, "{}", stdout(&o));
@@ -312,7 +312,7 @@ fn assets_ligar_recusa_textura_nao_declarada() {
 fn assets_ligar_nao_sobrescreve_assets_nao_utf8() {
     let dir = pasta_temp("assets-latin1");
     let fonte = dir.join("efeito.glint");
-    std::fs::write(&fonte, "effect teste\ntexture corte = tex/corte.glint\n").unwrap();
+    std::fs::write(&fonte, "effect teste\ntexture corte = tex/cut.glint\n").unwrap();
     let original: &[u8] = b"# ids da a\xe7\xe3o\ncorte.glow = rbxassetid://9\nvento = rbxassetid://5\n";
     std::fs::write(dir.join("assets.txt"), original).unwrap();
 
@@ -327,7 +327,7 @@ fn assets_ligar_nao_sobrescreve_assets_nao_utf8() {
 fn assets_ligar_recusa_chave_com_lixo_na_camada() {
     let dir = pasta_temp("assets-chave-ruim");
     let fonte = dir.join("efeito.glint");
-    std::fs::write(&fonte, "effect teste\ntexture corte = tex/corte.glint\n").unwrap();
+    std::fs::write(&fonte, "effect teste\ntexture corte = tex/cut.glint\n").unwrap();
 
     // a textura base (`corte`) é válida, mas a camada não pode carregar `=`, espaço ou quebra de linha
     for ruim in ["corte.a=b", "corte.x y", "corte.x\ny"] {
@@ -338,10 +338,12 @@ fn assets_ligar_recusa_chave_com_lixo_na_camada() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
 fn run_slash_m0_gera_previa_e_numeros() {
     let dir = pasta_temp("run-slash");
     let saida = dir.join("saida");
-    let o = glint(&["run", "exemplos/slash_m0.glint", "--saida", texto(&saida)]);
+    let o = glint(&["run", "examples/slash_m0.glint", "--saida", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     for arq in ["folha.png", "densa.png", "previa.gif"] {
         assert!(saida.join(arq).exists(), "falta {arq}");
@@ -401,7 +403,7 @@ fn run_referencia_com_camada_e_camada_inexistente() {
 #[test]
 fn run_dur_invalida_sai_2() {
     for d in ["inf", "NaN", "-1", "0"] {
-        let o = glint(&["run", "exemplos/slash_m0.glint", "--saida",
+        let o = glint(&["run", "examples/slash_m0.glint", "--saida",
             std::env::temp_dir().join("glint_dur_inv").to_str().unwrap(), "--dur", d]);
         assert_eq!(codigo(&o), 2, "--dur {d}: {}", stdout(&o));
     }
@@ -413,11 +415,11 @@ fn run_trilha_move_o_braco_e_gera_cobertura() {
     let saida = dir.join("saida");
     let o = glint(&[
         "run",
-        "exemplos/trail_braco.glint",
+        "examples/trail_arm.glint",
         "--saida",
         texto(&saida),
         "--trilha",
-        "exemplos/trilha_braco.csv",
+        "examples/arm_track.csv",
     ]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     // Sem a trilha a mão fica parada e o Trail não grava nada; o pico só aparece se ela andou.
@@ -432,7 +434,7 @@ fn run_trilha_move_o_braco_e_gera_cobertura() {
 fn run_fundo_escuro_e_camera_sai_0() {
     let dir = pasta_temp("run-camera");
     let saida = dir.join("saida");
-    let o = glint(&["run", "exemplos/slash.glint", "--fundo", "escuro", "--camera", "0,3,8:0,1.5,-3:60", "--saida", texto(&saida)]);
+    let o = glint(&["run", "examples/slash.glint", "--fundo", "escuro", "--camera", "0,3,8:0,1.5,-3:60", "--saida", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -440,7 +442,7 @@ fn run_fundo_escuro_e_camera_sai_0() {
 #[test]
 fn run_camera_mal_formada_ou_fundo_invalido_sai_2() {
     for args in [["--camera", "1,2"], ["--camera", "1,2,3:0,0,0:abc"], ["--camera", "1,2,3:0,0,0:60:9"], ["--camera", "1,1,1:1,1,1"], ["--fundo", "azul"]] {
-        let o = glint(&["run", "exemplos/slash.glint", args[0], args[1]]);
+        let o = glint(&["run", "examples/slash.glint", args[0], args[1]]);
         assert_eq!(codigo(&o), 2, "{args:?}: {}", stdout(&o));
     }
 }
@@ -450,7 +452,7 @@ fn run_camera_mal_formada_ou_fundo_invalido_sai_2() {
 fn glint_em(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_glint"))
         .current_dir(dir)
-        .env("GLINT_CRIACAO", Path::new(env!("CARGO_MANIFEST_DIR")).join("criacao"))
+        .env("GLINT_CRIACAO", Path::new(env!("CARGO_MANIFEST_DIR")).join("creation"))
         .args(args)
         .output()
         .expect("não consegui rodar o glint")
@@ -462,10 +464,10 @@ fn do_repo(rel: &str) -> PathBuf {
 }
 
 /// Cópia do slash anime com outro nome. As texturas viram caminho absoluto, porque a cópia não
-/// mora em `exemplos/`.
+/// mora em `examples/`.
 fn copia_do_slash(dir: &Path, nome: &str) -> PathBuf {
-    let tex = texto_barra(&do_repo("exemplos/tex"));
-    let fonte = std::fs::read_to_string(do_repo("exemplos/slash.glint"))
+    let tex = texto_barra(&do_repo("examples/tex"));
+    let fonte = std::fs::read_to_string(do_repo("examples/slash.glint"))
         .unwrap()
         .replace("effect slash_azul", &format!("effect {nome}"))
         .replace("= tex/", &format!("= {tex}/"));
@@ -481,7 +483,7 @@ fn texto_barra(p: &Path) -> String {
 #[test]
 fn run_grava_impressao_e_avisa_copia_antes_do_resumo() {
     let dir = pasta_temp("unicidade-copia");
-    let o = glint_em(&dir, &["run", texto(&do_repo("exemplos/slash.glint")), "--saida", "s1"]);
+    let o = glint_em(&dir, &["run", texto(&do_repo("examples/slash.glint")), "--saida", "s1"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     let acervo = std::fs::read_to_string(dir.join(".glint").join("impressoes.json")).expect("grava impressoes.json");
     assert!(acervo.contains("\"slash_azul\": {\"silhueta\": \""), "{acervo}");
@@ -499,11 +501,11 @@ fn run_grava_impressao_e_avisa_copia_antes_do_resumo() {
 }
 
 #[test]
-fn slash_anime_contra_realista_nao_avisa_unicidade() {
+fn slash_anime_contra_realistic_nao_avisa_unicidade() {
     let dir = pasta_temp("unicidade-estilos");
-    let o = glint_em(&dir, &["run", texto(&do_repo("exemplos/slash.glint")), "--saida", "anime"]);
+    let o = glint_em(&dir, &["run", texto(&do_repo("examples/slash.glint")), "--saida", "anime"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    let o = glint_em(&dir, &["run", texto(&do_repo("criacao/receitas/slash_realista.glint")), "--saida", "realista"]);
+    let o = glint_em(&dir, &["run", texto(&do_repo("creation/recipes/slash_realistic.glint")), "--saida", "realistic"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     assert!(!stdout(&o).contains("AVISO unicidade"), "{}", stdout(&o));
 
@@ -540,7 +542,7 @@ fn criacao_receita_estilo_inexistente_lista_os_que_existem() {
     let o = glint(&["criacao", "receita", "slash", "--style", "pixel"]);
     assert_eq!(codigo(&o), 1);
     let e = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(e.contains("anime") && e.contains("realista"), "{e}");
+    assert!(e.contains("anime") && e.contains("realistic"), "{e}");
 }
 
 #[test]
@@ -548,14 +550,14 @@ fn criacao_spec_topico_lista_principios_e_receitas() {
     let o = glint(&["spec", "--topic", "criacao"]);
     assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
-    assert!(s.contains("pico-primeiro-quarto"), "{s}");
+    assert!(s.contains("peak-in-first-quarter"), "{s}");
     assert!(s.contains("slash"), "{s}");
 }
 
 #[test]
 fn criacao_pasta_inexistente_sai_1() {
     let o = Command::new(env!("CARGO_BIN_EXE_glint"))
-        .args(["criacao", "principio", "pico-primeiro-quarto"])
+        .args(["criacao", "principio", "peak-in-first-quarter"])
         .env("GLINT_CRIACAO", "pasta_que_nao_existe_glint")
         .output()
         .expect("não consegui rodar o glint");
@@ -796,7 +798,7 @@ fn export_rbxmx_slash_volta_com_emissor_luz_e_modulo() {
 fn export_rbxmx_marco2_beam_aponta_para_o_attachment_mao() {
     let dir = pasta_temp("rbxmx-marco2");
     let saida = dir.join("marco2.rbxmx");
-    let o = glint(&["export", texto(&do_repo("exemplos/marco2.glint")), "--rbxmx", texto(&saida)]);
+    let o = glint(&["export", texto(&do_repo("examples/milestone2.glint")), "--rbxmx", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
 
     let dom = le_rbxmx(&saida);
@@ -850,7 +852,7 @@ fn linha_de<'a>(fonte: &'a str, prefixo: &str) -> &'a str {
 fn import_marco2_volta_com_check_limpo_e_props_fora_do_padrao() {
     let dir = pasta_temp("import-marco2");
     let rbxmx = dir.join("marco2.rbxmx");
-    let o = glint(&["export", texto(&do_repo("exemplos/marco2.glint")), "--rbxmx", texto(&rbxmx)]);
+    let o = glint(&["export", texto(&do_repo("examples/milestone2.glint")), "--rbxmx", texto(&rbxmx)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     let saida = dir.join("marco2_volta.glint");
     let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
@@ -923,7 +925,7 @@ fn import_classe_desconhecida_vira_comentario_e_aviso() {
 fn import_nome_com_espaco_recusa_sem_gravar() {
     let dir = pasta_temp("import-nome-invalido");
     let rbxmx = dir.join("marco2.rbxmx");
-    let o = glint(&["export", texto(&do_repo("exemplos/marco2.glint")), "--rbxmx", texto(&rbxmx)]);
+    let o = glint(&["export", texto(&do_repo("examples/milestone2.glint")), "--rbxmx", texto(&rbxmx)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     // Renomeia a Attachment `mao` para `mao cheia` no modelo.
     let mut dom = rbx_xml::from_reader_default(std::fs::File::open(&rbxmx).unwrap()).unwrap();
@@ -1090,13 +1092,13 @@ fn projeto_subir(nome: &str) -> PathBuf {
     let dir = pasta_temp(nome);
     std::fs::create_dir_all(dir.join("tex")).unwrap();
     std::fs::write(
-        dir.join("tex").join("corte.glint"),
+        dir.join("tex").join("cut.glint"),
         "tex corte 128 grid 2x2\nshape a = arc(r = 0.3, width = 0.08 -> 0.02, taper = both) | sweep(angle = 0 -> 90)\nout body = a\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("efeito.glint"),
-        "effect teste\ntexture corte = tex/corte.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = corte }\n",
+        "effect teste\ntexture corte = tex/cut.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = corte }\n",
     )
     .unwrap();
     dir
@@ -1211,13 +1213,13 @@ fn assets_subir_folha_com_erro_nao_sobe() {
     std::fs::create_dir_all(dir.join("tex")).unwrap();
     // Raio 0.5 encosta na borda de cada quadro: Erro de margem na folha (a textura lê normal).
     std::fs::write(
-        dir.join("tex").join("corte.glint"),
+        dir.join("tex").join("cut.glint"),
         "tex corte 128 grid 2x2\nshape a = arc(r = 0.5, width = 0.3 -> 0.3, taper = both) | sweep(angle = 0 -> 90)\nout body = a\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("efeito.glint"),
-        "effect teste\ntexture corte = tex/corte.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = corte }\n",
+        "effect teste\ntexture corte = tex/cut.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = corte }\n",
     )
     .unwrap();
     // Porta que acabou de fechar: se o filtro deixasse a folha subir, o curl falharia.

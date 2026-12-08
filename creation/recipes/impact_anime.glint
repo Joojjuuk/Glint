@@ -1,0 +1,33 @@
+# impacto no alvo
+effect impacto_laranja
+  style anime
+  palette fogo = #FFFFFF, #FFC266, #FF5A1E
+
+texture estouro = ../textures/burst.glint
+texture spec    = ../textures/star_glint.glint
+
+Attachment ponto on target at (0, 1.5, 1.5)   # na face do alvo voltada para quem ataca
+
+layer core: ParticleEmitter in ponto {
+  Texture = estouro, FlipbookLayout = Grid4x4, FlipbookMode = OneShot
+  Rate = 0, Speed = 0.001, Lifetime = 0.18..0.22
+  Orientation = FacingCamera, Rotation = -180..180
+  Size = [0:2, 0.25:5, 1:5.5]
+  Transparency = [0:0, 0.6:0, 1:1]
+  Color = fogo.1, LightEmission = 1, LightInfluence = 0, Brightness = 6
+}
+layer shadow: variant core { Color = #000000, LightEmission = 0, Brightness = 0, Size = [0:2.2, 0.25:5.4, 1:6], ZOffset = -0.2 }
+layer sparks: ParticleEmitter in ponto {
+  Texture = spec, Rate = 0, Orientation = VelocityParallel
+  Speed = 30..60, SpreadAngle = (180, 180), Drag = 5, Lifetime = 0.2..0.5
+  Size = [0:0, 0.15:0.5, 1:0], Color = fogo.2, LightEmission = 1, LightInfluence = 0
+}
+PointLight flash in ponto { Brightness = 0, Range = 12, Color = fogo.2 }
+
+per hit {
+  timeline {
+    0.00  emit core 1, emit shadow 1, emit sparks 25
+    0.00  tween flash.Brightness 0 -> 6   0.03 Linear
+    0.03  tween flash.Brightness 6 -> 0   0.15 Quad In
+  }
+}

@@ -59,9 +59,9 @@ pub fn checar_com(fonte: &str, criacao: bool) -> Vec<Msg> {
     let mut msgs = Vec::new();
     if let Some((nome, linha)) = &efeito.estilo {
         match nome.as_str() {
-            "anime" | "realista" | "cartoon" | "pixel" | "livre" => {}
+            "anime" | "realistic" | "cartoon" | "pixel" | "livre" => {}
             _ => {
-                let conserto = "use anime, realista, cartoon, pixel ou livre".to_string();
+                let conserto = "use anime, realistic, cartoon, pixel ou livre".to_string();
                 msgs.push(erro(*linha, format!("estilo `{nome}` não existe"), Some(conserto)));
             }
         }
@@ -114,38 +114,38 @@ struct Regra {
     fonte: &'static str,
 }
 
-/// Regras de pai do marco 2. As fontes citam dados/doc_m2.md quando a doc fixa o fato; o resto
+/// Regras de pai do marco 2. As fontes citam data/doc_m2.md quando a doc fixa o fato; o resto
 /// é decisão do Glint e a fonte diz isso.
 fn regra(classe: &str) -> Option<Regra> {
     let (pais, ancoras, fonte): (&[&str], &[&str], &str) = match classe {
         "Attachment" => (
             &["Part"],
             ANCORAS_OBJETO,
-            "dados/doc_m2.md, Beam: Attachments descendem do Workspace; camera só recebe efeitos de tela",
+            "data/doc_m2.md, Beam: Attachments descendem do Workspace; camera só recebe efeitos de tela",
         ),
         "Part" => (
             &[],
             ANCORAS_OBJETO,
-            "decisão do Glint; camera só recebe efeitos de tela (dados/doc_m2.md, ColorCorrectionEffect)",
+            "decisão do Glint; camera só recebe efeitos de tela (data/doc_m2.md, ColorCorrectionEffect)",
         ),
         "PointLight" => (
             &["Attachment", "Part"],
             &[],
-            "dados/doc_m2.md, PointLight: só ilumina como filho de BasePart ou Attachment (doc 2026-12-07)",
+            "data/doc_m2.md, PointLight: só ilumina como filho de BasePart ou Attachment (doc 2026-12-07)",
         ),
-        "ParticleEmitter" => (&["Attachment", "Part"], &[], "decisão do Glint; dados/doc_m2.md não fixa o pai"),
+        "ParticleEmitter" => (&["Attachment", "Part"], &[], "decisão do Glint; data/doc_m2.md não fixa o pai"),
         "Beam" | "Trail" => (
             &["Attachment", "Part"],
             &[],
-            "dados/doc_m2.md, Beam e Trail: o efeito liga dois Attachments descendentes do Workspace",
+            "data/doc_m2.md, Beam e Trail: o efeito liga dois Attachments descendentes do Workspace",
         ),
-        "Highlight" => (&["Part"], &["target", "root"], "dados/doc_m2.md, Highlight: Adornee = alvo"),
-        "SpecialMesh" => (&["Part"], &[], "dados/doc_m2.md, SpecialMesh: MeshType é malha da BasePart pai"),
-        "Decal" => (&["Part"], &[], "dados/doc_m2.md, Decal: imagem numa face da BasePart pai"),
+        "Highlight" => (&["Part"], &["target", "root"], "data/doc_m2.md, Highlight: Adornee = alvo"),
+        "SpecialMesh" => (&["Part"], &[], "data/doc_m2.md, SpecialMesh: MeshType é malha da BasePart pai"),
+        "Decal" => (&["Part"], &[], "data/doc_m2.md, Decal: imagem numa face da BasePart pai"),
         "ColorCorrectionEffect" | "BloomEffect" => (
             &[],
             &["camera"],
-            "dados/doc_m2.md, ColorCorrectionEffect e BloomEffect: só funcionam em Workspace.CurrentCamera",
+            "data/doc_m2.md, ColorCorrectionEffect e BloomEffect: só funcionam em Workspace.CurrentCamera",
         ),
         _ => return None,
     };
@@ -212,12 +212,12 @@ fn checar_pai(e: &Efeito, o: &Objeto, msgs: &mut Vec<Msg>) {
 fn classe_ref(c: &str, prop: &str) -> Option<(&'static str, &'static str)> {
     match (c, prop) {
         ("Beam", "Attachment0" | "Attachment1") => {
-            Some(("Attachment", "dados/doc_m2.md, Beam: Attachment0 e Attachment1 são Attachments"))
+            Some(("Attachment", "data/doc_m2.md, Beam: Attachment0 e Attachment1 são Attachments"))
         }
         ("Trail", "Attachment0" | "Attachment1") => {
-            Some(("Attachment", "dados/doc_m2.md, Trail: as posições vêm dos dois attachments"))
+            Some(("Attachment", "data/doc_m2.md, Trail: as posições vêm dos dois attachments"))
         }
-        ("Highlight", "Adornee") => Some(("Part", "dados/doc_m2.md, Highlight: Adornee = alvo")),
+        ("Highlight", "Adornee") => Some(("Part", "data/doc_m2.md, Highlight: Adornee = alvo")),
         _ => None,
     }
 }
@@ -259,7 +259,7 @@ fn checar_highlights(e: &Efeito, msgs: &mut Vec<Msg>) {
     let hs: Vec<&Objeto> = e.objetos.iter().filter(|o| o.classe == "Highlight").collect();
     if let Some(o) = hs.get(255) {
         let texto = format!("{} Highlight: mais de 255 (doc Highlight)", hs.len());
-        let conserto = "fonte: dados/doc_m2.md, Highlight: \"Studio only displays 255 simultaneous Highlight instances on the client\"";
+        let conserto = "fonte: data/doc_m2.md, Highlight: \"Studio only displays 255 simultaneous Highlight instances on the client\"";
         msgs.push(erro(o.linha, texto, Some(conserto.into())));
     }
 }
@@ -580,8 +580,8 @@ fn aviso_segmentos(lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
 }
 
 /// Avisos do estilo do efeito (PLANO §5, Camada 3): anime pede troca seca de quadro,
-/// realista pede quadros misturados, cartoon pede Size que cresce e volta, pixel pede
-/// passos inteiros (criacao/estilos/*.md). Nunca viram erro.
+/// realistic pede quadros misturados, cartoon pede Size que cresce e volta, pixel pede
+/// passos inteiros (creation/styles/*.md). Nunca viram erro.
 fn avisos_estilo(e: &Efeito, o: &Objeto, lidos: &[(&PropBruta, Valor)], msgs: &mut Vec<Msg>) {
     let lido = |nome: &str| lidos.iter().find(|(p, _)| p.nome == nome);
     match e.estilo.as_ref().map(|(nome, _)| nome.as_str()) {
@@ -591,11 +591,11 @@ fn avisos_estilo(e: &Efeito, o: &Objeto, lidos: &[(&PropBruta, Valor)], msgs: &m
                 msgs.push(aviso(p.linha, texto));
             }
         }
-        Some("realista") if o.classe == "ParticleEmitter" => {
+        Some("realistic") if o.classe == "ParticleEmitter" => {
             let com_flipbook = matches!(lido("FlipbookLayout"), Some((_, Valor::Enum(l))) if l != "None");
             let mistura = matches!(lido("FlipbookBlendFrames"), Some((_, Valor::Bool(true))));
             if com_flipbook && !mistura {
-                let texto = "estilo realista: flipbook sem FlipbookBlendFrames = true (realista pede quadros misturados)";
+                let texto = "estilo realistic: flipbook sem FlipbookBlendFrames = true (realistic pede quadros misturados)";
                 msgs.push(aviso(o.linha, texto));
             }
         }
@@ -669,8 +669,8 @@ pub fn formatar(arquivo: &str, msgs: &[Msg]) -> String {
 mod testes {
     use super::*;
 
-    const SLASH: &str = include_str!("../exemplos/slash_m0.glint");
-    const ERROS: &str = include_str!("../exemplos/erros_m0.glint");
+    const SLASH: &str = include_str!("../examples/slash_m0.glint");
+    const ERROS: &str = include_str!("../examples/errors_m0.glint");
     const CAB: &str = "effect x\nAttachment a on root\n";
 
     /// Props numa única linha (linha 3) de um ParticleEmitter `c` no Attachment `a`.
@@ -895,13 +895,13 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
     }
 
     #[test]
-    fn aviso_estilo_realista_flipbook_sem_blend_na_linha_do_objeto() {
-        let m = com_estilo("realista", "FlipbookLayout = Grid4x4");
+    fn aviso_estilo_realistic_flipbook_sem_blend_na_linha_do_objeto() {
+        let m = com_estilo("realistic", "FlipbookLayout = Grid4x4");
         assert_eq!(m.len(), 1, "{m:?}");
-        assert!(tem(&m, Nivel::Aviso, 4, "estilo realista: flipbook sem FlipbookBlendFrames = true"));
-        assert!(com_estilo("realista", "FlipbookLayout = Grid4x4, FlipbookBlendFrames = true").is_empty());
-        assert!(com_estilo("realista", "FlipbookLayout = None").is_empty());
-        assert!(com_estilo("realista", "Rate = 5").is_empty());
+        assert!(tem(&m, Nivel::Aviso, 4, "estilo realistic: flipbook sem FlipbookBlendFrames = true"));
+        assert!(com_estilo("realistic", "FlipbookLayout = Grid4x4, FlipbookBlendFrames = true").is_empty());
+        assert!(com_estilo("realistic", "FlipbookLayout = None").is_empty());
+        assert!(com_estilo("realistic", "Rate = 5").is_empty());
     }
 
     #[test]
@@ -927,8 +927,8 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
         assert_eq!(distancia("kitten", "sitting"), 3);
     }
 
-    const ERROS_M1: &str = include_str!("../exemplos/erros_m1.glint");
-    const SLASH_M1: &str = include_str!("../exemplos/slash.glint");
+    const ERROS_M1: &str = include_str!("../examples/errors_m1.glint");
+    const SLASH_M1: &str = include_str!("../examples/slash.glint");
 
     /// Troca a linha `n` (1-based) por uma vazia, para as outras manterem o número.
     fn sem_linha(fonte: &str, n: usize) -> String {
@@ -962,7 +962,7 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
     fn erros_m1_aponta_cada_tipo() {
         let m = checar(&sem_linha(ERROS_M1, 15));
         assert!(tem(&m, Nivel::Erro, 3, "estilo `gotico` não existe"));
-        assert!(conserto_em(&m, 3, "estilo").unwrap().contains("anime, realista, cartoon, pixel ou livre"));
+        assert!(conserto_em(&m, 3, "estilo").unwrap().contains("anime, realistic, cartoon, pixel ou livre"));
         assert!(tem(&m, Nivel::Erro, 12, "cor `azul.5` não existe (paleta azul tem 2 cores)"));
         assert!(tem(&m, Nivel::Erro, 14, "textura `nada` não declarada"));
         assert!(tem(&m, Nivel::Erro, 14, "`fumaca` é disparada por emit, mas Rate não é 0"));
@@ -978,7 +978,7 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
 
     #[test]
     fn estilos_aceitos() {
-        for estilo in ["anime", "realista", "cartoon", "pixel", "livre"] {
+        for estilo in ["anime", "realistic", "cartoon", "pixel", "livre"] {
             assert!(checar(&format!("effect x\n  style {estilo}")).is_empty(), "{estilo}");
         }
         let m = checar("effect x\n  style gotico");
@@ -1034,7 +1034,7 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
 
     #[test]
     fn textura_declarada_ok() {
-        let base = "effect x\ntexture corte = tex/corte.glint\nAttachment a on root\n";
+        let base = "effect x\ntexture corte = tex/cut.glint\nAttachment a on root\n";
         assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = corte }}")).is_empty());
         let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = outra }}"));
         assert!(tem(&m, Nivel::Erro, 4, "textura `outra` não declarada"));
@@ -1042,7 +1042,7 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
 
     #[test]
     fn textura_com_camada_so_confere_o_nome() {
-        let base = "effect x\ntexture corte = tex/corte.glint\nAttachment a on root\n";
+        let base = "effect x\ntexture corte = tex/cut.glint\nAttachment a on root\n";
         // A camada `glow` só é conferida no run; aqui vale o nome `corte`.
         assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = corte.glow }}")).is_empty());
         let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = nada.glow }}"));
@@ -1101,7 +1101,7 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
         assert!(tem(&m, Nivel::Erro, 6, "emit precisa de n >= 1 (veio 0)"));
     }
 
-    const MARCO2: &str = include_str!("../exemplos/marco2.glint");
+    const MARCO2: &str = include_str!("../examples/milestone2.glint");
 
     /// Beam `b` na linha 3, em cima do Attachment `a` (linha 2), com `props` extras.
     fn com_beam(props: &str) -> Vec<Msg> {
@@ -1157,7 +1157,7 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
     fn beam_e_trail_precisam_de_attachment0_e_1() {
         let m = checar("effect x\nAttachment a on root\nBeam b in a { Attachment0 = a }");
         assert!(tem(&m, Nivel::Erro, 3, "Beam b sem Attachment1"));
-        assert!(conserto_em(&m, 3, "sem Attachment1").unwrap().contains("dados/doc_m2.md"));
+        assert!(conserto_em(&m, 3, "sem Attachment1").unwrap().contains("data/doc_m2.md"));
         let m = checar("effect x\nAttachment a on root\nTrail t in a");
         assert!(tem(&m, Nivel::Erro, 3, "Trail t sem Attachment0"));
         assert!(tem(&m, Nivel::Erro, 3, "Trail t sem Attachment1"));
@@ -1179,7 +1179,7 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
     fn limites_do_marco_2_com_fonte() {
         let m = com_beam("LightInfluence = 2");
         assert!(tem(&m, Nivel::Erro, 3, "Beam.LightInfluence = 2 fora de [0, 1]"));
-        assert!(conserto_em(&m, 3, "fora de").unwrap().contains("dados/doc_m2.md"));
+        assert!(conserto_em(&m, 3, "fora de").unwrap().contains("data/doc_m2.md"));
         assert!(tem(&com_beam("Brightness = 10001"), Nivel::Erro, 3, "Beam.Brightness = 10001 fora de [0, 10000]"));
         assert!(tem(&com_trail("Lifetime = 0.005"), Nivel::Erro, 3, "Trail.Lifetime = 0.005 fora de [0.01, 20]"));
         assert!(tem(&com_trail("Lifetime = 25"), Nivel::Erro, 3, "Trail.Lifetime = 25 fora de [0.01, 20]"));

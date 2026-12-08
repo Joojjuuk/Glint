@@ -653,8 +653,8 @@ mod testes {
     use super::*;
     use crate::formato;
 
-    const SLASH_M0: &str = include_str!("../exemplos/slash_m0.glint");
-    const SLASH: &str = include_str!("../exemplos/slash.glint");
+    const SLASH_M0: &str = include_str!("../examples/slash_m0.glint");
+    const SLASH: &str = include_str!("../examples/slash.glint");
 
     fn luau_de(fonte: &str) -> String {
         let e = formato::ler(fonte).expect("lê");
@@ -763,7 +763,7 @@ mod testes {
 
     #[test]
     fn marco2_pais_e_referencias() {
-        let l = luau_de(include_str!("../exemplos/marco2.glint"));
+        let l = luau_de(include_str!("../examples/milestone2.glint"));
         // Part: CFrame a partir da âncora, no Workspace, e as travas do efeito.
         assert!(l.contains("o.CFrame = ctx[\"root\"].CFrame * CFrame.new(0, 1.5, -3)\n"), "{l}");
         assert!(l.contains("o.CanQuery = false\n"), "{l}");

@@ -44,7 +44,7 @@ const USO: &str = "uso: glint check <arquivo>
      glint criacao principio <id>
      glint criacao estilo <nome>
      glint config [criacao on|off]
-  (a pasta da Criação é GLINT_CRIACAO, se definida, senão criacao/)
+  (a pasta da Criação é GLINT_CRIACAO, se definida, senão creation/)
 ";
 
 /// Texturas prontas por chave: `nome` (primeiro out ou o PNG), `nome.out` ou o `nome` de um PNG.
@@ -125,7 +125,7 @@ fn checar_arquivo(caminho: &str) -> i32 {
 fn gerar_tex(args: &[&str]) -> i32 {
     let (arquivo, saida) = match args {
         [arq] => (*arq, ".glint/tex"),
-        [arq, "--saida", pasta] => (*arq, *pasta),
+        [arq, "--saida" | "--out", pasta] => (*arq, *pasta),
         _ => {
             eprint!("{USO}");
             return 2;

@@ -1,0 +1,39 @@
+effect raio_azul
+  style anime
+  palette eletrico = #FFFFFF, #9FE8FF, #2A7BFF
+
+texture spec = ../textures/spark.glint
+
+Attachment p0 on hand at (0, 1.5, -0.5)
+Attachment p1 on root at (0.8, 2.4, -3.5)
+Attachment p2 on root at (-0.6, 1.4, -5.5)
+Attachment p3 on root at (0.5, 2.1, -7.5)
+Attachment p4 on target at (0, 1.5, 1.5)
+
+Beam b1 in p0 { Attachment0 = p0, Attachment1 = p1, Width0 = 0.4, Width1 = 0.35, Segments = 1, Color = eletrico.1, LightEmission = 1, LightInfluence = 0, Enabled = false }
+Beam b2 in p1 { Attachment0 = p1, Attachment1 = p2, Width0 = 0.35, Width1 = 0.3, Segments = 1, Color = eletrico.1, LightEmission = 1, LightInfluence = 0, Enabled = false }
+Beam b3 in p2 { Attachment0 = p2, Attachment1 = p3, Width0 = 0.3, Width1 = 0.3, Segments = 1, Color = eletrico.1, LightEmission = 1, LightInfluence = 0, Enabled = false }
+Beam b4 in p3 { Attachment0 = p3, Attachment1 = p4, Width0 = 0.3, Width1 = 0.25, Segments = 1, Color = eletrico.1, LightEmission = 1, LightInfluence = 0, Enabled = false }
+Beam g1 in p0 { Attachment0 = p0, Attachment1 = p1, Width0 = 1.4, Width1 = 1.2, Segments = 1, Color = eletrico.3, Transparency = 0.5, LightEmission = 1, LightInfluence = 0, Enabled = false }
+Beam g2 in p1 { Attachment0 = p1, Attachment1 = p2, Width0 = 1.2, Width1 = 1.1, Segments = 1, Color = eletrico.3, Transparency = 0.5, LightEmission = 1, LightInfluence = 0, Enabled = false }
+Beam g3 in p2 { Attachment0 = p2, Attachment1 = p3, Width0 = 1.1, Width1 = 1.1, Segments = 1, Color = eletrico.3, Transparency = 0.5, LightEmission = 1, LightInfluence = 0, Enabled = false }
+Beam g4 in p3 { Attachment0 = p3, Attachment1 = p4, Width0 = 1.1, Width1 = 1, Segments = 1, Color = eletrico.3, Transparency = 0.5, LightEmission = 1, LightInfluence = 0, Enabled = false }
+
+layer sparks: ParticleEmitter in p4 {
+  Texture = spec, FlipbookLayout = Grid2x2, Rate = 0, SpreadAngle = (180, 180), Orientation = VelocityParallel
+  Speed = 15..30, Drag = 4, Lifetime = 0.2..0.4, Size = [0:0.3, 1:0], Color = eletrico.2, LightEmission = 1, LightInfluence = 0
+}
+PointLight flash in p4 { Brightness = 0, Range = 14, Color = eletrico.2 }
+
+per hit {
+  timeline {
+    0.00  set b1.Enabled = true, set b2.Enabled = true, set b3.Enabled = true, set b4.Enabled = true
+    0.00  set g1.Enabled = true, set g2.Enabled = true, set g3.Enabled = true, set g4.Enabled = true
+    0.00  emit sparks 20, set flash.Brightness = 6
+    0.08  set b1.Enabled = false, set b2.Enabled = false, set b3.Enabled = false, set b4.Enabled = false
+    0.08  set g1.Enabled = false, set g2.Enabled = false, set g3.Enabled = false, set g4.Enabled = false
+    0.08  set flash.Brightness = 0
+    0.12  set b1.Enabled = true, set b2.Enabled = true, set b3.Enabled = true, set b4.Enabled = true, set flash.Brightness = 4
+    0.18  set b1.Enabled = false, set b2.Enabled = false, set b3.Enabled = false, set b4.Enabled = false, set flash.Brightness = 0
+  }
+}

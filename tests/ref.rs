@@ -73,7 +73,7 @@ fn run_com_ref_compara_e_grava_lado_a_lado() {
         .expect("não consegui rodar o glint");
     assert_eq!(add.status.code(), Some(0), "ref add: {}", String::from_utf8_lossy(&add.stderr));
 
-    let efeito = Path::new(env!("CARGO_MANIFEST_DIR")).join("exemplos").join("slash.glint");
+    let efeito = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join("slash.glint");
     let saida = dir.join("saida");
     let run = Command::new(env!("CARGO_BIN_EXE_glint"))
         .current_dir(&dir)
@@ -98,7 +98,7 @@ fn run_com_ref_inexistente_sai_1() {
     let dir: PathBuf = std::env::temp_dir().join(format!("glint-ref-falta-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let efeito = Path::new(env!("CARGO_MANIFEST_DIR")).join("exemplos").join("slash.glint");
+    let efeito = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join("slash.glint");
     let run = Command::new(env!("CARGO_BIN_EXE_glint"))
         .current_dir(&dir)
         .args(["run"])

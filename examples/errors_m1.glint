@@ -1,0 +1,25 @@
+# erros do núcleo do marco 1 (o check tem de apontar todos)
+effect com_erros
+  style gotico
+  palette azul = #FFFFFF, #7FD4FF
+
+texture corte = tex/cut.glint
+
+Attachment centro on root at (0, 1.5, -3)
+
+layer core: ParticleEmitter in centro {
+  Texture = corte, Rate = 0, Lifetime = 0.3
+  Color = azul.5
+}
+layer fumaca: ParticleEmitter in centro { Texture = nada, Rate = 5, Lifetime = 1 }
+layer copia: variant inexistente { Rate = 0 }
+PointLight flash in core { Brightness = 0 }
+
+per hit {
+  timeline {
+    0.00  emit core 1, emit fumaca 3, emit flash 2
+    0.00  tween core.Transparency 0 -> 1   0.2
+    0.05  tween flash.Brightness 0 -> 5   0.04 Wobbly
+    -0.1  emit core 0
+  }
+}
