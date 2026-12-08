@@ -396,7 +396,8 @@ fn comparar_ref(
     let n = quadros_ref.len().min(rgb_ref.len());
     let quadros: Vec<(f64, &[u8])> = referencia::instantes(&ev_ref, n, referencia::FPS)
         .into_iter()
-        .map(|i| (quadros_ref[i].t, rgb_ref[i].as_slice()))
+        // `t` do JSON é o tempo no vídeo; eventos e prévia contam do início do trecho.
+        .map(|i| (quadros_ref[i].t - quadros_ref[0].t, rgb_ref[i].as_slice()))
         .collect();
     let caminho = pasta.join(format!("{efeito}_vs_{nome}.png"));
     imagem::salvar_png(&referencia::lado_a_lado(&quadros, s, desloc), &caminho)?;

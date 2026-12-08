@@ -556,15 +556,16 @@ pub fn formatar(linhas: &[Linha]) -> String {
     s
 }
 
-/// `COLUNAS_LADO` índices de quadros da referência, espaçados entre o início do 1º evento e o fim
-/// da sobra do último (com 0,1 s de folga antes). Sem evento, espaçados na referência inteira.
+/// `COLUNAS_LADO` índices de quadros da referência, espaçados entre o início e o fim da sobra do 1º
+/// evento (o alinhado com a prévia; com 0,1 s de folga antes). Sem evento, espaçados na referência
+/// inteira. Ir até o último evento esticava a janela e a prévia saía das colunas (atomic, 2 eventos).
 pub fn instantes(evs: &[Evento], n: usize, fps: f64) -> Vec<usize> {
     if n == 0 {
         return Vec::new();
     }
-    let (ini, fim) = match (evs.first(), evs.last()) {
-        (Some(a), Some(b)) => ((a.inicio - 0.1).max(0.0), b.fim + b.sobra),
-        _ => (0.0, (n - 1) as f64 / fps),
+    let (ini, fim) = match evs.first() {
+        Some(a) => ((a.inicio - 0.1).max(0.0), a.fim + a.sobra),
+        None => (0.0, (n - 1) as f64 / fps),
     };
     let i0 = ((ini * fps).round() as usize).min(n - 1);
     let i1 = ((fim * fps).round() as usize).min(n - 1).max(i0);
@@ -610,6 +611,16 @@ pub fn origem(texto: &str) -> Result<(String, Option<(f64, f64)>), String> {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn instantes_ficam_no_primeiro_evento() {
+        let ev = |i: f64, f: f64| Evento { inicio: i, pico: i, fim: f, sobra: 0.1 };
+        // 2º evento em 3 s: as colunas não podem passar de 1,0 + 0,1 s = quadro 33.
+        let idx = instantes(&[ev(0.5, 1.0), ev(3.0, 3.5)], 150, 30.0);
+        assert_eq!(idx.len(), COLUNAS_LADO);
+        assert_eq!(idx[0], 12);
+        assert_eq!(*idx.last().unwrap(), 33);
+    }
 
     /// `n` quadros w x h; `pinta(i, p)` dá a cor RGB do pixel `p` do quadro `i`.
     fn cena(n: usize, w: usize, h: usize, pinta: impl Fn(usize, usize) -> [u8; 3]) -> Vec<Vec<u8>> {
