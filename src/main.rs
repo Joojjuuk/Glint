@@ -27,6 +27,7 @@ use esquema::Tipo;
 const USO: &str = "uso: glint check <arquivo>
      glint spec [--topic particle|criacao]
      glint run <efeito.glint> [--saida <pasta>] [--dur <s>] [--trilha <t.csv>] [--ref <nome>]
+                              [--fundo claro|escuro] [--camera <px,py,pz>:<ax,ay,az>[:fov]]
      glint tex <arquivo.glint> [--saida <pasta>]
      glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]
      glint tex importar <saida.png> --grid <c>x<l> (<quadro.png>... | --preto <p1.png>... --branco <b1.png>...)
@@ -177,7 +178,7 @@ fn rodar(args: &[&str]) -> i32 {
         eprint!("{USO}");
         return 2;
     };
-    let Some((saida, dur, trilha_csv, ref_nome)) = opcoes_run(resto) else {
+    let Some((saida, dur, trilha_csv, ref_nome, enq)) = opcoes_run(resto) else {
         eprint!("{USO}");
         return 2;
     };
@@ -301,7 +302,7 @@ fn rodar(args: &[&str]) -> i32 {
         eprintln!("ERRO  duração da prévia {dur:.1} s passa do teto de 30 s");
         return 1;
     }
-    let s = previa::simular(&ef, &mapa, dur, 30.0, 640, 360);
+    let s = previa::simular(&ef, &mapa, dur, 30.0, 640, 360, enq);
 
     // Folha: até 24 quadros, igualmente espaçados. Densa: todos os quadros dos primeiros 0.3 s.
     let n = s.quadros.len();
@@ -405,9 +406,11 @@ fn comparar_ref(
     Ok(())
 }
 
-/// `--saida <pasta>`, `--dur <s>`, `--trilha <t.csv>` e `--ref <nome>`, em qualquer ordem. None = uso errado.
-fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Option<&'a str>, Option<&'a str>)> {
+/// `--saida <pasta>`, `--dur <s>`, `--trilha <t.csv>`, `--ref <nome>`, `--fundo claro|escuro` e
+/// `--camera <px,py,pz>:<ax,ay,az>[:fov]`, em qualquer ordem. None = uso errado.
+fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Option<&'a str>, Option<&'a str>, previa::Enquadre)> {
     let (mut saida, mut dur, mut trilha, mut referencia) = (None, None, None, None);
+    let mut enq = previa::Enquadre::default();
     let mut it = args.iter();
     while let Some(&flag) = it.next() {
         let valor = *it.next()?;
@@ -418,10 +421,38 @@ fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Opt
             }
             "--trilha" => trilha = Some(valor),
             "--ref" => referencia = Some(valor),
+            "--fundo" => {
+                enq.escuro = match valor {
+                    "claro" => false,
+                    "escuro" => true,
+                    _ => return None,
+                }
+            }
+            "--camera" => enq = previa::Enquadre { escuro: enq.escuro, ..ler_camera(valor)? },
             _ => return None,
         }
     }
-    Some((saida, dur, trilha, referencia))
+    Some((saida, dur, trilha, referencia, enq))
+}
+
+/// `<px,py,pz>:<ax,ay,az>[:fov]`: posição da câmera, alvo e fov vertical (padrão 70). None = mal formado.
+/// Câmera sem direção (alvo na própria posição ou em linha vertical) também é mal formada.
+fn ler_camera(valor: &str) -> Option<previa::Enquadre> {
+    fn ler_ponto(s: &str) -> Option<[f64; 3]> {
+        let v = s.split(',').map(|x| x.parse::<f64>().ok().filter(|x| x.is_finite())).collect::<Option<Vec<f64>>>()?;
+        <[f64; 3]>::try_from(v).ok()
+    }
+    let mut partes = valor.split(':');
+    let pos = ler_ponto(partes.next()?)?;
+    let alvo = ler_ponto(partes.next()?)?;
+    let mut enq = previa::Enquadre { pos, alvo, ..previa::Enquadre::default() };
+    if let Some(fov) = partes.next() {
+        enq.fov_y = fov.parse::<f64>().ok().filter(|f| *f > 0. && *f < 180.)?;
+    }
+    if partes.next().is_some() || (pos[0] == alvo[0] && pos[2] == alvo[2]) {
+        return None;
+    }
+    Some(enq)
 }
 
 /// Lê e desenha uma textura `.glint`: salva uma folha por out em `<pasta>/tex/` e põe no mapa

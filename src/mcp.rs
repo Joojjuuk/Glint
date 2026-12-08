@@ -26,7 +26,9 @@ fn ferramentas() -> Value {
          "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}}},
         {"name": "run", "description": "Gera texturas, verifica, desenha prévia e mede um efeito .glint; com ref, compara com a referência",
          "inputSchema": {"type": "object", "properties": {"arquivo": arq, "saida": saida,
-                         "ref": {"type": "string", "description": "Nome de uma referência (ref add)"}},
+                         "ref": {"type": "string", "description": "Nome de uma referência (ref add)"},
+                         "fundo": {"type": "string", "enum": ["claro", "escuro"], "description": "Fundo da prévia (padrão claro)"},
+                         "camera": {"type": "string", "description": "Câmera <px,py,pz>:<ax,ay,az>[:fov] (padrão 2.5,4,6:0,1.5,-3.5:70)"}},
                          "required": ["arquivo"]}},
         {"name": "tex", "description": "Gera as texturas (flipbooks) descritas num .glint",
          "inputSchema": {"type": "object", "properties": {"arquivo": arq, "saida": saida}, "required": ["arquivo"]}},
@@ -60,6 +62,13 @@ fn chamar(nome: &str, a: &Value) -> String {
             let referencia = s("ref");
             if !referencia.is_empty() {
                 args.extend(["--ref", referencia.as_str()]);
+            }
+            let (fundo, camera) = (s("fundo"), s("camera"));
+            if !fundo.is_empty() {
+                args.extend(["--fundo", fundo.as_str()]);
+            }
+            if !camera.is_empty() {
+                args.extend(["--camera", camera.as_str()]);
             }
             rodar_cli(&args)
         }

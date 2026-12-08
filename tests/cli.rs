@@ -408,6 +408,23 @@ fn run_trilha_move_o_braco_e_gera_cobertura() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn run_fundo_escuro_e_camera_sai_0() {
+    let dir = pasta_temp("run-camera");
+    let saida = dir.join("saida");
+    let o = glint(&["run", "exemplos/slash.glint", "--fundo", "escuro", "--camera", "0,3,8:0,1.5,-3:60", "--saida", texto(&saida)]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn run_camera_mal_formada_ou_fundo_invalido_sai_2() {
+    for args in [["--camera", "1,2"], ["--camera", "1,2,3:0,0,0:abc"], ["--camera", "1,2,3:0,0,0:60:9"], ["--camera", "1,1,1:1,1,1"], ["--fundo", "azul"]] {
+        let o = glint(&["run", "exemplos/slash.glint", args[0], args[1]]);
+        assert_eq!(codigo(&o), 2, "{args:?}: {}", stdout(&o));
+    }
+}
+
 /// Roda o glint com `dir` como pasta atual (é ali que nasce `.glint/`, o acervo de impressões).
 /// A Criação é a do repositório (GLINT_CRIACAO), para o `.glint/config` de `dir` decidir sozinho.
 fn glint_em(dir: &Path, args: &[&str]) -> Output {

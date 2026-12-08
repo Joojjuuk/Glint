@@ -3,9 +3,6 @@
 //!
 //! Cena genérica, não é medida do Roblox. Os pontos marcados 🟡 são aproximações a calibrar no Studio.
 
-// A CLI ainda não chama esta API; ela só é usada pelos testes até a tarefa de comando.
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -32,14 +29,32 @@ pub struct Saida {
 /// Canal de um pixel conta como efeito se difere da cena base em mais de 24/255.
 const LIMIAR_EFEITO: i16 = 24;
 const FUNDO: [f32; 3] = [0.55, 0.62, 0.72];
+const FUNDO_ESCURO: [f32; 3] = [0.06, 0.05, 0.06];
 const CHAO_Y: f64 = -3.0;
 /// Caixa do alvo da cena: é também o Adornee do Highlight.
 const ALVO_CENTRO: V3 = [0.0, 0.0, -10.0];
 const ALVO_TAM: V3 = [2.0, 5.0, 2.0];
 
-pub fn simular(e: &Efeito, texturas: &HashMap<String, Imagem>, dur: f64, fps: f64, w: u32, h: u32) -> Saida {
-    let cam = Camera { pos: [2.5, 4.0, 6.0], alvo: [0.0, 1.5, -3.5], fov_y: 70.0, w, h };
-    let (base, chao) = cena_base(&cam);
+/// Como a prévia enquadra a cena. `Default` é o enquadramento de sempre.
+#[derive(Clone, Copy)]
+pub struct Enquadre {
+    pub pos: V3,
+    pub alvo: V3,
+    /// Campo de visão vertical, em graus.
+    pub fov_y: f64,
+    /// escuro: arena noturna dos vídeos de referência.
+    pub escuro: bool,
+}
+
+impl Default for Enquadre {
+    fn default() -> Self {
+        Enquadre { pos: [2.5, 4.0, 6.0], alvo: [0.0, 1.5, -3.5], fov_y: 70.0, escuro: false }
+    }
+}
+
+pub fn simular(e: &Efeito, texturas: &HashMap<String, Imagem>, dur: f64, fps: f64, w: u32, h: u32, enq: Enquadre) -> Saida {
+    let cam = Camera { pos: enq.pos, alvo: enq.alvo, fov_y: enq.fov_y, w, h };
+    let (base, chao) = cena_base(&cam, enq.escuro);
     for aviso in nao_simulados(e) {
         println!("{aviso}");
     }
@@ -177,10 +192,15 @@ fn telas(q: &mut Quadro, sim: &Sim) {
 
 /// Cena sem partículas nem luzes, desenhada uma vez. Devolve também os pixels de chão visíveis
 /// com o ponto do mundo de cada um (para as luzes).
-fn cena_base(cam: &Camera) -> (Quadro, Vec<(usize, V3)>) {
-    let mut q = Quadro::novo(cam.w, cam.h, FUNDO);
+fn cena_base(cam: &Camera, escuro: bool) -> (Quadro, Vec<(usize, V3)>) {
+    let mut q = Quadro::novo(cam.w, cam.h, if escuro { FUNDO_ESCURO } else { FUNDO });
     render::chao(&mut q, cam, CHAO_Y);
     let prof_chao = q.prof.clone();
+    if escuro {
+        for i in (0..q.cor.len()).filter(|&i| prof_chao[i].is_finite()) {
+            q.cor[i] = q.cor[i].map(|c| c * 0.25);
+        }
+    }
 
     // Boneco R6 de caixas: medidas aproximadas, não do Roblox.
     let cinza = [0.78, 0.78, 0.80];
@@ -571,7 +591,7 @@ mod testes {
 
     fn saida_slash() -> Saida {
         let e = crate::formato::ler(SLASH).expect("slash.glint lê");
-        simular(&e, &HashMap::new(), 0.6, 30.0, 160, 90)
+        simular(&e, &HashMap::new(), 0.6, 30.0, 160, 90, Enquadre::default())
     }
 
     #[test]
@@ -610,7 +630,7 @@ mod testes {
 
     fn cobertura_max(fonte: &str) -> f64 {
         let e = crate::formato::ler(fonte).expect("lê");
-        simular(&e, &HashMap::new(), 0.1, 30.0, 160, 90).cobertura.iter().copied().fold(0.0, f64::max)
+        simular(&e, &HashMap::new(), 0.1, 30.0, 160, 90, Enquadre::default()).cobertura.iter().copied().fold(0.0, f64::max)
     }
 
     #[test]
@@ -621,7 +641,7 @@ mod testes {
     }
 
     fn quadros(fonte: &str) -> Saida {
-        simular(&crate::formato::ler(fonte).expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90)
+        simular(&crate::formato::ler(fonte).expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90, Enquadre::default())
     }
 
     fn pixels_iguais(s: &Saida, cor: [u8; 4]) -> usize {
@@ -640,7 +660,7 @@ mod testes {
         let fonte = "effect t\nAttachment a on root at (0, 1.5, -3)\nParticleEmitter p in a { Texture = \"red\", Rate = 50, Lifetime = 1, Color = #FFFFFF, Size = 2 }\n";
         let mut texturas = HashMap::new();
         texturas.insert("red".to_string(), Imagem { w: 8, h: 8, rgba: [255, 0, 0, 255].repeat(64) });
-        let s = simular(&crate::formato::ler(fonte).expect("lê"), &texturas, 0.3, 30.0, 160, 90);
+        let s = simular(&crate::formato::ler(fonte).expect("lê"), &texturas, 0.3, 30.0, 160, 90, Enquadre::default());
         let vermelho = s.quadros.iter().flat_map(|q| q.rgba.chunks(4)).any(|p| p[0] > 127 && p[1] < 51);
         assert!(vermelho, "nenhum pixel vermelho na prévia");
     }
@@ -716,5 +736,28 @@ mod testes {
                 assert!((c - o).abs() < 1e-4, "{c} != {o}");
             }
         }
+    }
+
+    /// Luminância média da cena base (sem efeito), de 0 a 1.
+    fn luminancia_base(enq: Enquadre) -> f64 {
+        let s = simular(&crate::formato::ler("effect t\n").expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90, enq);
+        let soma: f64 = s.base.rgba.chunks(4).map(|p| 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64).sum();
+        soma / (s.base.rgba.len() / 4) as f64 / 255.0
+    }
+
+    #[test]
+    fn fundo_escuro_fica_escuro_e_claro_fica_claro() {
+        let escuro = luminancia_base(Enquadre { escuro: true, ..Enquadre::default() });
+        let claro = luminancia_base(Enquadre::default());
+        assert!(escuro < 0.15, "escuro {escuro}");
+        assert!(claro > 0.3, "claro {claro}");
+    }
+
+    #[test]
+    fn camera_diferente_muda_a_cena_base() {
+        let padrao = simular(&crate::formato::ler("effect t\n").expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90, Enquadre::default());
+        let outra = Enquadre { pos: [0.0, 3.0, 8.0], alvo: [0.0, 1.5, -3.0], fov_y: 60.0, ..Enquadre::default() };
+        let s = simular(&crate::formato::ler("effect t\n").expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90, outra);
+        assert_ne!(padrao.base.rgba, s.base.rgba);
     }
 }
