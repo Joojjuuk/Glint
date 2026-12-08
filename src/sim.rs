@@ -10,10 +10,14 @@ use std::f64::consts::PI;
 
 use crate::esquema::{self, Tipo};
 use crate::formato::{Acao, Efeito, Evento, Objeto, Pai, Paleta};
+use crate::trilha::Mov;
 use crate::valor::{self, Valor};
 
 /// Semente fixa: a mesma entrada gera sempre a mesma simulação.
 const SEMENTE: u64 = 1;
+
+/// Âncoras de objeto: as que uma trilha pode mover (`camera` não é).
+pub const ANCORAS: [&str; 6] = ["root", "hand", "weapon.base", "weapon.tip", "target", "world"];
 
 /// Uma partícula viva. `env_size` e `env_transp` têm um envelope por ponto das
 /// sequências de Size e de Transparency, sorteado na emissão.
@@ -479,7 +483,7 @@ impl Sim {
             }
         } else if prop == "Position" {
             let v = v3(lerv(&Tipo::Vector3, txt, &self.paletas));
-            if let Some(p) = self.att_mut(alvo) {
+            if let Some(p) = self.pos_mut(alvo) {
                 *p = v;
             }
         } else if prop == "Size" && self.prop_vetor(alvo, prop) {
@@ -555,7 +559,7 @@ impl Sim {
                         if let Some(p) = self.parte_mut(&tw.alvo) {
                             p.tamanho = v;
                         }
-                    } else if let Some(pos) = self.att_mut(&tw.alvo) {
+                    } else if let Some(pos) = self.pos_mut(&tw.alvo) {
                         *pos = v;
                     }
                 }
@@ -573,14 +577,18 @@ impl Sim {
             }
             self.trilha_feita[i] = true;
             let (att, pos) = (self.trilha[i].att.clone(), self.trilha[i].pos);
-            if let Some(p) = self.att_mut(&att) {
+            if let Some(p) = self.pos_mut(&att) {
                 *p = pos;
             }
         }
     }
 
-    fn att_mut(&mut self, nome: &str) -> Option<&mut [f64; 3]> {
-        self.atts.iter_mut().find(|a| a.nome == nome).map(|a| &mut a.pos)
+    /// Posição de um Attachment ou de uma Part, para `set` e `tween` de Position.
+    fn pos_mut(&mut self, nome: &str) -> Option<&mut [f64; 3]> {
+        if let Some(a) = self.atts.iter_mut().find(|a| a.nome == nome) {
+            return Some(&mut a.pos);
+        }
+        self.partes.iter_mut().find(|p| p.nome == nome).map(|p| &mut p.pos)
     }
 
     fn parte_mut(&mut self, nome: &str) -> Option<&mut Parte> {
@@ -608,6 +616,52 @@ impl Sim {
                     r.pontos.remove(0);
                 }
             }
+        }
+    }
+}
+
+/// Trilha de âncora (PLANO §7): cada Attachment e Part pendurado na âncora segue a trilha.
+/// Acrescenta à linha do tempo um `set` de Position em t = 0 (primeira posição) e um `tween` linear
+/// entre cada par de linhas. O `at (...)` de cada filho é somado. Antes da primeira linha vale a
+/// primeira posição; depois da última, a última (o último tween termina nela).
+pub fn com_trilha(e: &mut Efeito, movs: &[Mov]) {
+    let mut feitas: Vec<&str> = Vec::new();
+    for m in movs {
+        if feitas.contains(&m.ancora.as_str()) {
+            continue;
+        }
+        feitas.push(&m.ancora);
+        let linhas: Vec<&Mov> = movs.iter().filter(|x| x.ancora == m.ancora).collect();
+        let filhos: Vec<(String, [f64; 3])> = e
+            .objetos
+            .iter()
+            .filter(|o| matches!(o.classe.as_str(), "Attachment" | "Part"))
+            .filter(|o| matches!(&o.pai, Pai::Ancora { nome, .. } if *nome == m.ancora))
+            .map(|o| (o.nome.clone(), deslocamento(o)))
+            .collect();
+        for (nome, d) in filhos {
+            let txt = |p: [f64; 3]| format!("({}, {}, {})", p[0] + d[0], p[1] + d[1], p[2] + d[2]);
+            let mut novos = vec![Evento {
+                linha: 0,
+                t: 0.0,
+                acao: Acao::Set { obj: nome.clone(), prop: "Position".into(), valor: txt(linhas[0].pos) },
+            }];
+            for w in linhas.windows(2) {
+                novos.push(Evento {
+                    linha: 0,
+                    t: w[0].t,
+                    acao: Acao::Tween {
+                        obj: nome.clone(),
+                        prop: "Position".into(),
+                        de: txt(w[0].pos),
+                        para: txt(w[1].pos),
+                        dur: w[1].t - w[0].t,
+                        estilo: Some("Linear".into()),
+                        direcao: None,
+                    },
+                });
+            }
+            e.timeline.extend(novos);
         }
     }
 }
@@ -748,15 +802,20 @@ fn pos_do_pai(e: &Efeito, o: &Objeto) -> [f64; 3] {
 /// Posição de um Attachment: âncora + offset. Sem rotação. Attachment dentro de Part fica na origem.
 fn pos_attachment(a: &Objeto) -> [f64; 3] {
     match &a.pai {
-        Pai::Ancora { nome, pos } => {
+        Pai::Ancora { nome, .. } => {
             let base = ancora(nome);
-            let d = match pos {
-                Some(t) => v3(lerv(&Tipo::Vector3, t, &[])),
-                None => [0.0; 3],
-            };
+            let d = deslocamento(a);
             std::array::from_fn(|i| base[i] + d[i])
         }
         Pai::Objeto(_) => [0.0; 3],
+    }
+}
+
+/// Offset `at (x,y,z)` de um filho de âncora; zero se não tem.
+fn deslocamento(a: &Objeto) -> [f64; 3] {
+    match &a.pai {
+        Pai::Ancora { pos: Some(t), .. } => v3(lerv(&Tipo::Vector3, t, &[])),
+        _ => [0.0; 3],
     }
 }
 
@@ -1283,6 +1342,26 @@ mod testes {
         let fonte = format!("{BLOOM}timeline {{\n0.00 set b.Size = 10\n}}\n");
         let s = Sim::nova(&formato::ler(&fonte).expect("lê"));
         assert_eq!(s.blooms()[0].tamanho, 10.0);
+    }
+
+    #[test]
+    fn trilha_de_ancora_move_attachment_e_part_por_interpolacao() {
+        let mut e = formato::ler("effect t\nAttachment a on hand at (0, 0, -1)\nPart p on hand\n").expect("lê");
+        let movs = crate::trilha::ler("t,ancora,x,y,z\n0.1,hand,0,0,0\n0.3,hand,2,0,0\n").expect("trilha lê");
+        com_trilha(&mut e, &movs);
+        let mut s = Sim::nova(&e);
+        // Antes da primeira linha: primeira posição (mais o offset do filho).
+        ate_exato(&mut s, 0.05);
+        assert_eq!(s.posicao("a"), [0.0, 0.0, -1.0]);
+        // No meio do trecho: interpolação linear.
+        ate_exato(&mut s, 0.2);
+        assert!((s.posicao("a")[0] - 1.0).abs() < 1e-6, "a {:?}", s.posicao("a"));
+        assert!((s.posicao("a")[2] + 1.0).abs() < 1e-6, "a {:?}", s.posicao("a"));
+        assert!((s.partes()[0].pos[0] - 1.0).abs() < 1e-6, "p {:?}", s.partes()[0].pos);
+        // Depois da última linha: fica nela.
+        ate_exato(&mut s, 0.5);
+        assert!((s.posicao("a")[0] - 2.0).abs() < 1e-6, "a {:?}", s.posicao("a"));
+        assert!((s.partes()[0].pos[0] - 2.0).abs() < 1e-6, "p {:?}", s.partes()[0].pos);
     }
 
     #[test]

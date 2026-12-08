@@ -299,6 +299,27 @@ fn run_dur_invalida_sai_2() {
 }
 
 #[test]
+fn run_trilha_move_o_braco_e_gera_cobertura() {
+    let dir = pasta_temp("run-trilha");
+    let saida = dir.join("saida");
+    let o = glint(&[
+        "run",
+        "exemplos/trail_braco.glint",
+        "--saida",
+        texto(&saida),
+        "--trilha",
+        "exemplos/trilha_braco.csv",
+    ]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    // Sem a trilha a mão fica parada e o Trail não grava nada; o pico só aparece se ela andou.
+    let fala = stdout(&o);
+    let pico = fala.split("pico ").nth(1).and_then(|r| r.split('%').next()).and_then(|n| n.trim().parse::<f64>().ok());
+    assert!(pico.is_some_and(|p| p > 0.0), "{fala}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn criacao_receita_com_estilo_imprime_partida() {
     let o = glint(&["criacao", "receita", "slash", "--style", "anime"]);
     assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));

@@ -11,6 +11,7 @@ mod previa;
 mod render;
 mod sim;
 mod textura;
+mod trilha;
 mod validar;
 mod valor;
 
@@ -21,7 +22,7 @@ use esquema::Tipo;
 
 const USO: &str = "uso: glint check <arquivo>
      glint spec [--topic particle|criacao]
-     glint run <efeito.glint> [--saida <pasta>] [--dur <s>]
+     glint run <efeito.glint> [--saida <pasta>] [--dur <s>] [--trilha <t.csv>]
      glint tex <arquivo.glint> [--saida <pasta>]
      glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]
      glint assets ligar <arquivo.glint> <textura[.camada]> <id>
@@ -156,7 +157,7 @@ fn rodar(args: &[&str]) -> i32 {
         eprint!("{USO}");
         return 2;
     };
-    let Some((saida, dur)) = opcoes_run(resto) else {
+    let Some((saida, dur, trilha_csv)) = opcoes_run(resto) else {
         eprint!("{USO}");
         return 2;
     };
@@ -237,11 +238,30 @@ fn rodar(args: &[&str]) -> i32 {
         }
     }
 
+    // A trilha entra na linha do tempo antes de calcular a duração padrão, para cobrir o fim dela.
+    if let Some(caminho) = trilha_csv {
+        let fonte_trilha = match std::fs::read_to_string(caminho) {
+            Ok(f) => f,
+            Err(e) => {
+                println!("ERRO  {caminho}  não consegui ler a trilha: {e}");
+                return 1;
+            }
+        };
+        match trilha::ler(&fonte_trilha) {
+            Ok(movs) => sim::com_trilha(&mut ef, &movs),
+            Err((linha, msg)) => {
+                let onde = if linha == 0 { caminho.to_string() } else { format!("{caminho}:{linha}") };
+                println!("ERRO  {onde}  {msg}");
+                return 1;
+            }
+        }
+    }
+
     let dur = dur.unwrap_or_else(|| {
-        if efeito.timeline.is_empty() {
+        if ef.timeline.is_empty() {
             return 1.0;
         }
-        let ultimo = efeito.timeline.iter().map(|e| e.t).fold(f64::MIN, f64::max);
+        let ultimo = ef.timeline.iter().map(|e| e.t).fold(f64::MIN, f64::max);
         if !ultimo.is_finite() {
             return 1.0;
         }
@@ -278,9 +298,9 @@ fn rodar(args: &[&str]) -> i32 {
     0
 }
 
-/// `--saida <pasta>` e `--dur <s>`, em qualquer ordem. None = uso errado.
-fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>)> {
-    let (mut saida, mut dur) = (None, None);
+/// `--saida <pasta>`, `--dur <s>` e `--trilha <t.csv>`, em qualquer ordem. None = uso errado.
+fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Option<&'a str>)> {
+    let (mut saida, mut dur, mut trilha) = (None, None, None);
     let mut it = args.iter();
     while let Some(&flag) = it.next() {
         let valor = *it.next()?;
@@ -289,10 +309,11 @@ fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>)> {
             "--dur" => {
                 dur = Some(valor.parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.)?)
             }
+            "--trilha" => trilha = Some(valor),
             _ => return None,
         }
     }
-    Some((saida, dur))
+    Some((saida, dur, trilha))
 }
 
 /// Lê e desenha uma textura `.glint`: salva uma folha por out em `<pasta>/tex/` e põe no mapa
