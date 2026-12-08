@@ -180,3 +180,52 @@ fn tex_validar_achado_de_quadro_nao_repete_o_numero() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn assets_ligar_recusa_textura_nao_declarada() {
+    let dir = pasta_temp("assets-nao-declarada");
+    let fonte = dir.join("efeito.glint");
+    std::fs::write(&fonte, "effect teste\ntexture corte = tex/corte.glint\n").unwrap();
+
+    let o = glint(&["assets", "ligar", texto(&fonte), "fogo.glow", "123"]);
+    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+    assert!(stdout(&o).contains("fogo"), "{}", stdout(&o));
+    assert!(!dir.join("assets.txt").exists());
+
+    let o = glint(&["assets", "ligar", texto(&fonte), "corte.glow", "123"]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    assert_eq!(stdout(&o).trim(), "ligado: corte.glow = rbxassetid://123");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn assets_ligar_nao_sobrescreve_assets_nao_utf8() {
+    let dir = pasta_temp("assets-latin1");
+    let fonte = dir.join("efeito.glint");
+    std::fs::write(&fonte, "effect teste\ntexture corte = tex/corte.glint\n").unwrap();
+    let original: &[u8] = b"# ids da a\xe7\xe3o\ncorte.glow = rbxassetid://9\nvento = rbxassetid://5\n";
+    std::fs::write(dir.join("assets.txt"), original).unwrap();
+
+    let o = glint(&["assets", "ligar", texto(&fonte), "corte.glow", "123"]);
+    assert_ne!(codigo(&o), 0, "{}", stdout(&o));
+    assert_eq!(std::fs::read(dir.join("assets.txt")).unwrap(), original);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn assets_ligar_recusa_chave_com_lixo_na_camada() {
+    let dir = pasta_temp("assets-chave-ruim");
+    let fonte = dir.join("efeito.glint");
+    std::fs::write(&fonte, "effect teste\ntexture corte = tex/corte.glint\n").unwrap();
+
+    // a textura base (`corte`) é válida, mas a camada não pode carregar `=`, espaço ou quebra de linha
+    for ruim in ["corte.a=b", "corte.x y", "corte.x\ny"] {
+        let o = glint(&["assets", "ligar", texto(&fonte), ruim, "5"]);
+        assert_eq!(codigo(&o), 2, "{ruim:?}: {}", stdout(&o));
+        assert!(!dir.join("assets.txt").exists(), "gravou com {ruim:?}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

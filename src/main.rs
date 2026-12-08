@@ -1,3 +1,4 @@
+mod assets;
 mod check;
 mod desenho;
 mod esquema;
@@ -14,7 +15,7 @@ use std::path::Path;
 
 use esquema::Tipo;
 
-const USO: &str = "uso: glint check <arquivo>\n     glint spec [--topic particle]\n     glint tex <arquivo.glint> [--saida <pasta>]\n     glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]\n";
+const USO: &str = "uso: glint check <arquivo>\n     glint spec [--topic particle]\n     glint tex <arquivo.glint> [--saida <pasta>]\n     glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]\n     glint assets ligar <arquivo.glint> <textura[.camada]> <id>\n";
 
 const SPEC_FORMATO: &str = "\
 Formato (marco 0):
@@ -48,6 +49,7 @@ fn main() {
         }
         ["tex", "validar", resto @ ..] => validar_png(resto),
         ["tex", resto @ ..] => gerar_tex(resto),
+        ["assets", "ligar", resto @ ..] => ligar_asset(resto),
         _ => {
             eprint!("{USO}");
             2
@@ -150,6 +152,50 @@ fn validar_png(args: &[&str]) -> i32 {
     let mudanca = validar::mudanca_forma(&img, colunas, linhas);
     println!("folha: {arquivo} · mudança de forma {mudanca:.2}");
     if erro { 1 } else { 0 }
+}
+
+/// `glint assets ligar <efeito.glint> <textura[.camada]> <id>`: grava o id em `assets.txt` ao lado do .glint.
+/// 0 = ligado, 1 = textura não declarada ou .glint com erro, 2 = uso, id inválido ou arquivo ilegível.
+fn ligar_asset(args: &[&str]) -> i32 {
+    let &[arquivo, textura, id] = args else {
+        eprint!("{USO}");
+        return 2;
+    };
+    let fonte = match std::fs::read_to_string(arquivo) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("glint: não consegui ler {arquivo}: {e}");
+            return 2;
+        }
+    };
+    let efeito = match formato::ler(&fonte) {
+        Ok(e) => e,
+        Err(erros) => {
+            for e in erros {
+                println!("ERRO  {arquivo}:{}  {}", e.linha, e.msg);
+            }
+            return 1;
+        }
+    };
+    let base = textura.split_once('.').map_or(textura, |(b, _)| b);
+    if !efeito.texturas.iter().any(|t| t.nome == base) {
+        println!("ERRO  {arquivo}  textura `{base}` não declarada");
+        return 1;
+    }
+    let pasta = Path::new(arquivo).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let normal = match assets::normalizar_id(id) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("glint: {e}");
+            return 2;
+        }
+    };
+    if let Err(e) = assets::ligar(pasta, textura, id) {
+        eprintln!("glint: {e}");
+        return 2;
+    }
+    println!("ligado: {textura} = {normal}");
+    0
 }
 
 /// `<c>x<l>` com c e l maiores que 0.
