@@ -152,12 +152,14 @@ fn checar_prop(e: &Efeito, c: &str, nome: &str, txt: &str, linha: usize, msgs: &
     if !info.escrevivel {
         msgs.push(erro(linha, format!("{c}.{nome} não pode ser escrita por script"), None));
     }
-    let v = if info.tipo == Tipo::Conteudo && eh_identificador(txt) {
-        // Nome de textura declarada, não um caminho ou rbxassetid.
-        if e.texturas.iter().any(|t| t.nome == txt.trim()) {
+    let v = if info.tipo == Tipo::Conteudo && eh_referencia(txt) {
+        // `nome` ou `nome.camada` de textura declarada, não um caminho ou rbxassetid.
+        // A camada só é conferida no `glint run`, que tem as folhas.
+        let nome = txt.trim().split('.').next().unwrap_or("");
+        if e.texturas.iter().any(|t| t.nome == nome) {
             Valor::Texto(txt.trim().into())
         } else {
-            msgs.push(erro(linha, format!("textura `{}` não declarada", txt.trim()), None));
+            msgs.push(erro(linha, format!("textura `{nome}` não declarada"), None));
             return None;
         }
     } else {
@@ -225,10 +227,14 @@ fn trocar_palavra(p: &str, paletas: &[Paleta]) -> Result<String, String> {
     }
 }
 
-/// Só letras, dígitos e `_`: sem `://` e sem aspas, então é nome de textura.
-fn eh_identificador(txt: &str) -> bool {
-    let t = txt.trim();
-    !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+/// `nome` ou `nome.camada`, com só letras, dígitos e `_` em cada parte: sem `://` e sem aspas,
+/// então é referência de textura.
+fn eh_referencia(txt: &str) -> bool {
+    let ident = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    match txt.trim().split_once('.') {
+        Some((nome, camada)) => ident(nome) && ident(camada),
+        None => ident(txt.trim()),
+    }
 }
 
 /// Conserto com os itens do enum, se `item` não for um deles.
@@ -717,6 +723,17 @@ mod testes {
         assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = corte }}")).is_empty());
         let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = outra }}"));
         assert!(tem(&m, Nivel::Erro, 4, "textura `outra` não declarada"));
+    }
+
+    #[test]
+    fn textura_com_camada_so_confere_o_nome() {
+        let base = "effect x\ntexture corte = tex/corte.glint\nAttachment a on root\n";
+        // A camada `glow` só é conferida no run; aqui vale o nome `corte`.
+        assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = corte.glow }}")).is_empty());
+        let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = nada.glow }}"));
+        assert!(tem(&m, Nivel::Erro, 4, "textura `nada` não declarada"));
+        let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = corte.glow.x }}"));
+        assert!(tem(&m, Nivel::Erro, 4, "Texture"), "{m:?}");
     }
 
     #[test]

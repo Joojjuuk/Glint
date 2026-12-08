@@ -12,11 +12,22 @@ mod textura;
 mod validar;
 mod valor;
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use esquema::Tipo;
 
-const USO: &str = "uso: glint check <arquivo>\n     glint spec [--topic particle]\n     glint tex <arquivo.glint> [--saida <pasta>]\n     glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]\n     glint assets ligar <arquivo.glint> <textura[.camada]> <id>\n     glint export <efeito.glint> --luau <saida.luau>\n";
+const USO: &str = "uso: glint check <arquivo>
+     glint spec [--topic particle]
+     glint run <efeito.glint> [--saida <pasta>] [--dur <s>]
+     glint tex <arquivo.glint> [--saida <pasta>]
+     glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]
+     glint assets ligar <arquivo.glint> <textura[.camada]> <id>
+     glint export <efeito.glint> --luau <saida.luau>
+";
+
+/// Texturas prontas por chave: `nome` (primeiro out ou o PNG), `nome.out` ou o `nome` de um PNG.
+type Mapa = HashMap<String, imagem::Imagem>;
 
 const SPEC_FORMATO: &str = "\
 Formato (marco 0):
@@ -52,6 +63,7 @@ fn main() {
         ["tex", resto @ ..] => gerar_tex(resto),
         ["assets", "ligar", resto @ ..] => ligar_asset(resto),
         ["export", arq, "--luau", saida] => exportar_luau(arq, saida),
+        ["run", resto @ ..] => rodar(resto),
         _ => {
             eprint!("{USO}");
             2
@@ -125,6 +137,199 @@ fn gerar_tex(args: &[&str]) -> i32 {
         println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
     }
     if erro { 1 } else { 0 }
+}
+
+/// `glint run <efeito.glint> [--saida <pasta>] [--dur <s>]`: check, texturas, prévia e números.
+/// 0 = ok, 1 = Erro no efeito, numa textura ou numa folha, 2 = uso ou arquivo ilegível.
+fn rodar(args: &[&str]) -> i32 {
+    let Some((&arquivo, resto)) = args.split_first() else {
+        eprint!("{USO}");
+        return 2;
+    };
+    let Some((saida, dur)) = opcoes_run(resto) else {
+        eprint!("{USO}");
+        return 2;
+    };
+    let fonte = match std::fs::read_to_string(arquivo) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("glint: não consegui ler {arquivo}: {e}");
+            return 2;
+        }
+    };
+    let msgs = check::checar(&fonte);
+    if !msgs.is_empty() {
+        print!("{}", check::formatar(arquivo, &msgs));
+    }
+    if msgs.iter().any(|m| m.nivel == check::Nivel::Erro) {
+        return 1;
+    }
+    let efeito = match formato::ler(&fonte) {
+        Ok(e) => e,
+        Err(erros) => {
+            for e in erros {
+                println!("ERRO  {arquivo}:{}  {}", e.linha, e.msg);
+            }
+            return 1;
+        }
+    };
+
+    let pasta = saida.map(PathBuf::from).unwrap_or_else(|| Path::new(".glint").join(&efeito.nome));
+    let base = Path::new(arquivo).parent().unwrap_or(Path::new(""));
+    let mut mapa: Mapa = HashMap::new();
+    let mut erro = false;
+    for t in &efeito.texturas {
+        let caminho = base.join(&t.caminho);
+        if !caminho.exists() {
+            println!("ERRO  {arquivo}:{}  textura `{}`: arquivo {} não existe", t.linha, t.nome, caminho.display());
+            return 1;
+        }
+        if t.caminho.ends_with(".glint") {
+            match textura_glint(&caminho, &t.nome, &pasta, &mut mapa) {
+                Ok(achou) => erro |= achou,
+                Err(codigo) => return codigo,
+            }
+        } else if t.caminho.ends_with(".png") {
+            match imagem::abrir_png(&caminho) {
+                Ok(img) => {
+                    mapa.insert(t.nome.clone(), img);
+                }
+                Err(e) => {
+                    println!("ERRO  {arquivo}:{}  textura `{}`: {e}", t.linha, t.nome);
+                    return 1;
+                }
+            }
+        } else {
+            println!("ERRO  {arquivo}:{}  textura `{}`: use .glint ou .png", t.linha, t.nome);
+            return 1;
+        }
+    }
+    if erro {
+        return 1;
+    }
+
+    // A sim só lê `Texture` como nome declarado ou texto entre aspas. Aqui cada referência
+    // vira texto entre aspas com a chave do mapa (`corte` ou `corte.glow`).
+    let mut ef = efeito.clone();
+    for o in ef.objetos.iter_mut().filter(|o| o.classe == "ParticleEmitter") {
+        for p in o.props.iter_mut().filter(|p| p.nome == "Texture") {
+            let chave = p.valor.trim().to_string();
+            let nome = chave.split('.').next().unwrap_or("");
+            if !efeito.texturas.iter().any(|t| t.nome == nome) {
+                continue;
+            }
+            if !mapa.contains_key(&chave) {
+                let camada = chave.split_once('.').map_or("", |(_, c)| c);
+                println!("ERRO  {arquivo}:{}  textura `{chave}`: camada `{camada}` não existe em `{nome}`", p.linha);
+                return 1;
+            }
+            p.valor = format!("\"{chave}\"");
+        }
+    }
+
+    let dur = dur.unwrap_or_else(|| {
+        if efeito.timeline.is_empty() {
+            return 1.0;
+        }
+        let ultimo = efeito.timeline.iter().map(|e| e.t).fold(f64::MIN, f64::max);
+        if !ultimo.is_finite() {
+            return 1.0;
+        }
+        (ultimo + 0.8).max(1.0)
+    });
+    // ponytail: teto fixo de 30 s (900 quadros de 640x360); efeito de VFX passa longe disso.
+    if dur > 30.0 {
+        eprintln!("ERRO  duração da prévia {dur:.1} s passa do teto de 30 s");
+        return 1;
+    }
+    let s = previa::simular(&ef, &mapa, dur, 30.0, 640, 360);
+
+    // Folha: até 24 quadros, igualmente espaçados. Densa: todos os quadros dos primeiros 0.3 s.
+    let n = s.quadros.len();
+    let folha_idx: Vec<usize> =
+        if n <= 24 { (0..n).collect() } else { (0..24).map(|k| k * (n - 1) / 23).collect() };
+    let densa_idx: Vec<usize> = (0..n).filter(|&i| s.tempos[i] < 0.3 - 1e-9).collect();
+    let arq_folha = pasta.join("folha.png");
+    let arq_densa = pasta.join("densa.png");
+    let arq_gif = pasta.join("previa.gif");
+    let gravar = || -> Result<(), String> {
+        imagem::salvar_png(&previa::folha(&sub(&s, &folha_idx), 6, 0.5), &arq_folha)?;
+        imagem::salvar_png(&previa::folha(&sub(&s, &densa_idx), 5, 0.5), &arq_densa)?;
+        previa::gif(&s, &arq_gif, 30.0)
+    };
+    if let Err(e) = gravar() {
+        eprintln!("glint: {e}");
+        return 2;
+    }
+
+    println!("---");
+    println!("prévia: {} · {} · {}", arq_folha.display(), arq_densa.display(), arq_gif.display());
+    println!("efeito: {}", previa::numeros(&s));
+    0
+}
+
+/// `--saida <pasta>` e `--dur <s>`, em qualquer ordem. None = uso errado.
+fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>)> {
+    let (mut saida, mut dur) = (None, None);
+    let mut it = args.iter();
+    while let Some(&flag) = it.next() {
+        let valor = *it.next()?;
+        match flag {
+            "--saida" => saida = Some(valor),
+            "--dur" => {
+                dur = Some(valor.parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.)?)
+            }
+            _ => return None,
+        }
+    }
+    Some((saida, dur))
+}
+
+/// Lê e desenha uma textura `.glint`: salva uma folha por out em `<pasta>/tex/` e põe no mapa
+/// `nome.out`; `nome` aponta para o primeiro out. Ok(true) = alguma folha tem Erro;
+/// Err(código) = encerra o `run` com esse código (já impresso).
+fn textura_glint(caminho: &Path, nome: &str, pasta: &Path, mapa: &mut Mapa) -> Result<bool, i32> {
+    let fonte = std::fs::read_to_string(caminho).map_err(|e| {
+        println!("ERRO  {}  textura `{nome}`: {e}", caminho.display());
+        1
+    })?;
+    let tex = textura::ler(&fonte).map_err(|erros| {
+        for (linha, msg) in erros {
+            println!("ERRO  {}:{linha}  {msg}", caminho.display());
+        }
+        1
+    })?;
+    let folhas = desenho::desenhar(&tex).map_err(|msg| {
+        println!("ERRO  {}  {msg}", caminho.display());
+        1
+    })?;
+    let mut erro = false;
+    for (k, (out, img)) in folhas.iter().enumerate() {
+        let png = pasta.join("tex").join(format!("{nome}_{out}.png"));
+        imagem::salvar_png(img, &png).map_err(|e| {
+            eprintln!("glint: {e}");
+            2
+        })?;
+        let rotulo = png.display().to_string();
+        let achados = validar::validar(img, tex.colunas, tex.linhas, true);
+        erro |= imprimir_achados(&rotulo, &achados);
+        let mudanca = validar::mudanca_forma(img, tex.colunas, tex.linhas);
+        println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
+        mapa.insert(format!("{nome}.{out}"), img.clone());
+        if k == 0 {
+            mapa.insert(nome.to_string(), img.clone());
+        }
+    }
+    Ok(erro)
+}
+
+/// Só os quadros de `idx`, na ordem dada.
+fn sub(s: &previa::Saida, idx: &[usize]) -> previa::Saida {
+    previa::Saida {
+        quadros: idx.iter().map(|&i| s.quadros[i].clone()).collect(),
+        tempos: idx.iter().map(|&i| s.tempos[i]).collect(),
+        cobertura: idx.iter().map(|&i| s.cobertura[i]).collect(),
+    }
 }
 
 /// `glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]`: confere uma folha pronta.

@@ -1,0 +1,6 @@
+tex vento 512 grid 4x4 style anime
+  shape fio = arc(r = 0.36, sweep = 260deg, width = 0.05 -> 0.015, taper = both, start = 90deg)
+            | rip(amount = 0.18, scale = 5, seed = 11)
+            | holes(from = 0.3, amount = 0 -> 0.7, scale = 4, seed = 3)
+            | sweep(angle = 0deg -> 80deg)
+  out body = fio

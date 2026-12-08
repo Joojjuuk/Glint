@@ -25,7 +25,7 @@ const FUNDO: [f32; 3] = [0.55, 0.62, 0.72];
 const CHAO_Y: f64 = -3.0;
 
 pub fn simular(e: &Efeito, texturas: &HashMap<String, Imagem>, dur: f64, fps: f64, w: u32, h: u32) -> Saida {
-    let cam = Camera { pos: [0.0, 5.0, 12.0], alvo: [0.0, 1.0, -3.0], fov_y: 70.0, w, h };
+    let cam = Camera { pos: [2.5, 4.0, 6.0], alvo: [0.0, 1.5, -3.5], fov_y: 70.0, w, h };
     let (base, chao) = cena_base(&cam);
     let mut sim = Sim::nova(e);
     // Direção de emissão base de cada emissor (a prop não fica no Emissor de sim.rs).

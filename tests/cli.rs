@@ -229,3 +229,71 @@ fn assets_ligar_recusa_chave_com_lixo_na_camada() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+fn run_slash_m0_gera_previa_e_numeros() {
+    let dir = pasta_temp("run-slash");
+    let saida = dir.join("saida");
+    let o = glint(&["run", "exemplos/slash_m0.glint", "--saida", texto(&saida)]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    for arq in ["folha.png", "densa.png", "previa.gif"] {
+        assert!(saida.join(arq).exists(), "falta {arq}");
+    }
+    assert!(stdout(&o).contains("pico"), "{}", stdout(&o));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn run_textura_inexistente_sai_1() {
+    let dir = pasta_temp("run-inexistente");
+    let fonte = dir.join("efeito.glint");
+    std::fs::write(
+        &fonte,
+        "effect x\ntexture x = nao_existe.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = x }\n",
+    )
+    .unwrap();
+    let o = glint(&["run", texto(&fonte), "--saida", texto(&dir.join("saida"))]);
+    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+    assert!(stdout(&o).contains("textura `x`: arquivo"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("não existe"), "{}", stdout(&o));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn run_referencia_com_camada_e_camada_inexistente() {
+    let dir = pasta_temp("run-camada");
+    std::fs::write(
+        dir.join("t.glint"),
+        "tex t 128 grid 2x2\n\
+         shape a = arc(r = 0.3, width = 0.08 -> 0.02, taper = both) | sweep(angle = 0 -> 90)\n\
+         out body = a\n\
+         out glow = blur(a, 1px) * 0.6\n",
+    )
+    .unwrap();
+    let efeito = |camada: &str| {
+        format!(
+            "effect x\ntexture t = t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a {{ Texture = t.{camada} }}\n"
+        )
+    };
+
+    std::fs::write(dir.join("ok.glint"), efeito("glow")).unwrap();
+    let o = glint(&["run", texto(&dir.join("ok.glint")), "--saida", texto(&dir.join("saida"))]);
+    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    assert!(dir.join("saida").join("tex").join("t_glow.png").exists());
+
+    std::fs::write(dir.join("ruim.glint"), efeito("nada")).unwrap();
+    let o = glint(&["run", texto(&dir.join("ruim.glint")), "--saida", texto(&dir.join("saida2"))]);
+    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+    assert!(stdout(&o).contains("camada `nada` não existe"), "{}", stdout(&o));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn run_dur_invalida_sai_2() {
+    for d in ["inf", "NaN", "-1", "0"] {
+        let o = glint(&["run", "exemplos/slash_m0.glint", "--saida",
+            std::env::temp_dir().join("glint_dur_inv").to_str().unwrap(), "--dur", d]);
+        assert_eq!(codigo(&o), 2, "--dur {d}: {}", stdout(&o));
+    }
+}
