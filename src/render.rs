@@ -192,7 +192,7 @@ fn face(q: &mut Quadro, cam: &Camera, cantos: [V3; 4], n: V3, cor: [f32; 3], opa
         triangulo(q, cam, cantos[0], cantos[1], cantos[2], cor);
         triangulo(q, cam, cantos[0], cantos[2], cantos[3], cor);
     } else if dot(n, sub(cam.pos, cantos[0])) > 0.0 {
-        quad_texturizado(q, cam, cantos, [[0.0; 2]; 4], &|_, _| 1.0, cor, opacidade, 0.0);
+        quad_texturizado(q, cam, cantos, [[0.0; 2]; 4], &|_, _| [1.0; 4], cor, opacidade, 0.0);
     }
 }
 
@@ -260,15 +260,17 @@ pub fn triangulo(q: &mut Quadro, cam: &Camera, a: V3, b: V3, c: V3, cor: [f32; 3
     });
 }
 
-/// Quad com textura de alfa, sem escrever profundidade. `tex` dá o alfa em (u, v).
-/// Mistura: normal = dst*(1-a) + cor*a; aditiva = dst + cor*a; resultado = normal*(1-aditivo) + aditiva*aditivo.
+/// Quad com textura, sem escrever profundidade. `tex` dá o RGBA (0..1) em (u, v); o alfa do texel vezes
+/// `opacidade` é a cobertura. A cor do pixel é `cor * texel` por canal (🟡 doc: Color se aplica à textura;
+/// multiplicação a confirmar no Studio).
+/// Mistura: normal = dst*(1-a) + c*a; aditiva = dst + c*a; resultado = normal*(1-aditivo) + aditiva*aditivo.
 // ponytail: a mistura do Roblox não é pública; esta fórmula é uma aproximação a calibrar contra o Studio.
 pub fn quad_texturizado(
     q: &mut Quadro,
     cam: &Camera,
     cantos: [V3; 4],
     uv: [[f64; 2]; 4],
-    tex: &dyn Fn(f64, f64) -> f32,
+    tex: &dyn Fn(f64, f64) -> [f32; 4],
     cor: [f32; 3],
     opacidade: f32,
     aditivo: f32,
@@ -294,12 +296,15 @@ pub fn quad_texturizado(
             // Correção de perspectiva: interpola uv/z e 1/z, depois divide.
             let u = (0..3).map(|k| l[k] * uvs[k][0] / pv[k].2).sum::<f64>() / inv;
             let v = (0..3).map(|k| l[k] * uvs[k][1] / pv[k].2).sum::<f64>() / inv;
-            let a = (tex(u, v) as f32 * opacidade).clamp(0.0, 1.0);
+            let t = tex(u, v);
+            let a = (t[3] * opacidade).clamp(0.0, 1.0);
+            // 🟡 doc: Color se aplica à textura; multiplicação a confirmar no Studio.
+            let c = [cor[0] * t[0], cor[1] * t[1], cor[2] * t[2]];
             let dst = q.cor[i];
             let mut res = [0.0f32; 3];
             for k in 0..3 {
-                let normal = dst[k] * (1.0 - a) + cor[k] * a;
-                let aditiva = dst[k] + cor[k] * a;
+                let normal = dst[k] * (1.0 - a) + c[k] * a;
+                let aditiva = dst[k] + c[k] * a;
                 res[k] = normal * (1.0 - aditivo) + aditiva * aditivo;
             }
             q.cor[i] = res;
@@ -412,7 +417,7 @@ mod testes {
         let cantos = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let mut q = Quadro::novo(100, 100, [0.0; 3]);
-        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| 1.0, [1.0; 3], 0.5, 0.0);
+        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| [1.0; 4], [1.0; 3], 0.5, 0.0);
         // Pixels (k, 99-k) estão sobre a diagonal 0-2 do quad: devem receber 0.5 uma única vez (não 0.75).
         for k in 42..58 {
             let c = q.cor[(99 - k) * 100 + k];
@@ -432,7 +437,7 @@ mod testes {
         let cantos = [(10.5, 10.5), (80.5, 20.5), (90.5, 90.5), (30.5, 70.5)].map(|(x, y)| tela_no_plano_z0(x, y));
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let mut q = Quadro::novo(100, 100, [0.0; 3]);
-        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| 1.0, [1.0; 3], 0.5, 0.0);
+        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| [1.0; 4], [1.0; 3], 0.5, 0.0);
         // Mistura dupla daria 0.75.
         for c in &q.cor {
             assert!(c[0] == 0.0 || c[0] == 0.5, "mistura repetida: {c:?}");
@@ -447,7 +452,7 @@ mod testes {
         let cantos = [[-1.3, -0.7, 0.0], [1.1, -1.2, -2.0], [0.9, 1.4, -0.5], [-1.2, 0.8, 1.0]];
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let mut q = Quadro::novo(100, 100, [0.0; 3]);
-        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| 1.0, [1.0; 3], 0.5, 0.0);
+        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| [1.0; 4], [1.0; 3], 0.5, 0.0);
         // Dupla mistura na diagonal daria 0.75.
         for c in &q.cor {
             assert!(c[0] == 0.0 || c[0] == 0.5, "mistura repetida: {c:?}");
@@ -460,7 +465,7 @@ mod testes {
         let cantos = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let mut q = Quadro::novo(100, 100, FUNDO);
-        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| 1.0, [1.0; 3], 1.0, 0.0);
+        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| [1.0; 4], [1.0; 3], 1.0, 0.0);
         assert_eq!(q.cor[50 * 100 + 50], [1.0, 1.0, 1.0]);
         assert_eq!(q.cor[0], FUNDO);
         // Não escreve profundidade.
@@ -473,7 +478,7 @@ mod testes {
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let mut q = Quadro::novo(100, 100, FUNDO);
         q.prof[50 * 100 + 50] = 1.0; // algo mais perto já está ali
-        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| 1.0, [1.0; 3], 1.0, 0.0);
+        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| [1.0; 4], [1.0; 3], 1.0, 0.0);
         assert_eq!(q.cor[50 * 100 + 50], FUNDO);
     }
 
@@ -503,7 +508,17 @@ mod testes {
         let cantos = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let mut q = Quadro::novo(100, 100, [0.5, 0.5, 0.5]);
-        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| 1.0, [0.5, 0.0, 0.0], 1.0, 1.0);
+        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| [1.0; 4], [0.5, 0.0, 0.0], 1.0, 1.0);
         assert_eq!(q.cor[50 * 100 + 50], [1.0, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn quad_textura_vermelha_sai_vermelha() {
+        let cantos = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]];
+        let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let mut q = Quadro::novo(100, 100, [0.5; 3]);
+        quad_texturizado(&mut q, &cam_frente(), cantos, uv, &|_, _| [1.0, 0.0, 0.0, 1.0], [1.0; 3], 1.0, 0.0);
+        let c = q.cor[50 * 100 + 50];
+        assert!((c[0] - 1.0).abs() <= 0.01 && c[1].abs() <= 0.01 && c[2].abs() <= 0.01, "centro {c:?}");
     }
 }

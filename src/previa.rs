@@ -297,16 +297,16 @@ fn desenhar_feixe(q: &mut Quadro, cam: &Camera, sim: &Sim, f: &Feixe, texturas: 
         base + deslocamento
     };
 
-    // Sem textura, alfa 1 (linha sólida). Com textura, u e v repetem, como o atlas das partículas.
+    // Sem textura, branco opaco (linha sólida na cor da fita). Com textura, u e v repetem, como o atlas das partículas.
     let img = f.textura.as_ref().and_then(|k| texturas.get(k));
-    let alfa = |u: f64, v: f64| -> f32 {
+    let texel = |u: f64, v: f64| -> [f32; 4] {
         match img {
             Some(im) => {
                 let x = ((u.rem_euclid(1.0) * im.w as f64) as u32).min(im.w - 1);
                 let y = ((v.rem_euclid(1.0) * im.h as f64) as u32).min(im.h - 1);
-                im.alfa(x, y) as f32 / 255.0
+                im.px(x, y).map(|c| c as f32 / 255.0)
             }
-            None => 1.0,
+            None => [1.0; 4],
         }
     };
 
@@ -323,7 +323,7 @@ fn desenhar_feixe(q: &mut Quadro, cam: &Camera, sim: &Sim, f: &Feixe, texturas: 
         let tm = (i as f64 + 0.5) / n as f64;
         let (cor, aditivo) = mistura_luz(f.emissao_luz, f.brilho, sim::avaliar_cor(&f.cor, tm));
         let opacidade = (1.0 - sim::avaliar_seq(&f.transp, &[], tm)).clamp(0.0, 1.0) as f32;
-        render::quad_texturizado(q, cam, cantos, uv, &alfa, cor, opacidade, aditivo);
+        render::quad_texturizado(q, cam, cantos, uv, &texel, cor, opacidade, aditivo);
     }
 }
 
@@ -345,7 +345,7 @@ fn desenhar_rastro(q: &mut Quadro, cam: &Camera, r: &Rastro) {
         let cor = sim::avaliar_cor(&r.cor, tm);
         let opacidade = (1.0 - sim::avaliar_seq(&r.transp, &[], tm)).clamp(0.0, 1.0) as f32;
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        render::quad_texturizado(q, cam, [lp, rp, rs, ls], uv, &|_, _| 1.0, cor, opacidade, 0.0);
+        render::quad_texturizado(q, cam, [lp, rp, rs, ls], uv, &|_, _| [1.0; 4], cor, opacidade, 0.0);
     }
 }
 
@@ -387,18 +387,18 @@ fn desenhar_particula(
     // Ordem dos cantos: inferior-esq., inferior-dir., superior-dir., superior-esq.
     let uv = [[u0, v0 + dv], [u0 + du, v0 + dv], [u0 + du, v0], [u0, v0]];
 
-    // Alfa: a textura do emissor (atlas inteiro); sem ela, círculo suave dentro da célula.
+    // Textura do emissor (atlas inteiro), RGBA; sem ela, círculo suave branco dentro da célula.
     let img = em.textura.as_ref().and_then(|k| texturas.get(k));
-    let alfa = |u: f64, v: f64| -> f32 {
+    let texel = |u: f64, v: f64| -> [f32; 4] {
         match img {
             Some(im) => {
                 let x = ((u * im.w as f64).floor().max(0.0) as u32).min(im.w - 1);
                 let y = ((v * im.h as f64).floor().max(0.0) as u32).min(im.h - 1);
-                im.alfa(x, y) as f32 / 255.0
+                im.px(x, y).map(|c| c as f32 / 255.0)
             }
             None => {
                 let d = ((u * c as f64).fract() - 0.5).hypot((v * l as f64).fract() - 0.5);
-                (1.0 - 2.0 * d).clamp(0.0, 1.0) as f32
+                [1.0, 1.0, 1.0, (1.0 - 2.0 * d).clamp(0.0, 1.0) as f32]
             }
         }
     };
@@ -423,7 +423,7 @@ fn desenhar_particula(
         _ => quad(centro, direita, cima, (meio, meio), rot), // FacingCamera
     };
 
-    render::quad_texturizado(q, cam, cantos, uv, &alfa, cor, opacidade, aditivo);
+    render::quad_texturizado(q, cam, cantos, uv, &texel, cor, opacidade, aditivo);
 }
 
 /// Brightness multiplica a cor em espaço linear, com qualquer LightEmission, cortada em 1
@@ -633,6 +633,16 @@ mod testes {
         let s = quadros("effect t\nPart p on root at (0, 5, -4) { Size = (2, 2, 2), Material = Neon, Color = #00FF00 }\nSpecialMesh m in p { MeshType = Sphere }\n");
         // Neon é cor chapada: o verde puro tem que aparecer sem sombra.
         assert!(pixels_iguais(&s, [0, 255, 0, 255]) > 0);
+    }
+
+    #[test]
+    fn textura_vermelha_de_emissor_sai_vermelha() {
+        let fonte = "effect t\nAttachment a on root at (0, 1.5, -3)\nParticleEmitter p in a { Texture = \"red\", Rate = 50, Lifetime = 1, Color = #FFFFFF, Size = 2 }\n";
+        let mut texturas = HashMap::new();
+        texturas.insert("red".to_string(), Imagem { w: 8, h: 8, rgba: [255, 0, 0, 255].repeat(64) });
+        let s = simular(&crate::formato::ler(fonte).expect("lê"), &texturas, 0.3, 30.0, 160, 90);
+        let vermelho = s.quadros.iter().flat_map(|q| q.rgba.chunks(4)).any(|p| p[0] > 127 && p[1] < 51);
+        assert!(vermelho, "nenhum pixel vermelho na prévia");
     }
 
     #[test]
