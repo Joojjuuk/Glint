@@ -38,6 +38,9 @@ pub struct Msg {
     pub fix: Option<String>,
 }
 
+/// Triangles per mesh above which a warning is shown (a Glint decision, not a Roblox limit).
+const MESH_TRIANGLE_WARNING: usize = 10_000;
+
 fn error(line: usize, text: impl Into<String>, fix: Option<String>) -> Msg {
     Msg { level: Level::Error, line, text: text.into(), fix }
 }
@@ -70,8 +73,18 @@ pub fn check_with(source: &str, creation: bool) -> Vec<Msg> {
     }
     for d in &effect.meshes {
         // The shape builder names the unknown shape or parameter and lists the accepted ones.
-        if let Err(err) = crate::mesh::shape(&d.shape, &d.params) {
-            msgs.push(error(d.line, err, None));
+        match crate::mesh::shape(&d.shape, &d.params) {
+            Err(err) => msgs.push(error(d.line, err, None)),
+            Ok(m) => {
+                let n = crate::mesh::triangles(&m);
+                if n > MESH_TRIANGLE_WARNING {
+                    let text = format!(
+                        "Glint decision: effect meshes stay light: mesh `{}` has {n} triangles, over {MESH_TRIANGLE_WARNING} (Glint's own limit, not Roblox's)",
+                        d.name
+                    );
+                    msgs.push(warning(d.line, &text));
+                }
+            }
         }
     }
     for o in &effect.objects {
@@ -1284,6 +1297,22 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
         assert!(has(&m, Level::Error, 3, "mesh `nope` is not declared"), "{m:?}");
         let m = check(&SOLID.replace("Mesh = wave, ", ""));
         assert!(has(&m, Level::Error, 3, "MeshPart w without Mesh"), "{m:?}");
+    }
+
+    #[test]
+    fn heavy_mesh_warns_with_glint_decision_source() {
+        let m = check("effect x\nmesh big = sphere(segments = 200, rings = 100)");
+        assert!(
+            has(&m, Level::Warning, 2, "Glint decision: effect meshes stay light: mesh `big` has"),
+            "{m:?}"
+        );
+        assert!(!m.iter().any(|x| x.level == Level::Error), "{m:?}");
+    }
+
+    #[test]
+    fn default_ring_does_not_warn_about_triangles() {
+        let m = check("effect x\nmesh wave = ring()");
+        assert!(m.is_empty(), "{m:?}");
     }
 
     #[test]
