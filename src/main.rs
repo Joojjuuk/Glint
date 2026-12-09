@@ -9,6 +9,7 @@ mod fingerprint;
 mod import;
 mod image;
 mod mcp;
+mod mesh;
 mod preview;
 mod reference;
 mod render;
