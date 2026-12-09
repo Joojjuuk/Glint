@@ -903,11 +903,11 @@ mod testes {
 }
 
 /// Conjunto rotulado sintético (m3-03): parados = transformação de imagem de um quadro fixo;
-/// animados = quadros reais de `quadro_alfa` em vida k/15, só de shapes que mudam de forma.
+/// animados = quadros reais de `frame_alpha` em vida k/15, só de shapes que mudam de forma.
 #[cfg(test)]
 mod rotulado {
     use super::*;
-    use crate::desenho::quadro_alfa;
+    use crate::drawing::frame_alpha;
     use crate::texture::{parse, Tex};
 
     /// Lado do quadro de alfa, em px (128: o fio do vento fica com 2 px ou mais).
@@ -1004,7 +1004,7 @@ mod rotulado {
         let mut casos = Vec::new();
         for (nome, fonte, shape, trs) in fontes {
             let t = parse(fonte).unwrap();
-            let a0 = quadro_alfa(&t, shape, 0.0, N as u32);
+            let a0 = frame_alpha(&t, shape, 0.0, N as u32);
             for tr in trs {
                 let quadros = (0..QUADROS).map(|k| forma_de(&aplica(&a0, tr, k))).collect();
                 casos.push((format!("{nome}/{tr:?}"), quadros));
@@ -1017,7 +1017,7 @@ mod rotulado {
     fn animado(fonte: &str, shape: &str) -> Vec<Vec<bool>> {
         let t: Tex = parse(fonte).unwrap();
         (0..QUADROS)
-            .map(|k| forma_de(&quadro_alfa(&t, shape, k as f64 / (QUADROS - 1) as f64, N as u32)))
+            .map(|k| forma_de(&frame_alpha(&t, shape, k as f64 / (QUADROS - 1) as f64, N as u32)))
             .collect()
     }
 

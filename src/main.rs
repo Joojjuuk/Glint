@@ -1,7 +1,7 @@
 mod assets;
 mod check;
 mod criacao;
-mod desenho;
+mod drawing;
 mod schema;
 mod exportar;
 mod formato;
@@ -147,7 +147,7 @@ fn gerar_tex(args: &[&str]) -> i32 {
             return 1;
         }
     };
-    let folhas = match desenho::desenhar(&tex) {
+    let folhas = match drawing::draw(&tex) {
         Ok(f) => f,
         Err(msg) => {
             println!("ERRO  {arquivo}  {msg}");
@@ -478,7 +478,7 @@ fn textura_glint(
         }
         1
     })?;
-    let folhas = desenho::desenhar(&tex).map_err(|msg| {
+    let folhas = drawing::draw(&tex).map_err(|msg| {
         println!("ERRO  {}  {msg}", caminho.display());
         1
     })?;

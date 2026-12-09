@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::schema::{self, Type};
-use crate::{check, desenho, formato, image, texture, validate};
+use crate::{check, drawing, formato, image, texture, validate};
 
 const ARQUIVO: &str = "assets.txt";
 const API_PADRAO: &str = "https://apis.roblox.com";
@@ -240,7 +240,7 @@ pub fn subir(args: &[&str]) -> i32 {
                 continue;
             }
         };
-        let folhas = match desenho::desenhar(&tex) {
+        let folhas = match drawing::draw(&tex) {
             Ok(f) => f,
             Err(msg) => {
                 println!("ERRO  {}  {msg}", caminho.display());
