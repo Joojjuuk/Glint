@@ -223,6 +223,8 @@ pub struct PartDraw {
     pub neon: bool,
     pub shape: Shape,
     pub scale: [f64; 3],
+    /// Name of the declared `mesh` of a MeshPart (its `Mesh` prop). None for a Part.
+    pub mesh: Option<String>,
 }
 
 /// Highlight already read. The preview has only one target (the scene's `target`), which is the Adornee.
@@ -346,7 +348,7 @@ impl Sim {
                 }),
                 "Beam" => sim.beams.push(beam(e, o)),
                 "Trail" => sim.trails.push(trail(e, o)),
-                // MeshPart is placed like Part; its shape is not known yet, so the preview draws a box.
+                // MeshPart is placed like Part (its frame is what Attachments in it read); the preview draws its mesh.
                 "Part" | "MeshPart" => sim.parts.push(part(e, o)),
                 "Highlight" => sim.highlights.push(highlight(e, o)),
                 "ColorCorrectionEffect" => sim.colors.push(screen_color(e, o)),
@@ -449,6 +451,7 @@ impl Sim {
         &self.trails
     }
 
+    /// Every Part and MeshPart, in the order of the effect. Those with `mesh` set are MeshParts (none is destroyed by the sim).
     pub fn parts(&self) -> &[PartDraw] {
         &self.parts
     }
@@ -1017,6 +1020,8 @@ fn part(e: &Effect, o: &Object) -> PartDraw {
         neon: text(p("Material", "Plastic")) == "Neon",
         shape,
         scale,
+        // `Mesh` is not a Roblox property (the bank does not have it): the raw name, as export reads it.
+        mesh: (o.class_name == "MeshPart").then(|| o.props.iter().find(|x| x.name == "Mesh").map_or(String::new(), |x| x.value.trim().to_string())),
     }
 }
 

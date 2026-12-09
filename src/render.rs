@@ -262,9 +262,7 @@ pub fn triangle(q: &mut Frame, cam: &Camera, a: V3, b: V3, c: V3, color: [f32; 3
 
 /// Textured quad, no depth write. `tex` gives the RGBA (0..1) at (u, v); the texel alpha times `opacity` is the coverage.
 /// The pixel color is `color * texel` per channel (🟡 doc: Color applies to the texture; multiplication to be confirmed in Studio).
-/// Blend: normal = dst*(1-a) + c*a; additive = dst + c*a; result = normal*(1-e) + additive*e, with e = `emission` in 0..1.
-/// 🟡 Negative emission darkens and saturates: res = normal - |e|*a*(dst*(1-c) + 0.12), clamped to 0..1, no limit on |e|.
-/// Measured in Studio (2026-12-08, sparkles_main, Color (255,80,20), wall (60,65,77)): LightEmission 1 center (221,135,98),
+/// Blend: see `blend`. Measured in Studio (2026-12-08, sparkles_main, Color (255,80,20), wall (60,65,77)): LightEmission 1 center (221,135,98),
 /// LightEmission 0 center (182,54,13), LightEmission -1 center (159,16,0), middle (105,4,0), halo (67,15,7). The G of the background 65 becomes 4.
 // ponytail: Roblox's blend is not public; this formula is an approximation to calibrate against Studio.
 pub fn textured_quad(
@@ -302,20 +300,61 @@ pub fn textured_quad(
             let a = (t[3] * opacity).clamp(0.0, 1.0);
             // 🟡 doc: Color applies to the texture; multiplication to be confirmed in Studio.
             let c = [color[0] * t[0], color[1] * t[1], color[2] * t[2]];
-            let dst = q.color[i];
-            let mut res = [0.0f32; 3];
-            for k in 0..3 {
-                let normal = dst[k] * (1.0 - a) + c[k] * a;
-                res[k] = if emission < 0.0 {
-                    (normal - (-emission) * a * (dst[k] * (1.0 - c[k]) + 0.12)).clamp(0.0, 1.0)
-                } else {
-                    let additive = dst[k] + c[k] * a;
-                    normal * (1.0 - emission) + additive * emission
-                };
-            }
-            q.color[i] = res;
+            q.color[i] = blend(q.color[i], c, a, emission);
         });
     }
+}
+
+/// Triangles of a mesh (world space), one color, flat per face (`shaded` false: no shading, as Neon).
+/// Opaque (opacity 1, no emission): depth test and write, like `triangle`. Otherwise only the faces the camera sees,
+/// blended with `blend`, no depth write and one blend per pixel (🟡 the faces are not sorted).
+pub fn mesh_triangles(q: &mut Frame, cam: &Camera, tris: &[[V3; 3]], color: [f32; 3], opacity: f32, emission: f32, shaded: bool) {
+    let opaque = opacity >= 1.0 && emission == 0.0;
+    let mut touched = vec![false; if opaque { 0 } else { q.color.len() }];
+    let (w, h) = (q.w, q.h);
+    for t in tris {
+        let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
+        if len(n) < 1e-12 {
+            continue;
+        }
+        let n = norm(n);
+        let c = shade(color, n, shaded);
+        if opaque {
+            triangle(q, cam, t[0], t[1], t[2], c);
+            continue;
+        }
+        if dot(n, sub(cam.pos, t[0])) <= 0.0 {
+            continue;
+        }
+        let Some(pv) = project_all(cam, *t) else { continue };
+        tri_pixels(pv, w, h, |i, l| {
+            if touched[i] {
+                return;
+            }
+            let z = 1.0 / (0..3).map(|k| l[k] / pv[k].2).sum::<f64>();
+            if (z as f32) >= q.depth[i] {
+                return;
+            }
+            touched[i] = true;
+            q.color[i] = blend(q.color[i], c, opacity.clamp(0.0, 1.0), emission);
+        });
+    }
+}
+
+/// Mix of `c` over `dst` with coverage `a`: normal = dst*(1-a) + c*a; additive = dst + c*a;
+/// result = normal*(1-e) + additive*e, with e = `emission` in 0..1. 🟡 Negative emission darkens (formula in the code).
+fn blend(dst: [f32; 3], c: [f32; 3], a: f32, emission: f32) -> [f32; 3] {
+    let mut res = [0.0f32; 3];
+    for k in 0..3 {
+        let normal = dst[k] * (1.0 - a) + c[k] * a;
+        res[k] = if emission < 0.0 {
+            (normal - (-emission) * a * (dst[k] * (1.0 - c[k]) + 0.12)).clamp(0.0, 1.0)
+        } else {
+            let additive = dst[k] + c[k] * a;
+            normal * (1.0 - emission) + additive * emission
+        };
+    }
+    res
 }
 
 fn project_all<const N: usize>(cam: &Camera, ps: [V3; N]) -> Option<[(f64, f64, f64); N]> {

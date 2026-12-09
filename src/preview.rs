@@ -8,6 +8,7 @@ use std::path::Path;
 
 use crate::format::{Effect, Object};
 use crate::image::Image;
+use crate::mesh;
 use crate::reference;
 use crate::render::{self, Camera, Frame, V3, add, cross, dot, len, norm, scale, sub};
 use crate::sim::{self, Emitter, BeamDraw, Particle, Point, TrailMark, Sim};
@@ -55,7 +56,8 @@ impl Default for Framing {
 pub fn simulate(e: &Effect, textures: &HashMap<String, Image>, dur: f64, fps: f64, w: u32, h: u32, framing: Framing) -> PreviewOutput {
     let cam = Camera { pos: framing.pos, target: framing.target, fov_y: framing.fov_y, w, h };
     let (base, floor) = base_scene(&cam, framing.dark);
-    for warning in not_simulated(e) {
+    let shapes = mesh_shapes(e);
+    for warning in not_simulated(e, &shapes) {
         println!("{warning}");
     }
     let mut sim = Sim::new(e);
@@ -99,7 +101,7 @@ pub fn simulate(e: &Effect, textures: &HashMap<String, Image>, dur: f64, fps: f6
             s.peak = i;
             s.peak_mask = mask;
         }
-        parts(&mut q, &cam, &sim);
+        parts(&mut q, &cam, &sim, &shapes);
         highlights(&mut q, &cam, &sim);
         effects(&mut q, &cam, &sim, textures, &dirs);
         // Screen effects last: they touch every pixel.
@@ -117,10 +119,18 @@ fn effects(q: &mut Frame, cam: &Camera, sim: &Sim, textures: &HashMap<String, Im
 }
 
 /// 🔴 Decal and FileMesh are not simulated: the preview warns on stdout once per call and goes on.
-fn not_simulated(e: &Effect) -> Vec<&'static str> {
+fn not_simulated(e: &Effect, shapes: &HashMap<String, mesh::Mesh>) -> Vec<&'static str> {
     let mut warnings = Vec::new();
     if e.objects.iter().any(|o| o.class_name == "Decal") {
         warnings.push("🔴 Decal not simulated in the preview");
+    }
+    // A MeshPart whose `Mesh` has no built mesh (missing prop, undeclared name, or a shape that fails) is not drawn.
+    let undrawn = e.objects.iter().filter(|o| o.class_name == "MeshPart").any(|o| {
+        let name = o.props.iter().find(|x| x.name == "Mesh").map_or("", |x| x.value.trim());
+        !shapes.contains_key(name)
+    });
+    if undrawn {
+        warnings.push("🔴 MeshPart without a built mesh is not drawn in the preview");
     }
     // Same MeshType reading the Part uses in sim.rs: SpecialMesh child of the Part, with palette.
     let file = e.objects.iter().filter(|o| o.class_name == "Part").any(|o| sim::mesh_type(e, o).as_deref() == Some("FileMesh"));
@@ -130,14 +140,26 @@ fn not_simulated(e: &Effect) -> Vec<&'static str> {
     warnings
 }
 
-/// Parts: opaque first (they write depth); translucent after, back to front.
-/// Box, or sphere with SpecialMesh Sphere. Neon material has no shadow (🟡).
-fn parts(q: &mut Frame, cam: &Camera, sim: &Sim) {
+/// Shape of each declared `mesh`, built once per effect. A mesh that does not build is left out (`check` reports it).
+fn mesh_shapes(e: &Effect) -> HashMap<String, mesh::Mesh> {
+    e.meshes.iter().filter_map(|d| mesh::shape(&d.shape, &d.params).ok().map(|m| (d.name.clone(), m))).collect()
+}
+
+/// Parts and MeshParts in one list: opaque first (they write depth); translucent after, back to front.
+/// Box, or sphere with SpecialMesh Sphere, or the declared mesh of a MeshPart. Neon material has no shadow (🟡).
+fn parts(q: &mut Frame, cam: &Camera, sim: &Sim, shapes: &HashMap<String, mesh::Mesh>) {
     let (front, _, _) = axes(cam);
     let depth = |p: &sim::PartDraw| dot(sub(p.pos, cam.pos), front);
     let mut list: Vec<&sim::PartDraw> = sim.parts().iter().collect();
     list.sort_by(|a, b| (a.transparency > 0.0).cmp(&(b.transparency > 0.0)).then(depth(b).total_cmp(&depth(a))));
     for p in list {
+        if let Some(name) = &p.mesh {
+            // A name with no built mesh is not drawn; `not_simulated` warns about it.
+            if let Some(m) = shapes.get(name) {
+                mesh_part(q, cam, p, m);
+            }
+            continue;
+        }
         let color = p.color.map(|c| c as f32 / 255.0);
         let opacity = (1.0 - p.transparency).clamp(0.0, 1.0) as f32;
         match p.shape {
@@ -149,6 +171,36 @@ fn parts(q: &mut Frame, cam: &Camera, sim: &Sim) {
             }
         }
     }
+}
+
+/// One MeshPart: the declared mesh, stretched per axis so its box is Size, turned by Orientation, centred on the Part.
+/// Transparency 1 draws nothing. 🟡 No texture here: only Color. Neon is additive (LightEmission 1).
+fn mesh_part(q: &mut Frame, cam: &Camera, p: &sim::PartDraw, m: &mesh::Mesh) {
+    let opacity = (1.0 - p.transparency).clamp(0.0, 1.0) as f32;
+    if opacity <= 0.0 {
+        return;
+    }
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for v in &m.pos {
+        for a in 0..3 {
+            lo[a] = lo[a].min(v[a] as f64);
+            hi[a] = hi[a].max(v[a] as f64);
+        }
+    }
+    // Natural box of the mesh -> Size, axis by axis (an axis with no extent is left as it is).
+    let k: V3 = std::array::from_fn(|a| if hi[a] - lo[a] > 1e-9 { p.size[a] / (hi[a] - lo[a]) } else { 1.0 });
+    let r = sim::rotation_matrix(p.orientation);
+    let world: Vec<V3> = m
+        .pos
+        .iter()
+        .map(|v| {
+            let local: V3 = std::array::from_fn(|a| (v[a] as f64 - (lo[a] + hi[a]) / 2.0) * k[a]);
+            add(p.pos, sim::rotate(r, local))
+        })
+        .collect();
+    let tris: Vec<[V3; 3]> = m.tris.iter().map(|t| t.map(|i| world[i as usize])).collect();
+    let color = p.color.map(|c| c as f32 / 255.0);
+    render::mesh_triangles(q, cam, &tris, color, opacity, if p.neon { 1.0 } else { 0.0 }, !p.neon);
 }
 
 /// Highlight 🟡: the target of the scene is the only Adornee. Where the target is closer than what
@@ -701,7 +753,8 @@ mod tests {
     }
 
     fn warnings(src: &str) -> Vec<&'static str> {
-        not_simulated(&crate::format::parse(src).expect("parses"))
+        let e = crate::format::parse(src).expect("parses");
+        not_simulated(&e, &mesh_shapes(&e))
     }
 
     #[test]
@@ -722,6 +775,76 @@ mod tests {
         let s = frames("effect t\nPart p on root at (0, 5, -4) { Size = (2, 2, 2), Material = Neon, Color = #00FF00 }\n");
         assert!(s.frames[0].rgba.chunks(4).any(|p| p == [0, 255, 0, 255]), "Part did not appear");
         assert!(s.coverage.iter().all(|c| *c == 0.0), "coverage {:?}", s.coverage);
+    }
+
+    const RING_BG: [f32; 3] = [0.2; 3];
+
+    /// Draws the Parts and MeshParts of `src` on a 200 px frame, camera at the origin looking down -Z.
+    fn draw(src: &str) -> Frame {
+        let e = crate::format::parse(src).expect("parses");
+        let sim = Sim::new(&e);
+        let cam = Camera { pos: [0.0; 3], target: [0.0, 0.0, -1.0], fov_y: 70.0, w: 200, h: 200 };
+        let mut q = Frame::new(200, 200, RING_BG);
+        parts(&mut q, &cam, &sim, &mesh_shapes(&e));
+        q
+    }
+
+    /// A red ring of Size (20, 2, 20), turned upright to face the camera at the origin, 30 studs away.
+    fn ring_frame(transparency: &str) -> Frame {
+        draw(&format!(
+            "effect x\nmesh ring1 = ring()\nMeshPart w on root at (0, 0, -30) {{ Mesh = ring1, Size = (20, 2, 20), Orientation = (90, 0, 0), Color = #FF0000, {transparency} }}"
+        ))
+    }
+
+    /// Distance from the centre of the 200 px frame.
+    fn dist(i: usize) -> f64 {
+        ((i % 200) as f64 - 100.0).hypot((i / 200) as f64 - 100.0)
+    }
+
+    /// First pixel of the ring band (about 44 to 51 px from the centre at 30 studs) that the ring painted.
+    fn ring_pixel(q: &Frame) -> usize {
+        (0..q.color.len()).find(|&i| (40.0..55.0).contains(&dist(i)) && q.color[i] != RING_BG).expect("ring pixel")
+    }
+
+    #[test]
+    fn ring_mesh_is_drawn_on_the_ring_and_leaves_the_hole_empty() {
+        let q = ring_frame("Transparency = 0");
+        let on_ring = (0..q.color.len()).filter(|&i| (40.0..55.0).contains(&dist(i)) && q.color[i] != RING_BG).count();
+        assert!(on_ring > 100, "ring pixels: {on_ring}");
+        assert!((0..q.color.len()).all(|i| dist(i) >= 38.0 || q.color[i] == RING_BG), "something drawn in the hole");
+        assert_eq!(q.color[100 * 200 + 100], RING_BG);
+    }
+
+    #[test]
+    fn mesh_with_transparency_one_draws_nothing() {
+        let q = ring_frame("Transparency = 1");
+        assert!(q.color.iter().all(|c| *c == RING_BG));
+    }
+
+    #[test]
+    fn translucent_part_in_front_of_opaque_mesh_part_shows_through() {
+        // Same order as the sim: the opaque ring is drawn first, then the translucent green Part over it.
+        let ring = "mesh ring1 = ring()\nMeshPart w on root at (0, 0, -30) { Mesh = ring1, Size = (20, 2, 20), Orientation = (90, 0, 0), Color = #FF0000, Transparency = 0 }";
+        let alone = draw(&format!("effect x\n{ring}\n"));
+        let with_part = draw(&format!("effect x\n{ring}\nPart p on root at (0, 0, -20) {{ Size = (60, 60, 1), Color = #00FF00, Transparency = 0.5 }}\n"));
+        let i = ring_pixel(&alone);
+        assert!(with_part.color[i][1] > alone.color[i][1] + 0.2, "green Part missing: {:?} vs {:?}", with_part.color[i], alone.color[i]);
+    }
+
+    #[test]
+    fn translucent_mesh_part_behind_translucent_part_is_under_it() {
+        // Both translucent: the MeshPart (red, farther) goes first, the green Part goes over it, so green wins.
+        let q = draw("effect x\nmesh ring1 = ring()\nMeshPart w on root at (0, 0, -30) { Mesh = ring1, Size = (20, 2, 20), Orientation = (90, 0, 0), Color = #FF0000, Transparency = 0.5 }\nPart p on root at (0, 0, -20) { Size = (60, 60, 1), Color = #00FF00, Transparency = 0.5 }\n");
+        let i = ring_pixel(&q);
+        assert!(q.color[i][1] > q.color[i][0], "red mesh over the green Part: {:?}", q.color[i]);
+    }
+
+    #[test]
+    fn mesh_part_without_a_built_mesh_warns() {
+        assert!(warnings("effect t\nmesh ring1 = ring()\nMeshPart w on root { Mesh = ring1 }").is_empty());
+        let want = ["🔴 MeshPart without a built mesh is not drawn in the preview"];
+        assert_eq!(warnings("effect t\nMeshPart w on root"), want);
+        assert_eq!(warnings("effect t\nMeshPart w on root { Mesh = nope }"), want);
     }
 
     #[test]
