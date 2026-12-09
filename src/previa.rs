@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::format::{Effect, Object};
 use crate::image::Image;
 use crate::referencia;
-use crate::render::{self, Camera, Quadro, V3, cross, dot, escala, len, norm, soma, sub};
+use crate::render::{self, Camera, Frame, V3, add, cross, dot, len, norm, scale, sub};
 use crate::sim::{self, Emitter, BeamDraw, Particle, Point, TrailMark, Sim};
 
 /// Quadros da prévia: imagem, tempo de cada um (s) e fração da tela coberta por partículas.
@@ -53,7 +53,7 @@ impl Default for Enquadre {
 }
 
 pub fn simular(e: &Effect, texturas: &HashMap<String, Image>, dur: f64, fps: f64, w: u32, h: u32, enq: Enquadre) -> Saida {
-    let cam = Camera { pos: enq.pos, alvo: enq.alvo, fov_y: enq.fov_y, w, h };
+    let cam = Camera { pos: enq.pos, target: enq.alvo, fov_y: enq.fov_y, w, h };
     let (base, chao) = cena_base(&cam, enq.escuro);
     for aviso in nao_simulados(e) {
         println!("{aviso}");
@@ -76,7 +76,7 @@ pub fn simular(e: &Effect, texturas: &HashMap<String, Image>, dur: f64, fps: f64
         vivas: Vec::with_capacity(n),
         pico: 0,
         mascara_pico: Vec::new(),
-        base: base.para_imagem(),
+        base: base.to_image(),
     };
     let mut melhor = -1.0;
     for i in 0..n {
@@ -84,7 +84,7 @@ pub fn simular(e: &Effect, texturas: &HashMap<String, Image>, dur: f64, fps: f64
             sim.step(dt);
         }
         s.vivas.push(sim.alive().len());
-        let mut q = Quadro { w, h, cor: base.cor.clone(), prof: base.prof.clone() };
+        let mut q = Frame { w, h, color: base.color.clone(), depth: base.depth.clone() };
         luzes(&mut q, &chao, &sim.lights());
         // Cobertura igual à de antes das Parts: só luzes, fitas e partículas sobre a cena base.
         // Quadro à parte, para Part parada não contar como efeito. Custa refazer fitas e partículas.
@@ -104,14 +104,14 @@ pub fn simular(e: &Effect, texturas: &HashMap<String, Image>, dur: f64, fps: f64
         efeitos(&mut q, &cam, &sim, texturas, &dirs);
         // Efeitos de tela por último: mexem em todos os pixels.
         telas(&mut q, &sim);
-        s.quadros.push(q.para_imagem());
+        s.quadros.push(q.to_image());
         s.tempos.push(i as f64 * dt);
     }
     s
 }
 
 /// Fitas e partículas: o que a cobertura mede (e que vai por cima das Parts).
-fn efeitos(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Image>, dirs: &HashMap<String, V3>) {
+fn efeitos(q: &mut Frame, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Image>, dirs: &HashMap<String, V3>) {
     fitas(q, cam, sim, texturas);
     particulas(q, cam, sim, texturas, dirs);
 }
@@ -132,7 +132,7 @@ fn nao_simulados(e: &Effect) -> Vec<&'static str> {
 
 /// Parts: opacas primeiro (escrevem profundidade); translúcidas depois, de trás para frente.
 /// Caixa, ou esfera com SpecialMesh Sphere. Material Neon fica sem sombra (🟡).
-fn partes(q: &mut Quadro, cam: &Camera, sim: &Sim) {
+fn partes(q: &mut Frame, cam: &Camera, sim: &Sim) {
     let (frente, _, _) = eixos(cam);
     let profundidade = |p: &sim::PartDraw| dot(sub(p.pos, cam.pos), frente);
     let mut lista: Vec<&sim::PartDraw> = sim.parts().iter().collect();
@@ -141,11 +141,11 @@ fn partes(q: &mut Quadro, cam: &Camera, sim: &Sim) {
         let cor = p.color.map(|c| c as f32 / 255.0);
         let opacidade = (1.0 - p.transparency).clamp(0.0, 1.0) as f32;
         match p.shape {
-            sim::Shape::Box => render::caixa_material(q, cam, p.pos, p.size, cor, opacidade, !p.neon),
+            sim::Shape::Box => render::cuboid_material(q, cam, p.pos, p.size, cor, opacidade, !p.neon),
             sim::Shape::Sphere => {
                 // Raio = menor lado do Size / 2, vezes a Scale do SpecialMesh (🟡).
                 let raio = p.size.iter().fold(f64::INFINITY, |m, x| m.min(*x)) / 2.0;
-                render::esfera(q, cam, p.pos, p.scale.map(|s| raio * s), cor, opacidade, !p.neon);
+                render::sphere(q, cam, p.pos, p.scale.map(|s| raio * s), cor, opacidade, !p.neon);
             }
         }
     }
@@ -154,14 +154,14 @@ fn partes(q: &mut Quadro, cam: &Camera, sim: &Sim) {
 /// Highlight 🟡: o alvo da cena é o único Adornee. Onde o alvo está mais perto que o já desenhado,
 /// a silhueta leva FillColor com FillTransparency, e uma borda de 2 px leva OutlineColor.
 /// DepthMode não é lido: vale sempre como AlwaysOnTop.
-fn destaques(q: &mut Quadro, cam: &Camera, sim: &Sim) {
+fn destaques(q: &mut Frame, cam: &Camera, sim: &Sim) {
     let (w, h) = (q.w as i64, q.h as i64);
     for d in sim.highlights().iter().filter(|d| d.active) {
         // Silhueta do alvo sozinho: onde ele aparece na tela.
-        let mut silhueta = Quadro::novo(q.w, q.h, [0.0; 3]);
-        render::caixa_material(&mut silhueta, cam, ALVO_CENTRO, ALVO_TAM, [0.0; 3], 1.0, false);
+        let mut silhueta = Frame::new(q.w, q.h, [0.0; 3]);
+        render::cuboid_material(&mut silhueta, cam, ALVO_CENTRO, ALVO_TAM, [0.0; 3], 1.0, false);
         let dentro = |x: i64, y: i64| {
-            x >= 0 && y >= 0 && x < w && y < h && silhueta.prof[(y * w + x) as usize].is_finite()
+            x >= 0 && y >= 0 && x < w && y < h && silhueta.depth[(y * w + x) as usize].is_finite()
         };
         let cor_de = |c: [u8; 3]| c.map(|x| x as f32 / 255.0);
         let (fundo, a_fundo) = (cor_de(d.fill_color), (1.0 - d.fill_transparency).clamp(0.0, 1.0) as f32);
@@ -169,13 +169,13 @@ fn destaques(q: &mut Quadro, cam: &Camera, sim: &Sim) {
         for y in 0..h {
             for x in 0..w {
                 let i = (y * w + x) as usize;
-                if !dentro(x, y) || silhueta.prof[i] > q.prof[i] + 1e-4 {
+                if !dentro(x, y) || silhueta.depth[i] > q.depth[i] + 1e-4 {
                     continue;
                 }
                 let borda = (-2..=2).any(|dy| (-2..=2).any(|dx| !dentro(x + dx, y + dy)));
                 let (c, a) = if borda { (contorno, a_contorno) } else { (fundo, a_fundo) };
                 for k in 0..3 {
-                    q.cor[i][k] = q.cor[i][k] * (1.0 - a) + c[k] * a;
+                    q.color[i][k] = q.color[i][k] * (1.0 - a) + c[k] * a;
                 }
             }
         }
@@ -184,10 +184,10 @@ fn destaques(q: &mut Quadro, cam: &Camera, sim: &Sim) {
 
 /// Efeitos de tela 🟡, depois do quadro pronto. Só valem com Enabled.
 /// ColorCorrection: cor + Brightness, contraste, saturação e TintColor. Bloom: raio = Size / 4 px.
-fn telas(q: &mut Quadro, sim: &Sim) {
+fn telas(q: &mut Frame, sim: &Sim) {
     for c in sim.colors().iter().filter(|c| c.active) {
         let tom = c.tint.map(|x| x as f32 / 255.0);
-        render::correcao_cor(q, c.brightness as f32, c.contrast as f32, c.saturation as f32, tom);
+        render::color_correction(q, c.brightness as f32, c.contrast as f32, c.saturation as f32, tom);
     }
     for b in sim.blooms().iter().filter(|b| b.active) {
         let raio = (b.size / 4.0).round().max(0.0) as usize;
@@ -197,39 +197,39 @@ fn telas(q: &mut Quadro, sim: &Sim) {
 
 /// Cena sem partículas nem luzes, desenhada uma vez. Devolve também os pixels de chão visíveis
 /// com o ponto do mundo de cada um (para as luzes).
-fn cena_base(cam: &Camera, escuro: bool) -> (Quadro, Vec<(usize, V3)>) {
-    let mut q = Quadro::novo(cam.w, cam.h, if escuro { FUNDO_ESCURO } else { FUNDO });
-    render::chao(&mut q, cam, CHAO_Y);
-    let prof_chao = q.prof.clone();
+fn cena_base(cam: &Camera, escuro: bool) -> (Frame, Vec<(usize, V3)>) {
+    let mut q = Frame::new(cam.w, cam.h, if escuro { FUNDO_ESCURO } else { FUNDO });
+    render::floor(&mut q, cam, CHAO_Y);
+    let prof_chao = q.depth.clone();
     if escuro {
-        for i in (0..q.cor.len()).filter(|&i| prof_chao[i].is_finite()) {
-            q.cor[i] = q.cor[i].map(|c| c * 0.25);
+        for i in (0..q.color.len()).filter(|&i| prof_chao[i].is_finite()) {
+            q.color[i] = q.color[i].map(|c| c * 0.25);
         }
     }
 
     // Boneco R6 de caixas: medidas aproximadas, não do Roblox.
     let cinza = [0.78, 0.78, 0.80];
-    render::caixa(&mut q, cam, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0], cinza); // tronco
-    render::caixa(&mut q, cam, [0.0, 1.5, 0.0], [1.2, 1.0, 1.2], cinza); // cabeça
+    render::cuboid(&mut q, cam, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0], cinza); // tronco
+    render::cuboid(&mut q, cam, [0.0, 1.5, 0.0], [1.2, 1.0, 1.2], cinza); // cabeça
     for x in [-1.5, 1.5] {
-        render::caixa(&mut q, cam, [x, 0.0, 0.0], [1.0, 2.0, 1.0], cinza); // braços
+        render::cuboid(&mut q, cam, [x, 0.0, 0.0], [1.0, 2.0, 1.0], cinza); // braços
     }
     for x in [-0.5, 0.5] {
-        render::caixa(&mut q, cam, [x, -2.0, 0.0], [1.0, 2.0, 1.0], cinza); // pernas
+        render::cuboid(&mut q, cam, [x, -2.0, 0.0], [1.0, 2.0, 1.0], cinza); // pernas
     }
     // Alvo.
-    render::caixa(&mut q, cam, ALVO_CENTRO, ALVO_TAM, [0.45, 0.12, 0.12]);
+    render::cuboid(&mut q, cam, ALVO_CENTRO, ALVO_TAM, [0.45, 0.12, 0.12]);
 
     // Chão visível: o teste de profundidade do chão ainda vale (prof não mudou por caixa na frente).
     let mut chao = Vec::new();
-    for i in 0..q.prof.len() {
-        if !prof_chao[i].is_finite() || q.prof[i] != prof_chao[i] {
+    for i in 0..q.depth.len() {
+        if !prof_chao[i].is_finite() || q.depth[i] != prof_chao[i] {
             continue;
         }
         let dir = raio(cam, (i % cam.w as usize) as u32, (i / cam.w as usize) as u32);
         let t = (CHAO_Y - cam.pos[1]) / dir[1];
         if t > 0.0 {
-            chao.push((i, soma(cam.pos, escala(dir, t))));
+            chao.push((i, add(cam.pos, scale(dir, t))));
         }
     }
     (q, chao)
@@ -237,7 +237,7 @@ fn cena_base(cam: &Camera, escuro: bool) -> (Quadro, Vec<(usize, V3)>) {
 
 /// Base da câmera: (frente, direita, cima). Mesma convenção de `render::Camera`.
 fn eixos(cam: &Camera) -> (V3, V3, V3) {
-    let frente = norm(sub(cam.alvo, cam.pos));
+    let frente = norm(sub(cam.target, cam.pos));
     let direita = norm(cross(frente, [0.0, 1.0, 0.0]));
     (frente, direita, cross(direita, frente))
 }
@@ -248,12 +248,12 @@ fn raio(cam: &Camera, px: u32, py: u32) -> V3 {
     let f = (cam.h as f64 / 2.0) / (cam.fov_y.to_radians() / 2.0).tan();
     let dx = (px as f64 + 0.5 - cam.w as f64 / 2.0) / f;
     let dy = (cam.h as f64 / 2.0 - (py as f64 + 0.5)) / f;
-    soma(frente, soma(escala(direita, dx), escala(cima, dy)))
+    add(frente, add(scale(direita, dx), scale(cima, dy)))
 }
 
 /// 🟡 Luz pontual: soma ao chão cor*brilho*0.06*max(0, 1 - dist/alcance).
 /// 🟡 1 ponto medido: a prévia ficava ~2,6× mais forte.
-fn luzes(q: &mut Quadro, chao: &[(usize, V3)], luzes: &[(V3, [f32; 3], f64, f64)]) {
+fn luzes(q: &mut Frame, chao: &[(usize, V3)], luzes: &[(V3, [f32; 3], f64, f64)]) {
     for &(pos, cor, brilho, alcance) in luzes {
         if alcance <= 0.0 {
             continue;
@@ -262,7 +262,7 @@ fn luzes(q: &mut Quadro, chao: &[(usize, V3)], luzes: &[(V3, [f32; 3], f64, f64)
             let d = len(sub(p, pos));
             let k = (brilho.max(0.0) * 0.06 * (1.0 - d / alcance).max(0.0)) as f32;
             for c in 0..3 {
-                q.cor[i][c] += cor[c] * k;
+                q.color[i][c] += cor[c] * k;
             }
         }
     }
@@ -282,7 +282,7 @@ fn direcao_base(o: &Object) -> V3 {
 }
 
 /// Fitas: Beam (se Enabled) e Trail. Desenhadas antes das partículas.
-fn fitas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Image>) {
+fn fitas(q: &mut Frame, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Image>) {
     for f in sim.beams().iter().filter(|f| f.active) {
         desenhar_feixe(q, cam, sim, f, texturas);
     }
@@ -294,8 +294,8 @@ fn fitas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Ima
 /// 🟡 Bézier cúbica da doc: P0 = A0, P1 = A0 + X0*CurveSize0, P2 = A1 - X1*CurveSize1, P3 = A1.
 /// X0 e X1 são os eixos X (RightVector) dos Attachments, já girados pela rot.
 fn bezier(a0: V3, a1: V3, x0: V3, x1: V3, curva: [f64; 2], t: f64) -> V3 {
-    let p1 = soma(a0, escala(x0, curva[0]));
-    let p2 = sub(a1, escala(x1, curva[1]));
+    let p1 = add(a0, scale(x0, curva[0]));
+    let p2 = sub(a1, scale(x1, curva[1]));
     let u = 1.0 - t;
     std::array::from_fn(|k| {
         u.powi(3) * a0[k] + 3.0 * u * u * t * p1[k] + 3.0 * u * t * t * p2[k] + t.powi(3) * a1[k]
@@ -305,7 +305,7 @@ fn bezier(a0: V3, a1: V3, x0: V3, x1: V3, curva: [f64; 2], t: f64) -> V3 {
 /// Beam: `segmentos` quads ao longo da bézier de A0 a A1, com largura de Width0 a Width1.
 /// 🟡 O lado do quad é perpendicular à tangente e à direção da câmera (FaceCamera do banco).
 /// 🟡 Cor e transparência são as do ponto médio de cada quad.
-fn desenhar_feixe(q: &mut Quadro, cam: &Camera, sim: &Sim, f: &BeamDraw, texturas: &HashMap<String, Image>) {
+fn desenhar_feixe(q: &mut Frame, cam: &Camera, sim: &Sim, f: &BeamDraw, texturas: &HashMap<String, Image>) {
     let (a0, a1) = (sim.position(&f.att0), sim.position(&f.att1));
     let (x0, x1) = (sim.axis_x(&f.att0), sim.axis_x(&f.att1));
     let n = f.segments;
@@ -343,25 +343,25 @@ fn desenhar_feixe(q: &mut Quadro, cam: &Camera, sim: &Sim, f: &BeamDraw, textura
         let (lp, ls) = (lado(p), lado(s));
         let largura = |k: usize| f.width[0] + (f.width[1] - f.width[0]) * k as f64 / n as f64;
         let (wp, ws) = (largura(i) / 2.0, largura(i + 1) / 2.0);
-        let cantos = [sub(p, escala(lp, wp)), soma(p, escala(lp, wp)), soma(s, escala(ls, ws)), sub(s, escala(ls, ws))];
+        let cantos = [sub(p, scale(lp, wp)), add(p, scale(lp, wp)), add(s, scale(ls, ws)), sub(s, scale(ls, ws))];
         let (ua, ub) = (u_de(i), u_de(i + 1));
         let uv = [[ua, 0.0], [ua, 1.0], [ub, 1.0], [ub, 0.0]];
         let tm = (i as f64 + 0.5) / n as f64;
         let (cor, emissao) = mistura_luz(f.light_emission, f.brightness, sim::eval_color(&f.color, tm));
         let opacidade = (1.0 - sim::eval_seq(&f.transparency, &[], tm)).clamp(0.0, 1.0) as f32;
-        render::quad_texturizado(q, cam, cantos, uv, &texel, cor, opacidade, emissao);
+        render::textured_quad(q, cam, cantos, uv, &texel, cor, opacidade, emissao);
     }
 }
 
 /// Trail 🟡: um quad por par de pontos seguidos. Cada ponto é a fita entre A0 e A1,
 /// centrada no meio, com largura |A1 - A0| * WidthScale (pela idade / Lifetime).
-fn desenhar_rastro(q: &mut Quadro, cam: &Camera, r: &TrailMark) {
+fn desenhar_rastro(q: &mut Frame, cam: &Camera, r: &TrailMark) {
     let vida = r.life.max(1e-9);
     let t_de = |p: &Point| (p.age / vida).clamp(0.0, 1.0);
     let borda = |p: &Point| -> (V3, V3) {
-        let meio = escala(soma(p.a0, p.a1), 0.5);
-        let meia = escala(sub(p.a1, p.a0), sim::eval_seq(&r.width_scale, &[], t_de(p)) * 0.5);
-        (sub(meio, meia), soma(meio, meia))
+        let meio = scale(add(p.a0, p.a1), 0.5);
+        let meia = scale(sub(p.a1, p.a0), sim::eval_seq(&r.width_scale, &[], t_de(p)) * 0.5);
+        (sub(meio, meia), add(meio, meia))
     };
     for par in r.points.windows(2) {
         let (p, s) = (&par[0], &par[1]);
@@ -371,12 +371,12 @@ fn desenhar_rastro(q: &mut Quadro, cam: &Camera, r: &TrailMark) {
         let cor = sim::eval_color(&r.color, tm);
         let opacidade = (1.0 - sim::eval_seq(&r.transparency, &[], tm)).clamp(0.0, 1.0) as f32;
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        render::quad_texturizado(q, cam, [lp, rp, rs, ls], uv, &|_, _| [1.0; 4], cor, opacidade, 0.0);
+        render::textured_quad(q, cam, [lp, rp, rs, ls], uv, &|_, _| [1.0; 4], cor, opacidade, 0.0);
     }
 }
 
 /// Desenha as partículas de trás para frente (maior profundidade primeiro).
-fn particulas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Image>, dirs: &HashMap<String, V3>) {
+fn particulas(q: &mut Frame, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Image>, dirs: &HashMap<String, V3>) {
     let (frente, _, _) = eixos(cam);
     let profundidade = |p: &Particle| dot(sub(p.pos, cam.pos), frente);
     let mut vivas: Vec<&Particle> = sim.alive().iter().collect();
@@ -388,7 +388,7 @@ fn particulas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String
 }
 
 fn desenhar_particula(
-    q: &mut Quadro,
+    q: &mut Frame,
     cam: &Camera,
     em: &Emitter,
     p: &Particle,
@@ -436,9 +436,9 @@ fn desenhar_particula(
 
     // Orientação. Parado, a velocidade cai para a direção de emissão base (EmissionDirection).
     let para_cam = norm(sub(cam.pos, p.pos));
-    let centro = soma(p.pos, escala(para_cam, em.zoffset));
+    let centro = add(p.pos, scale(para_cam, em.zoffset));
     let velocidade = len(p.vel);
-    let dir_vel = if velocidade > 1e-9 { escala(p.vel, 1.0 / velocidade) } else { dir_base };
+    let dir_vel = if velocidade > 1e-9 { scale(p.vel, 1.0 / velocidade) } else { dir_base };
     // 🟢 medido: lado = 2·Size (Size 4 mediu 8 studs de lado).
     let meio = tamanho;
     let rot = (p.rot0 + p.rotvel * p.age).to_radians();
@@ -456,7 +456,7 @@ fn desenhar_particula(
         _ => quad(centro, direita, cima, (hw, hh), rot), // FacingCamera
     };
 
-    render::quad_texturizado(q, cam, cantos, uv, &texel, cor, opacidade, emissao);
+    render::textured_quad(q, cam, cantos, uv, &texel, cor, opacidade, emissao);
 }
 
 /// Brightness multiplica a cor em espaço linear, com qualquer LightEmission, cortada em 1
@@ -485,7 +485,7 @@ fn quad(c: V3, e1: V3, e2: V3, (hw, hh): (f64, f64), ang: f64) -> [V3; 4] {
     [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| {
         let (x, y) = (x * hw, y * hh);
         let (a, b) = (x * co - y * s, x * s + y * co);
-        soma(c, soma(escala(e1, a), escala(e2, b)))
+        add(c, add(scale(e1, a), scale(e2, b)))
     })
 }
 
@@ -501,10 +501,10 @@ fn perp(a: V3, b: V3) -> V3 {
 }
 
 /// Pixels cuja cor mudou mais de 0.08 (soma dos canais) em relação à cena base.
-fn mascara(base: &Quadro, q: &Quadro) -> Vec<bool> {
-    base.cor
+fn mascara(base: &Frame, q: &Frame) -> Vec<bool> {
+    base.color
         .iter()
-        .zip(&q.cor)
+        .zip(&q.color)
         .map(|(a, b)| (0..3).map(|k| (a[k] - b[k]).abs()).sum::<f32>() > 0.08)
         .collect()
 }
