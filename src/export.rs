@@ -34,8 +34,9 @@ use crate::value::{self, Value};
 const SEPARATE_PROPS: [&str; 2] = ["Name", "Position"];
 
 /// Start of `M.play`: marks, object and thread tables, and the `handle` with `stop`.
+/// `base` holds, per anchored Part, the anchor's CFrame at its Position: its Orientation turns from there.
 /// `created` keeps everything the effect instantiates (Parts and screen effects also outlive the character).
-const START: &str = "  local marks = ctx.marks or {0}\n  local O = {}\n  local created = {}\n  local threads = {}\n  local handle = {\n    stop = function(self)\n      for _, f in ipairs(threads) do pcall(task.cancel, f) end\n      for _, a in ipairs(created) do a:Destroy() end\n    end,\n  }\n";
+const START: &str = "  local marks = ctx.marks or {0}\n  local O = {}\n  local base = {}\n  local created = {}\n  local threads = {}\n  local handle = {\n    stop = function(self)\n      for _, f in ipairs(threads) do pcall(task.cancel, f) end\n      for _, a in ipairs(created) do a:Destroy() end\n    end,\n  }\n";
 
 /// Top of the module when an effect has a MeshPart: the services and `cloneMesh`, which clones the template
 /// that `preload` put in GlintMeshes. Without the template it warns and the object is skipped.
@@ -383,11 +384,18 @@ impl Generator<'_> {
                     Some(Value::V3(r)) => format!(" * {}", orientation_luau(r)),
                     _ => String::new(),
                 };
+                // A Part's Orientation prop replaces `rot` and is relative to the anchor (see `base`).
+                let relative = o.props.iter().find(|p| p.name == "Orientation").filter(|_| is_part(&o.class_name));
+                let relative = relative.and_then(|p| self.value_of(&Type::Vector3, &p.value, p.line));
                 let anchor_ref = format!("ctx[{}]", luau_str(anchor));
                 match o.class_name.as_str() {
                     "Part" | "MeshPart" => {
                         let [x, y, z] = p.map(num);
-                        s += &format!("    o.CFrame = {anchor_ref}.CFrame * CFrame.new({x}, {y}, {z}){orient}\n");
+                        s += &format!("    base[{}] = {anchor_ref}.CFrame * CFrame.new({x}, {y}, {z})\n", luau_str(&o.name));
+                        match relative {
+                            Some(Value::V3(r)) => s += &format!("    o.CFrame = base[{}] * {}\n", luau_str(&o.name), orientation_luau(r)),
+                            _ => s += &format!("    o.CFrame = {anchor_ref}.CFrame * CFrame.new({x}, {y}, {z}){orient}\n"),
+                        }
                         head = "    -- the Part belongs to the effect, not the character: it stays in Workspace\n";
                         "workspace".to_string()
                     }
@@ -418,6 +426,10 @@ impl Generator<'_> {
             }
         };
         for (prop, ty) in properties(&o.class_name) {
+            // An anchored Part's Orientation is in its CFrame, relative to the anchor: `o.Orientation` would be the world's.
+            if is_part(&o.class_name) && matches!(o.parent, Parent::Anchor { .. }) && prop == "Orientation" {
+                continue;
+            }
             let v = match o.props.iter().find(|p| p.name == prop) {
                 Some(p) => self.value_of(&ty, &p.value, p.line),
                 // A MeshPart keeps the template's values for what the .glint does not set (its Size is the mesh's).
@@ -474,7 +486,13 @@ impl Generator<'_> {
                     let Some(v) = self.value_of(&ty, txt, ev.line) else {
                         continue;
                     };
-                    (format!("O[{}].{prop} = {}", luau_str(obj), luau(&v, &ty)), None)
+                    let c = match v {
+                        Value::V3(r) if turns_from_anchor(effect, obj, prop) => {
+                            format!("O[{}].CFrame = base[{}] * {}", luau_str(obj), luau_str(obj), orientation_luau(r))
+                        }
+                        _ => format!("O[{}].{prop} = {}", luau_str(obj), luau(&v, &ty)),
+                    };
+                    (c, None)
                 }
                 Action::Tween { obj, prop, from, to, dur, style, direction } => {
                     let ty = type_of_prop(effect, obj, prop);
@@ -486,12 +504,23 @@ impl Generator<'_> {
                     let easing = style.as_deref().unwrap_or("Quad");
                     let dir = direction.as_deref().unwrap_or("Out");
                     let target = format!("O[{}]", luau_str(obj));
-                    let c = format!(
-                        "{target}.{prop} = {}; TweenService:Create({target}, TweenInfo.new({}, Enum.EasingStyle.{easing}, Enum.EasingDirection.{dir}), {{{prop} = {}}}):Play()",
-                        luau(&a, &ty),
-                        num(*dur),
-                        luau(&b, &ty)
-                    );
+                    let info = format!("TweenInfo.new({}, Enum.EasingStyle.{easing}, Enum.EasingDirection.{dir})", num(*dur));
+                    let c = if turns_from_anchor(effect, obj, prop) {
+                        // The angles tween in a Vector3Value (not parented; created is destroyed at the end). Each change
+                        // turns the Part from its base, the same way the first value `a` is applied.
+                        format!(
+                            "local v = Instance.new(\"Vector3Value\"); created[#created + 1] = v; v.Value = {}; local function turn() {target}.CFrame = base[{}] * CFrame.fromOrientation(math.rad(v.Value.X), math.rad(v.Value.Y), math.rad(v.Value.Z)) end; turn(); v.Changed:Connect(turn); TweenService:Create(v, {info}, {{Value = {}}}):Play()",
+                            luau(&a, &ty),
+                            luau_str(obj),
+                            luau(&b, &ty)
+                        )
+                    } else {
+                        format!(
+                            "{target}.{prop} = {}; TweenService:Create({target}, {info}, {{{prop} = {}}}):Play()",
+                            luau(&a, &ty),
+                            luau(&b, &ty)
+                        )
+                    };
                     (c, Some(ev.t + *dur))
                 }
             };
@@ -655,6 +684,12 @@ fn numbers(dbg: &str) -> Vec<f64> {
 /// Color 0..1 from the database to a channel 0..255.
 fn rgb(x: f64) -> u8 {
     (x * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// True for the Orientation of a Part on an anchor: it turns the Part from its `base`, not in the world.
+fn turns_from_anchor(effect: &Effect, obj: &str, prop: &str) -> bool {
+    prop == "Orientation"
+        && effect.objects.iter().any(|o| o.name == obj && is_part(&o.class_name) && matches!(o.parent, Parent::Anchor { .. }))
 }
 
 fn type_of_prop(effect: &Effect, obj: &str, prop: &str) -> Type {
@@ -897,7 +932,25 @@ mod tests {
     fn attachment_in_part_sets_position_and_part_orientation_tween() {
         let l = luau_of("effect x\nPart pivot on root at (0, 2, 0) { Transparency = 1 }\nAttachment a in pivot { Position = (0, 0, -13.5) }\ntimeline {\n0.00 tween pivot.Orientation (0, -90, 0) -> (0, 90, 0) 0.2 Linear\n}\n");
         assert!(l.contains("o.Position = Vector3.new(0, 0, -13.5)\n"), "{l}");
-        assert!(l.contains("O[\"pivot\"].Orientation = Vector3.new(0, -90, 0); TweenService:Create(O[\"pivot\"], TweenInfo.new(0.2, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), {Orientation = Vector3.new(0, 90, 0)}):Play()"), "{l}");
+        // The Part's Orientation is relative to its anchor: a Vector3Value carries the angles, the same TweenInfo drives it.
+        assert!(l.contains("local v = Instance.new(\"Vector3Value\"); created[#created + 1] = v; v.Value = Vector3.new(0, -90, 0); local function turn() O[\"pivot\"].CFrame = base[\"pivot\"] * CFrame.fromOrientation(math.rad(v.Value.X), math.rad(v.Value.Y), math.rad(v.Value.Z)) end; turn(); v.Changed:Connect(turn); TweenService:Create(v, TweenInfo.new(0.2, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), {Value = Vector3.new(0, 90, 0)}):Play()"), "{l}");
+        assert!(!l.contains("Orientation = Vector3"), "{l}");
+    }
+
+    #[test]
+    fn anchored_part_orientation_is_relative_to_its_anchor() {
+        let l = luau_of("effect x\nPart p on root at (0, 2, 0) { Orientation = (0, 90, 0) }\nAttachment a in p { Position = (0, 0, -13.5) }");
+        // The anchor's CFrame at the Part's Position is kept as `base`, and the Orientation turns from it.
+        assert!(l.contains("base[\"p\"] = ctx[\"root\"].CFrame * CFrame.new(0, 2, 0)\n"), "{l}");
+        assert!(l.contains("o.CFrame = base[\"p\"] * CFrame.fromOrientation(math.rad(0), math.rad(90), math.rad(0))\n"), "{l}");
+        // Writing o.Orientation would set the world's rotation: it is not written.
+        assert!(!l.contains("o.Orientation"), "{l}");
+    }
+
+    #[test]
+    fn set_orientation_on_anchored_part_turns_from_base() {
+        let l = luau_of("effect x\nPart p on root at (0, 2, 0)\nper hit {\n  timeline {\n    0.00 set p.Orientation = (0, 90, 0)\n  }\n}\n");
+        assert!(l.contains("task.delay(m + 0, function() O[\"p\"].CFrame = base[\"p\"] * CFrame.fromOrientation(math.rad(0), math.rad(90), math.rad(0)) end)"), "{l}");
     }
 
     #[test]

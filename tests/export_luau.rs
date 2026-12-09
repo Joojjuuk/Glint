@@ -9,6 +9,11 @@ fn root() -> &'static Path {
 /// Exports `source` with Glint and runs the .luau in Lune with the mock. Returns (code, stdout, stderr).
 /// `tag` separates each test's temp directory (they run in parallel in the same process).
 fn export_and_run(source: &str, assets: &str, tag: &str) -> (Option<i32>, String, String) {
+    export_and_run_with(source, assets, tag, &[])
+}
+
+/// Same, with arguments for the mock (after the .luau path): `args[0]` is the yaw of the `root` anchor.
+fn export_and_run_with(source: &str, assets: &str, tag: &str, args: &[&str]) -> (Option<i32>, String, String) {
     let lune_ok = Command::new("lune").arg("--version").output().map(|o| o.status.success());
     assert!(
         matches!(lune_ok, Ok(true)),
@@ -37,6 +42,7 @@ fn export_and_run(source: &str, assets: &str, tag: &str) -> (Option<i32>, String
         .arg("run")
         .arg(root().join("tests/luau/mock.luau"))
         .arg(&luau_file)
+        .args(args)
         .output()
         .expect("could not run lune");
     let _ = fs::remove_dir_all(&tmp);
@@ -162,12 +168,29 @@ fn tweens_on_mesh_part_and_part_end_at_their_values() {
     assert_eq!(fact(&output, "tweens"), "10", "output:\n{output}");
     assert_eq!(fact(&output, "mesh.w.Transparency"), "0", "output:\n{output}");
     assert_eq!(fact(&output, "mesh.w.Color"), "Color3(255,0,0)", "output:\n{output}");
-    assert_eq!(fact(&output, "mesh.w.Orientation"), "Vector3(0,90,0)", "output:\n{output}");
+    // The Part turns from its anchor (identity here): (0, 90, 0) turns its -Z look to -X.
+    assert_eq!(fact(&output, "mesh.w.LookVector"), "Vector3(-1,0,0)", "output:\n{output}");
     assert_eq!(fact(&output, "part.p.Size"), "Vector3(3,1,3)", "output:\n{output}");
     assert_eq!(fact(&output, "part.p.Transparency"), "0", "output:\n{output}");
     assert_eq!(fact(&output, "mesh.w.destroyed"), "true", "output:\n{output}");
     assert_eq!(fact(&output, "part.p.destroyed"), "true", "output:\n{output}");
     assert_eq!(fact(&output, "alive"), "2", "output:\n{output}");
+}
+
+#[test]
+fn pivot_turns_from_a_turned_anchor() {
+    // The anchor `root` is turned 90 degrees in Y. The pivot's Orientation is relative to it: (0, -90, 0) -> (0, 90, 0)
+    // ends at 90 + 90 = 180 in the world, so the Attachment (0, 0, -13.5) in it lands at (0, 2, 13.5).
+    // Turned in the world instead, it would be at (-13.5, 2, 0).
+    let source = "effect sweep\nPart pivot on root at (0, 2, 0) { Transparency = 1 }\nAttachment a in pivot { Position = (0, 0, -13.5) }\n\
+        per hit {\n  timeline {\n    0.00  tween pivot.Orientation (0, -90, 0) -> (0, 90, 0) 0.2 Linear\n  }\n}\n";
+    let (code, output, lune_errors) = export_and_run_with(source, "", "turned", &["90"]);
+
+    assert_eq!(code, Some(0), "lune exited with an error:\n{lune_errors}\n{output}");
+    assert!(lune_errors.trim().is_empty(), "lune wrote to stderr:\n{lune_errors}");
+
+    assert_eq!(fact(&output, "error"), "none", "the exported Luau failed:\n{output}");
+    assert_eq!(fact(&output, "attachment.a.world"), "Vector3(0,2,13.5)", "output:\n{output}");
 }
 
 #[test]
