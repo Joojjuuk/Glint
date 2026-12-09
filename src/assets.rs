@@ -83,13 +83,13 @@ pub fn normalizar_id(id: &str) -> Result<String, String> {
 
 /// Id da chave exata (`corte` ou `corte.glow`). Sem fallback para o nome base: `corte.fumaca` sem id
 /// não pode cair no id de `corte`, senão a layer sai com a folha errada sem aviso.
-pub fn id_de(mapa: &HashMap<String, String>, chave: &str) -> Option<String> {
+pub fn id_of(mapa: &HashMap<String, String>, chave: &str) -> Option<String> {
     mapa.get(chave).cloned()
 }
 
 /// `Texture` (ou outra prop Conteudo) que aponta para textura declarada: `nome` ou `nome.camada`, com no
-/// máximo um ponto. Caminho, rbxassetid e texto entre aspas não passam. Quem resolve o id é `id_de`.
-pub fn e_textura(efeito: &format::Effect, valor: &str) -> bool {
+/// máximo um ponto. Caminho, rbxassetid e texto entre aspas não passam. Quem resolve o id é `id_of`.
+pub fn is_texture(efeito: &format::Effect, valor: &str) -> bool {
     let t = valor.trim();
     t.matches('.').count() <= 1 && efeito.textures.iter().any(|d| d.name == nome_da_chave(t))
 }
@@ -107,7 +107,7 @@ fn chaves_usadas(efeito: &format::Effect) -> Vec<&str> {
         for p in &o.props {
             let conteudo = schema::prop(&o.class_name, &p.name).is_some_and(|x| x.ty == Type::Content);
             let k = p.value.trim();
-            if conteudo && e_textura(efeito, k) && !chaves.contains(&k) {
+            if conteudo && is_texture(efeito, k) && !chaves.contains(&k) {
                 chaves.push(k);
             }
         }
@@ -481,13 +481,13 @@ mod tests {
     #[test]
     fn id_de_so_chave_exata() {
         let m = mapa(&[("cut.glow", "rbxassetid://1"), ("cut", "rbxassetid://2"), ("wind", "rbxassetid://3")]);
-        assert_eq!(id_de(&m, "cut.glow").as_deref(), Some("rbxassetid://1"));
-        assert_eq!(id_de(&m, "cut").as_deref(), Some("rbxassetid://2"));
-        assert_eq!(id_de(&m, "wind").as_deref(), Some("rbxassetid://3"));
+        assert_eq!(id_of(&m, "cut.glow").as_deref(), Some("rbxassetid://1"));
+        assert_eq!(id_of(&m, "cut").as_deref(), Some("rbxassetid://2"));
+        assert_eq!(id_of(&m, "wind").as_deref(), Some("rbxassetid://3"));
         // camada sem id não cai no nome base
-        assert_eq!(id_de(&m, "cut.smoke"), None);
-        assert_eq!(id_de(&m, "fire"), None);
-        assert_eq!(id_de(&m, "fire.luz"), None);
+        assert_eq!(id_of(&m, "cut.smoke"), None);
+        assert_eq!(id_of(&m, "fire"), None);
+        assert_eq!(id_of(&m, "fire.luz"), None);
     }
 
     #[test]

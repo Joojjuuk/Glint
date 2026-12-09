@@ -1,6 +1,6 @@
 //! Caminho de volta (PLANO §9): lê o .rbxmx que `export --rbxmx` grava e escreve o .glint.
 //! Só entram as props que diferem do padrão do banco. A linha do tempo não vem no modelo: o
-//! ModuleScript vira comentário. Âncora é a Part `Ancora_<x>` que o export grava; Part sem âncora
+//! ModuleScript vira comentário. Âncora é a Part `Anchor_<x>` que o export grava; Part sem âncora
 //! sai em `world` com a posição que tinha no modelo.
 //!
 //! Objeto cujo pai não entrou no .glint também fica de fora, com aviso. Como rede de segurança, o
@@ -16,7 +16,7 @@ use rbx_reflection_database::get_bundled;
 
 use crate::check;
 use crate::schema::Type;
-use crate::exportar;
+use crate::export;
 use crate::sim::{self, M3};
 
 const ACEITAS: [&str; 11] = [
@@ -67,9 +67,9 @@ pub fn glint(dom: &WeakDom, arquivo: &str) -> Result<(String, Vec<String>), Stri
         match i.class.as_str() {
             "Folder" => {}
             "ModuleScript" => scripts.push(i.name.as_str()),
-            // Parts `Ancora_<x>` são só o ponto de ancoragem do modelo, não objetos.
-            "Part" if i.name.starts_with("Ancora_") => {
-                let ancora = &i.name["Ancora_".len()..];
+            // Parts `Anchor_<x>` são só o ponto de ancoragem do modelo, não objetos.
+            "Part" if i.name.starts_with("Anchor_") => {
+                let ancora = &i.name["Anchor_".len()..];
                 if !ANCORAS_OBJETO.contains(&ancora) {
                     avisos.push(format!(
                         "{} não é âncora do Glint (root, hand, weapon.base, weapon.tip, target ou world); o que está nela ficou de fora",
@@ -179,8 +179,8 @@ fn cabeca(
         return Ok(None);
     };
     let (pai_classe, pai_nome) = (pai.class.as_str(), pai.name.as_str());
-    // Part `Ancora_<x>` com x de ANCORAS_OBJETO é pai válido; Folder é o contêiner do efeito.
-    let ancora = pai_nome.strip_prefix("Ancora_").filter(|_| pai_classe == "Part");
+    // Part `Anchor_<x>` com x de ANCORAS_OBJETO é pai válido; Folder é o contêiner do efeito.
+    let ancora = pai_nome.strip_prefix("Anchor_").filter(|_| pai_classe == "Part");
     let pai_ok = match ancora {
         Some(a) => ANCORAS_OBJETO.contains(&a),
         None => pai_classe == "Folder" || emitidos.contains(&pai.referent()),
@@ -214,7 +214,7 @@ fn cabeca(
         }));
     }
 
-    // Part `Ancora_<x>` é o ponto de ancoragem do modelo: o que cabe nela é `on x`, como em `regra` do check.
+    // Part `Anchor_<x>` é o ponto de ancoragem do modelo: o que cabe nela é `on x`, como em `regra` do check.
     if let Some(a) = ancora {
         let cabe = match classe {
             "Attachment" | "Part" => true,
@@ -252,7 +252,7 @@ fn at(p: [f32; 3]) -> String {
     format!(" at ({}, {}, {})", p[0], p[1], p[2])
 }
 
-/// Posição do CFrame (Part e Attachment gravam a posição nele; ver exportar).
+/// Posição do CFrame (Part e Attachment gravam a posição nele; ver export).
 fn posicao(i: &Instance) -> [f32; 3] {
     match i.properties.get(&ustr("CFrame")) {
         Some(Variant::CFrame(c)) => [c.position.x, c.position.y, c.position.z],
@@ -291,7 +291,7 @@ fn props(
 ) -> Vec<String> {
     let (classe, nome) = (i.class.as_str(), i.name.as_str());
     let mut v = Vec::new();
-    for (prop, tipo) in exportar::propriedades(classe) {
+    for (prop, tipo) in export::properties(classe) {
         let Some(val) = i.properties.get(&ustr(&prop)) else {
             continue;
         };
@@ -313,7 +313,7 @@ fn props(
         v.push(format!("{nome_glint} = {t}"));
     }
     for prop in ["Attachment0", "Attachment1", "Adornee"] {
-        if !exportar::e_referencia(classe, prop) {
+        if !export::is_reference(classe, prop) {
             continue;
         }
         let Some(Variant::Ref(r)) = i.properties.get(&ustr(prop)) else {
@@ -323,7 +323,7 @@ fn props(
             continue;
         };
         // Highlight sem Adornee aponta para a própria âncora: é o padrão do export, não entra.
-        if *alvo == pai_nome && alvo.starts_with("Ancora_") {
+        if *alvo == pai_nome && alvo.starts_with("Anchor_") {
             continue;
         }
         if emitidos.contains(r) {
@@ -420,7 +420,7 @@ Attachment a on root at (1, 2, 3) rot (10, 20, 90)
 Attachment b on root at (0, 0, 0)
 ";
         let e = crate::format::parse(fonte).expect("lê");
-        let bytes = exportar::gerar_rbxmx(&e, &HashMap::new(), "x.glint").expect("gera");
+        let bytes = export::generate_rbxmx(&e, &HashMap::new(), "x.glint").expect("gera");
         let dom = rbx_xml::from_reader_default(bytes.as_slice()).expect("lê rbxmx");
         let (glint, _) = glint(&dom, "x").expect("importa");
         assert!(glint.contains("Attachment a on root at (1, 2, 3) rot (10, 20, 90)"), "{glint}");

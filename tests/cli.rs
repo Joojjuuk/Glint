@@ -781,14 +781,14 @@ fn export_rbxmx_slash_volta_com_emissor_luz_e_modulo() {
     let p = cf.position;
     assert!(p.x.abs() < 1e-6 && (p.y - 1.5).abs() < 1e-6 && (p.z + 3.0).abs() < 1e-6, "{p:?}");
 
-    let modulo = acha(&dom, "ModuleScript", "Efeito");
+    let modulo = acha(&dom, "ModuleScript", "Effect");
     let Some(Variant::String(fonte)) = prop(modulo, "Source") else {
         panic!("Source do Efeito não é texto");
     };
     assert!(fonte.contains("function M.play"), "{fonte}");
 
     // Âncora usada pelo efeito (root, onde está o centro): Part invisível e ancorada, dentro de Modelo.
-    let ancora = acha(&dom, "Part", "Ancora_root");
+    let ancora = acha(&dom, "Part", "Anchor_root");
     assert_eq!(prop(ancora, "Transparency"), Some(&Variant::Float32(1.0)));
     assert_eq!(prop(ancora, "Anchored"), Some(&Variant::Bool(true)));
     let _ = std::fs::remove_dir_all(&dir);
@@ -838,7 +838,7 @@ fn export_rbxmx_textura_sem_id_sai_1_e_nao_grava() {
     let saida = dir.join("sem_id.rbxmx");
     let o = glint(&["export", texto(&glint_arq), "--rbxmx", texto(&saida)]);
     assert_eq!(codigo(&o), 1, "{}", stdout(&o));
-    assert!(stdout(&o).contains("textura `cut` sem id: rode glint assets ligar"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("texture `cut` has no id: run glint assets link"), "{}", stdout(&o));
     assert!(!saida.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -869,9 +869,9 @@ fn import_marco2_volta_com_check_limpo_e_props_fora_do_padrao() {
 
     let fonte = std::fs::read_to_string(&saida).unwrap();
     assert!(fonte.starts_with("effect milestone2\nstyle livre\n"), "{fonte}");
-    assert!(fonte.contains("# linha do tempo: veja o ModuleScript Efeito (não importada)"), "{fonte}");
-    assert!(!fonte.contains("Ancora_"), "{fonte}");
-    // Âncoras vêm das Parts Ancora_ (hand, weapon.tip, root) ou viram world, com a posição.
+    assert!(fonte.contains("# linha do tempo: veja o ModuleScript Effect (não importada)"), "{fonte}");
+    assert!(!fonte.contains("Anchor_"), "{fonte}");
+    // Âncoras vêm das Parts Anchor_ (hand, weapon.tip, root) ou viram world, com a posição.
     assert!(linha_de(&fonte, "Attachment hand").starts_with("Attachment hand on hand at (0, 0, 0)"), "{fonte}");
     assert!(linha_de(&fonte, "Attachment tip").starts_with("Attachment tip on weapon.tip at"), "{fonte}");
     assert!(linha_de(&fonte, "Part center").starts_with("Part center on world at (0, 1.5, -3)"), "{fonte}");
@@ -900,8 +900,8 @@ fn import_classe_desconhecida_vira_comentario_e_aviso() {
     let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
     let raiz = dom.root_ref();
     let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
-    let modelo = dom.insert(pasta, InstanceBuilder::new("Folder").with_name("Modelo"));
-    let ancora = dom.insert(modelo, InstanceBuilder::new("Part").with_name("Ancora_root"));
+    let modelo = dom.insert(pasta, InstanceBuilder::new("Folder").with_name("Model"));
+    let ancora = dom.insert(modelo, InstanceBuilder::new("Part").with_name("Anchor_root"));
     dom.insert(ancora, InstanceBuilder::new("Sound").with_name("passos"));
     let mut f = std::fs::File::create(&rbxmx).unwrap();
     rbx_xml::to_writer_default(&mut f, &dom, &[pasta]).unwrap();
@@ -951,7 +951,7 @@ fn import_particula_em_ancora_ganha_attachment_de_apoio() {
     let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
     let raiz = dom.root_ref();
     let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
-    let ancora = dom.insert(pasta, InstanceBuilder::new("Part").with_name("Ancora_root"));
+    let ancora = dom.insert(pasta, InstanceBuilder::new("Part").with_name("Anchor_root"));
     // Emissor direto na Part de âncora ganha um Attachment de apoio no mesmo lugar (aviso avisa).
     dom.insert(ancora, InstanceBuilder::new("ParticleEmitter").with_name("smoke"));
     let ponta = dom.insert(ancora, InstanceBuilder::new("Attachment").with_name("tip"));
@@ -965,7 +965,7 @@ fn import_particula_em_ancora_ganha_attachment_de_apoio() {
     assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let aviso = String::from_utf8_lossy(&o.stderr);
     assert!(
-        aviso.contains("ParticleEmitter smoke: pai Ancora_root não é Attachment; Attachment smoke_ponto criado para ele"),
+        aviso.contains("ParticleEmitter smoke: pai Anchor_root não é Attachment; Attachment smoke_ponto criado para ele"),
         "{aviso}"
     );
 
@@ -1005,7 +1005,7 @@ fn import_filho_de_objeto_ignorado_tambem_fica_de_fora() {
     let raiz = dom.root_ref();
     let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
     // Model não é Folder: a Part sai, e o SpecialMesh dentro dela não pode apontar para a Part.
-    let modelo = dom.insert(pasta, InstanceBuilder::new("Model").with_name("Modelo"));
+    let modelo = dom.insert(pasta, InstanceBuilder::new("Model").with_name("Model"));
     let centro = dom.insert(modelo, InstanceBuilder::new("Part").with_name("center"));
     dom.insert(centro, InstanceBuilder::new("SpecialMesh").with_name("sphere"));
     let rbxmx = grava_rbxmx(&dir, &dom, &[pasta]);
@@ -1024,7 +1024,7 @@ fn import_ancora_fora_da_lista_fica_de_fora_com_aviso() {
     let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
     let raiz = dom.root_ref();
     let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
-    let ancora = dom.insert(pasta, InstanceBuilder::new("Part").with_name("Ancora_foo"));
+    let ancora = dom.insert(pasta, InstanceBuilder::new("Part").with_name("Anchor_foo"));
     dom.insert(ancora, InstanceBuilder::new("Attachment").with_name("a"));
     let rbxmx = grava_rbxmx(&dir, &dom, &[pasta]);
 
@@ -1032,7 +1032,7 @@ fn import_ancora_fora_da_lista_fica_de_fora_com_aviso() {
     let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let aviso = String::from_utf8_lossy(&o.stderr);
-    assert!(aviso.contains("Ancora_foo não é âncora do Glint"), "{aviso}");
+    assert!(aviso.contains("Anchor_foo não é âncora do Glint"), "{aviso}");
     let fonte = std::fs::read_to_string(&saida).unwrap();
     assert!(fonte.contains("# ignorado: Attachment a\n"), "{fonte}");
     assert!(!fonte.contains("on foo"), "{fonte}");
@@ -1048,7 +1048,7 @@ fn import_particula_em_part_ganha_attachment_no_lugar_da_part() {
     let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
     let raiz = dom.root_ref();
     let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
-    let modelo = dom.insert(pasta, InstanceBuilder::new("Folder").with_name("Modelo"));
+    let modelo = dom.insert(pasta, InstanceBuilder::new("Folder").with_name("Model"));
     let p = dom.insert(modelo, InstanceBuilder::new("Part").with_name("p"));
     dom.insert(p, InstanceBuilder::new("ParticleEmitter").with_name("e"));
     let rbxmx = grava_rbxmx(&dir, &dom, &[pasta]);
@@ -1067,7 +1067,7 @@ fn import_beam_com_attachment_que_ficou_de_fora_recusa() {
     let raiz = dom.root_ref();
     let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
     // O Attachment `a` está num Model (fica de fora); o Beam dele aponta para `a` e não tem como ficar válido.
-    let modelo = dom.insert(pasta, InstanceBuilder::new("Model").with_name("Modelo"));
+    let modelo = dom.insert(pasta, InstanceBuilder::new("Model").with_name("Model"));
     let a = dom.insert(modelo, InstanceBuilder::new("Attachment").with_name("a"));
     let p = dom.insert(pasta, InstanceBuilder::new("Part").with_name("p"));
     dom.insert(
@@ -1371,7 +1371,7 @@ fn export_rbxmx_camada_inexistente_sai_1_e_nao_grava() {
         let saida = dir.join("efeito.rbxmx");
         let o = glint(&["export", texto(&efeito), "--rbxmx", texto(&saida)]);
         assert_ne!(codigo(&o), 0, "{}", stdout(&o));
-        assert!(stdout(&o).contains("textura `t.nada` sem id"), "{}", stdout(&o));
+        assert!(stdout(&o).contains("texture `t.nada` has no id"), "{}", stdout(&o));
         assert!(!stdout(&o).contains("1001") && !saida.exists());
     }
     let _ = std::fs::remove_dir_all(&dir);

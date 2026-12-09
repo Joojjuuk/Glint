@@ -3,7 +3,7 @@ mod check;
 mod criacao;
 mod drawing;
 mod schema;
-mod exportar;
+mod export;
 mod format;
 mod fingerprint;
 mod importar;
@@ -820,12 +820,12 @@ fn decodificar(video: &str, trecho: Option<(f64, f64)>) -> Result<Vec<Vec<u8>>, 
 
 /// `glint export <efeito.glint> --luau <saida.luau>`: check, confere o id de cada textura e grava o ModuleScript.
 fn exportar_luau(arquivo: &str, saida: &str) -> i32 {
-    gravar_export(arquivo, saida, "luau", |e, ids, arq| exportar::gerar(e, ids, arq).map(String::into_bytes))
+    gravar_export(arquivo, saida, "luau", |e, ids, arq| export::generate(e, ids, arq).map(String::into_bytes))
 }
 
 /// `glint export <efeito.glint> --rbxmx <saida.rbxmx>`: mesmas checagens do --luau, grava o modelo XML.
 fn exportar_rbxmx(arquivo: &str, saida: &str) -> i32 {
-    gravar_export(arquivo, saida, "rbxmx", exportar::gerar_rbxmx)
+    gravar_export(arquivo, saida, "rbxmx", export::generate_rbxmx)
 }
 
 /// `glint import <modelo.rbxmx> [-o <saida.glint>]`: lê o .rbxmx do export e escreve o .glint.
