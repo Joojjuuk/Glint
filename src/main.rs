@@ -5,7 +5,7 @@ mod drawing;
 mod schema;
 mod exportar;
 mod format;
-mod impressao;
+mod fingerprint;
 mod importar;
 mod image;
 mod mcp;
@@ -322,8 +322,8 @@ fn rodar(args: &[&str]) -> i32 {
         return 2;
     }
 
-    let nova = impressao::do_efeito(&s);
-    let avisos = match impressao::registrar(Path::new(impressao::ARQUIVO), &efeito.name, nova, impressoes_tex) {
+    let nova = fingerprint::from_effect(&s);
+    let avisos = match fingerprint::register(Path::new(fingerprint::FILE), &efeito.name, nova, impressoes_tex) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("glint: {e}");
@@ -331,7 +331,7 @@ fn rodar(args: &[&str]) -> i32 {
         }
     };
     let pico_vivas = s.live.iter().copied().max().unwrap_or(0);
-    for aviso in avisos.iter().chain(&impressao::custo(&ef, pico_vivas)) {
+    for aviso in avisos.iter().chain(&fingerprint::cost(&ef, pico_vivas)) {
         println!("{aviso}");
     }
     println!("---");
@@ -464,7 +464,7 @@ fn textura_glint(
     nome: &str,
     pasta: &Path,
     mapa: &mut Mapa,
-    impressoes: &mut Vec<(String, impressao::Entrada)>,
+    impressoes: &mut Vec<(String, fingerprint::Entry)>,
 ) -> Result<bool, i32> {
     let fonte = std::fs::read_to_string(caminho).map_err(|e| {
         println!("ERRO  {}  textura `{nome}`: {e}", caminho.display());
@@ -494,7 +494,7 @@ fn textura_glint(
         erro |= imprimir_achados(&rotulo, &achados);
         let mudanca = validate::shape_change(img, tex.columns, tex.rows);
         println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
-        impressoes.push((impressao::chave_textura(&format!("{nome}.{out}")), impressao::da_textura(img, tex.columns, tex.rows, &origem)));
+        impressoes.push((fingerprint::texture_key(&format!("{nome}.{out}")), fingerprint::from_texture(img, tex.columns, tex.rows, &origem)));
         mapa.insert(format!("{nome}.{out}"), img.clone());
         if k == 0 {
             mapa.insert(nome.to_string(), img.clone());

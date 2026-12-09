@@ -485,15 +485,15 @@ fn run_grava_impressao_e_avisa_copia_antes_do_resumo() {
     let dir = pasta_temp("unicidade-copia");
     let o = glint_em(&dir, &["run", texto(&do_repo("examples/slash.glint")), "--saida", "s1"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    let acervo = std::fs::read_to_string(dir.join(".glint").join("impressoes.json")).expect("grava impressoes.json");
-    assert!(acervo.contains("\"slash_blue\": {\"silhueta\": \""), "{acervo}");
+    let acervo = std::fs::read_to_string(dir.join(".glint").join("fingerprints.json")).expect("grava fingerprints.json");
+    assert!(acervo.contains("\"slash_blue\": {\"silhouette\": \""), "{acervo}");
 
     // Mesmo efeito, outro nome: a impressão é idêntica, então 100%.
     let copia = copia_do_slash(&dir, "slash_copia");
     let o = glint_em(&dir, &["run", texto(&copia), "--saida", "s2"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     let s = stdout(&o);
-    let aviso = "AVISO unicidade: parece 100% com \"slash_blue\" do mesmo projeto";
+    let aviso = "WARNING uniqueness: looks 100% like \"slash_blue\" from the same project";
     assert!(s.contains(aviso), "{s}");
     assert!(s.find(aviso) < s.find("---"), "aviso depois do resumo:\n{s}");
 
@@ -507,7 +507,7 @@ fn slash_anime_contra_realistic_nao_avisa_unicidade() {
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     let o = glint_em(&dir, &["run", texto(&do_repo("creation/recipes/slash_realistic.glint")), "--saida", "realistic"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    assert!(!stdout(&o).contains("AVISO unicidade"), "{}", stdout(&o));
+    assert!(!stdout(&o).contains("WARNING uniqueness"), "{}", stdout(&o));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -523,7 +523,7 @@ fn custo_avisa_luzes_demais_sem_bloquear() {
     std::fs::write(&arquivo, fonte).unwrap();
     let o = glint_em(&dir, &["run", texto(&arquivo), "--saida", "saida"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    assert!(stdout(&o).contains("AVISO custo: 5 PointLight"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("WARNING cost: 5 PointLight"), "{}", stdout(&o));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
