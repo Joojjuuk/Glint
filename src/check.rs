@@ -1,11 +1,11 @@
-//! Verificação Camada 1 (PLANO §5): o que não exportaria para o Roblox. Marco 1: também
-//! timeline e paletas. Marco 2: Beam, Trail, Highlight, Part, SpecialMesh, Decal e efeitos de tela.
+//! Check layer 1 (what would not export to Roblox). Milestone 1: also timeline and palettes.
+//! Milestone 2: Beam, Trail, Highlight, Part, SpecialMesh, Decal and screen effects.
 
 use crate::schema::{self, Limit, Type};
 use crate::format::{self, Action, Effect, Object, Parent, Palette, RawProp};
 use crate::value::{self, Value};
 
-const ACEITAS: [&str; 11] = [
+const ACCEPTED: [&str; 11] = [
     "ParticleEmitter",
     "Attachment",
     "PointLight",
@@ -18,9 +18,9 @@ const ACEITAS: [&str; 11] = [
     "ColorCorrectionEffect",
     "BloomEffect",
 ];
-const ANCORAS: [&str; 7] = ["root", "hand", "weapon.base", "weapon.tip", "target", "world", "camera"];
-/// Âncoras de objeto: `camera` é só para efeitos de tela.
-const ANCORAS_OBJETO: &[&str] = &["root", "hand", "weapon.base", "weapon.tip", "target", "world"];
+const ANCHORS: [&str; 7] = ["root", "hand", "weapon.base", "weapon.tip", "target", "world", "camera"];
+/// Object anchors: `camera` is only for screen effects.
+const OBJECT_ANCHORS: &[&str] = &["root", "hand", "weapon.base", "weapon.tip", "target", "world"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Level {
@@ -31,378 +31,378 @@ pub enum Level {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Msg {
     pub level: Level,
-    pub linha: usize,
-    pub texto: String,
-    pub conserto: Option<String>,
+    pub line: usize,
+    pub text: String,
+    pub fix: Option<String>,
 }
 
-fn erro(linha: usize, texto: impl Into<String>, conserto: Option<String>) -> Msg {
-    Msg { level: Level::Error, linha, texto: texto.into(), conserto }
+fn error(line: usize, text: impl Into<String>, fix: Option<String>) -> Msg {
+    Msg { level: Level::Error, line, text: text.into(), fix }
 }
 
-fn aviso(linha: usize, texto: &str) -> Msg {
-    Msg { level: Level::Warning, linha, texto: texto.into(), conserto: None }
+fn warning(line: usize, text: &str) -> Msg {
+    Msg { level: Level::Warning, line, text: text.into(), fix: None }
 }
 
-/// Verifica a fonte de um .glint, com os avisos de estilo se a Criação estiver ligada.
-/// Vazio = nada a corrigir; ordenado por linha.
-pub fn check(fonte: &str) -> Vec<Msg> {
-    check_with(fonte, crate::creation::enabled())
+/// Checks the source of a .glint, with style warnings if Creation is on.
+/// Empty = nothing to fix; sorted by line.
+pub fn check(source: &str) -> Vec<Msg> {
+    check_with(source, crate::creation::enabled())
 }
 
-/// Como `check`, com a Criação ligada ou não (os avisos de estilo só valem ligada).
-pub fn check_with(fonte: &str, criacao: bool) -> Vec<Msg> {
-    let efeito = match format::parse(fonte) {
+/// Like `check`, with Creation on or off (style warnings only apply when it is on).
+pub fn check_with(source: &str, creation: bool) -> Vec<Msg> {
+    let effect = match format::parse(source) {
         Ok(e) => e,
-        Err(erros) => return erros.into_iter().map(|e| erro(e.line, e.msg, None)).collect(),
+        Err(errors) => return errors.into_iter().map(|e| error(e.line, e.msg, None)).collect(),
     };
     let mut msgs = Vec::new();
-    if let Some((nome, linha)) = &efeito.style {
-        match nome.as_str() {
+    if let Some((name, line)) = &effect.style {
+        match name.as_str() {
             "anime" | "realistic" | "cartoon" | "pixel" | "free" => {}
             _ => {
-                let conserto = "use anime, realistic, cartoon, pixel ou free".to_string();
-                msgs.push(erro(*linha, format!("estilo `{nome}` não existe"), Some(conserto)));
+                let fix = "use anime, realistic, cartoon, pixel or free".to_string();
+                msgs.push(error(*line, format!("style `{name}` does not exist"), Some(fix)));
             }
         }
     }
-    for o in &efeito.objects {
-        if !ACEITAS.contains(&o.class_name.as_str()) {
-            msgs.push(classe_recusada(o));
+    for o in &effect.objects {
+        if !ACCEPTED.contains(&o.class_name.as_str()) {
+            msgs.push(rejected_class(o));
             continue;
         }
-        checar_pai(&efeito, o, &mut msgs);
-        checar_props(&efeito, o, criacao, &mut msgs);
-        checar_obrigatorias(o, &mut msgs);
+        check_parent(&effect, o, &mut msgs);
+        check_props(&effect, o, creation, &mut msgs);
+        check_required(o, &mut msgs);
     }
-    checar_highlights(&efeito, &mut msgs);
-    checar_disparadas(&efeito, &mut msgs);
-    checar_timeline(&efeito, &mut msgs);
-    msgs.sort_by_key(|m| m.linha);
+    check_highlights(&effect, &mut msgs);
+    check_triggered(&effect, &mut msgs);
+    check_timeline(&effect, &mut msgs);
+    msgs.sort_by_key(|m| m.line);
     msgs
 }
 
-fn classe_recusada(o: &Object) -> Msg {
+fn rejected_class(o: &Object) -> Msg {
     let c = o.class_name.as_str();
     if schema::class_exists(c) {
-        let texto = format!("classe {c} fora do escopo do Glint (marco 2: {})", ACEITAS.join(", "));
-        erro(o.line, texto, None)
+        let text = format!("class {c} is outside Glint's scope (milestone 2: {})", ACCEPTED.join(", "));
+        error(o.line, text, None)
     } else {
-        // Prefixo antes da distância: com Levenshtein puro, `Particula` ficaria
-        // mais perto de `PointLight` (8) que de `ParticleEmitter` (9).
-        let sugestao = ACEITAS
+        // Prefix before distance: plain Levenshtein alone can favor a shorter
+        // name over the one that shares more leading letters with the typo.
+        let suggestion = ACCEPTED
             .iter()
             .copied()
-            .min_by_key(|x| (std::cmp::Reverse(prefixo_comum(c, x)), distancia(c, x)))
-            .map(|x| format!("quis dizer `{x}`?"));
-        erro(o.line, format!("classe {c} não existe no Roblox"), sugestao)
+            .min_by_key(|x| (std::cmp::Reverse(common_prefix(c, x)), distance(c, x)))
+            .map(|x| format!("did you mean `{x}`?"));
+        error(o.line, format!("class {c} does not exist in Roblox"), suggestion)
     }
 }
 
-/// Quantos caracteres iniciais batem, sem diferenciar maiúsculas.
-fn prefixo_comum(a: &str, b: &str) -> usize {
+/// How many leading characters match, ignoring case.
+fn common_prefix(a: &str, b: &str) -> usize {
     a.chars()
         .zip(b.chars())
         .take_while(|(x, y)| x.eq_ignore_ascii_case(y))
         .count()
 }
 
-/// Onde a classe pode ficar: pais declarados (`in`), âncoras (`on`) e a fonte da regra.
-struct Regra {
-    pais: &'static [&'static str],
-    ancoras: &'static [&'static str],
-    fonte: &'static str,
+/// Where the class can go: declared parents (`in`), anchors (`on`) and the rule's source.
+struct Rule {
+    parents: &'static [&'static str],
+    anchors: &'static [&'static str],
+    source: &'static str,
 }
 
-/// Regras de pai do marco 2. As fontes citam data/doc_m2.md quando a doc fixa o fato; o resto
-/// é decisão do Glint e a fonte diz isso.
-fn regra(classe: &str) -> Option<Regra> {
-    let (pais, ancoras, fonte): (&[&str], &[&str], &str) = match classe {
+/// Parent rules for milestone 2. Sources cite data/doc_m2.md when the doc fixes the fact; the rest
+/// is a Glint decision, and the source says so.
+fn rule(class: &str) -> Option<Rule> {
+    let (parents, anchors, source): (&[&str], &[&str], &str) = match class {
         "Attachment" => (
             &["Part"],
-            ANCORAS_OBJETO,
-            "data/doc_m2.md, Beam: Attachments descendem do Workspace; camera só recebe efeitos de tela",
+            OBJECT_ANCHORS,
+            "data/doc_m2.md, Beam: Attachments descend from Workspace; camera only receives screen effects",
         ),
         "Part" => (
             &[],
-            ANCORAS_OBJETO,
-            "decisão do Glint; camera só recebe efeitos de tela (data/doc_m2.md, ColorCorrectionEffect)",
+            OBJECT_ANCHORS,
+            "Glint decision; camera only receives screen effects (data/doc_m2.md, ColorCorrectionEffect)",
         ),
         "PointLight" => (
             &["Attachment", "Part"],
             &[],
-            "data/doc_m2.md, PointLight: só ilumina como filho de BasePart ou Attachment (doc 2026-12-07)",
+            "data/doc_m2.md, PointLight: only lights as a child of BasePart or Attachment (doc 2026-12-07)",
         ),
-        "ParticleEmitter" => (&["Attachment", "Part"], &[], "decisão do Glint; data/doc_m2.md não fixa o pai"),
+        "ParticleEmitter" => (&["Attachment", "Part"], &[], "Glint decision; data/doc_m2.md does not fix the parent"),
         "Beam" | "Trail" => (
             &["Attachment", "Part"],
             &[],
-            "data/doc_m2.md, Beam e Trail: o efeito liga dois Attachments descendentes do Workspace",
+            "data/doc_m2.md, Beam and Trail: the effect links two Attachments that descend from Workspace",
         ),
-        "Highlight" => (&["Part"], &["target", "root"], "data/doc_m2.md, Highlight: Adornee = alvo"),
-        "SpecialMesh" => (&["Part"], &[], "data/doc_m2.md, SpecialMesh: MeshType é malha da BasePart pai"),
-        "Decal" => (&["Part"], &[], "data/doc_m2.md, Decal: imagem numa face da BasePart pai"),
+        "Highlight" => (&["Part"], &["target", "root"], "data/doc_m2.md, Highlight: Adornee = target"),
+        "SpecialMesh" => (&["Part"], &[], "data/doc_m2.md, SpecialMesh: MeshType is the mesh of the parent BasePart"),
+        "Decal" => (&["Part"], &[], "data/doc_m2.md, Decal: image on a face of the parent BasePart"),
         "ColorCorrectionEffect" | "BloomEffect" => (
             &[],
             &["camera"],
-            "data/doc_m2.md, ColorCorrectionEffect e BloomEffect: só funcionam em Workspace.CurrentCamera",
+            "data/doc_m2.md, ColorCorrectionEffect and BloomEffect: only work in Workspace.CurrentCamera",
         ),
         _ => return None,
     };
-    Some(Regra { pais, ancoras, fonte })
+    Some(Rule { parents, anchors, source })
 }
 
-/// Conserto de pai: o que a classe aceita e a fonte da regra.
-fn conserto_pai(c: &str, r: &Regra) -> String {
-    let mut partes: Vec<String> = Vec::new();
-    if !r.ancoras.is_empty() {
-        partes.push(format!("on {}", r.ancoras.join(", ")));
+/// Parent fix: what the class accepts, and the rule's source.
+fn fix_parent(c: &str, r: &Rule) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if !r.anchors.is_empty() {
+        parts.push(format!("on {}", r.anchors.join(", ")));
     }
-    partes.extend(r.pais.iter().map(|p| format!("in {p}")));
-    format!("{c} vai {}; fonte: {}", partes.join(" ou "), r.fonte)
+    parts.extend(r.parents.iter().map(|p| format!("in {p}")));
+    format!("{c} goes {}; source: {}", parts.join(" or "), r.source)
 }
 
-fn checar_pai(e: &Effect, o: &Object, msgs: &mut Vec<Msg>) {
+fn check_parent(e: &Effect, o: &Object, msgs: &mut Vec<Msg>) {
     let c = o.class_name.as_str();
-    let Some(r) = regra(c) else {
+    let Some(r) = rule(c) else {
         return;
     };
-    let conserto = conserto_pai(c, &r);
+    let fix = fix_parent(c, &r);
     match &o.parent {
-        Parent::Anchor { name: nome, pos, rot } => {
-            if !ANCORAS.contains(&nome.as_str()) {
-                msgs.push(erro(o.line, format!("âncora `{nome}` não existe"), Some(conserto.clone())));
-            } else if !r.ancoras.contains(&nome.as_str()) {
-                msgs.push(erro(o.line, format!("{c} não fica em `{nome}`"), Some(conserto)));
+        Parent::Anchor { name, pos, rot } => {
+            if !ANCHORS.contains(&name.as_str()) {
+                msgs.push(error(o.line, format!("anchor `{name}` does not exist"), Some(fix.clone())));
+            } else if !r.anchors.contains(&name.as_str()) {
+                msgs.push(error(o.line, format!("{c} is not on `{name}`"), Some(fix)));
             }
             if let Some(p) = pos {
                 if !matches!(c, "Attachment" | "Part") {
-                    msgs.push(erro(o.line, format!("{c} não usa `at (x, y, z)`"), None));
+                    msgs.push(error(o.line, format!("{c} does not use `at (x, y, z)`"), None));
                 } else if let Err(err) = value::parse(&Type::Vector3, p) {
-                    msgs.push(erro(o.line, format!("posição de {}: {err}", o.name), None));
+                    msgs.push(error(o.line, format!("position of {}: {err}", o.name), None));
                 }
             }
             if let Some(r) = rot {
                 if !matches!(c, "Attachment" | "Part") {
-                    msgs.push(erro(o.line, format!("{c} não usa `rot (rx, ry, rz)`"), None));
+                    msgs.push(error(o.line, format!("{c} does not use `rot (rx, ry, rz)`"), None));
                 } else if let Err(err) = value::parse(&Type::Vector3, r) {
-                    msgs.push(erro(o.line, format!("rotação de {}: {err}", o.name), None));
+                    msgs.push(error(o.line, format!("rotation of {}: {err}", o.name), None));
                 }
             }
         }
-        Parent::Object(pai) => {
-            if r.pais.is_empty() {
-                msgs.push(erro(o.line, format!("{c} não fica `in` {pai}"), Some(conserto)));
+        Parent::Object(parent) => {
+            if r.parents.is_empty() {
+                msgs.push(error(o.line, format!("{c} is not `in` {parent}"), Some(fix)));
             } else {
                 let ok = e
                     .objects
                     .iter()
-                    .find(|x| x.name == *pai)
-                    .is_some_and(|x| r.pais.contains(&x.class_name.as_str()));
+                    .find(|x| x.name == *parent)
+                    .is_some_and(|x| r.parents.contains(&x.class_name.as_str()));
                 if !ok {
-                    let texto = format!("pai de {c} tem de ser {} declarado: `{pai}`", r.pais.join(" ou "));
-                    msgs.push(erro(o.line, texto, Some(conserto)));
+                    let text = format!("parent of {c} must be a declared {}: `{parent}`", r.parents.join(" or "));
+                    msgs.push(error(o.line, text, Some(fix)));
                 }
             }
         }
     }
 }
 
-/// Props de referência a objeto (tipo `Ref` do banco): a classe que apontam e a fonte.
-fn classe_ref(c: &str, prop: &str) -> Option<(&'static str, &'static str)> {
+/// Reference props (`Ref` type in the database): the class they point to, and the source.
+fn ref_class(c: &str, prop: &str) -> Option<(&'static str, &'static str)> {
     match (c, prop) {
         ("Beam", "Attachment0" | "Attachment1") => {
-            Some(("Attachment", "data/doc_m2.md, Beam: Attachment0 e Attachment1 são Attachments"))
+            Some(("Attachment", "data/doc_m2.md, Beam: Attachment0 and Attachment1 are Attachments"))
         }
         ("Trail", "Attachment0" | "Attachment1") => {
-            Some(("Attachment", "data/doc_m2.md, Trail: as posições vêm dos dois attachments"))
+            Some(("Attachment", "data/doc_m2.md, Trail: the positions come from the two attachments"))
         }
-        ("Highlight", "Adornee") => Some(("Part", "data/doc_m2.md, Highlight: Adornee = alvo")),
+        ("Highlight", "Adornee") => Some(("Part", "data/doc_m2.md, Highlight: Adornee = target")),
         _ => None,
     }
 }
 
-/// Beam e Trail precisam de Attachment0 e Attachment1 setados.
-fn checar_obrigatorias(o: &Object, msgs: &mut Vec<Msg>) {
+/// Beam and Trail need Attachment0 and Attachment1 set.
+fn check_required(o: &Object, msgs: &mut Vec<Msg>) {
     for p in ["Attachment0", "Attachment1"] {
-        let Some((esperada, fonte)) = classe_ref(&o.class_name, p) else {
+        let Some((expected, source)) = ref_class(&o.class_name, p) else {
             continue;
         };
         if !o.props.iter().any(|x| x.name == p) {
-            let conserto = format!("ponha {p} = <{esperada} declarado>; fonte: {fonte}");
-            msgs.push(erro(o.line, format!("{} {} sem {p}", o.class_name, o.name), Some(conserto)));
+            let fix = format!("set {p} = <declared {expected}>; source: {source}");
+            msgs.push(error(o.line, format!("{} {} without {p}", o.class_name, o.name), Some(fix)));
         }
     }
 }
 
-/// Prop de referência: o texto é o nome de um objeto declarado da classe que ela aponta.
-fn checar_ref(e: &Effect, c: &str, nome: &str, txt: &str, linha: usize, msgs: &mut Vec<Msg>) {
-    let Some((esperada, fonte)) = classe_ref(c, nome) else {
-        let texto = format!("{c}.{nome} é referência a objeto, e o .glint ainda não aceita essa prop");
-        msgs.push(erro(linha, texto, None));
+/// Reference prop: the text is the name of a declared object of the class it points to.
+fn check_ref(e: &Effect, c: &str, name: &str, txt: &str, line: usize, msgs: &mut Vec<Msg>) {
+    let Some((expected, source)) = ref_class(c, name) else {
+        let text = format!("{c}.{name} is an object reference, and .glint does not accept this prop yet");
+        msgs.push(error(line, text, None));
         return;
     };
     let obj = txt.trim();
-    let conserto = format!("aponte para um {esperada} declarado; fonte: {fonte}");
+    let fix = format!("point to a declared {expected}; source: {source}");
     match e.objects.iter().find(|x| x.name == obj) {
-        None => msgs.push(erro(linha, format!("`{obj}` não declarado"), Some(conserto))),
-        Some(x) if x.class_name != esperada => {
-            let texto = format!("{c}.{nome} tem de ser um {esperada} declarado: `{obj}` é {}", x.class_name);
-            msgs.push(erro(linha, texto, Some(conserto)));
+        None => msgs.push(error(line, format!("`{obj}` is not declared"), Some(fix))),
+        Some(x) if x.class_name != expected => {
+            let text = format!("{c}.{name} must be a declared {expected}: `{obj}` is {}", x.class_name);
+            msgs.push(error(line, text, Some(fix)));
         }
         Some(_) => {}
     }
 }
 
-/// Studio mostra 255 Highlight ao mesmo tempo no cliente; os desligados também ocupam vaga.
-fn checar_highlights(e: &Effect, msgs: &mut Vec<Msg>) {
+/// Studio shows 255 Highlights at once on the client; disabled ones also take a slot.
+fn check_highlights(e: &Effect, msgs: &mut Vec<Msg>) {
     let hs: Vec<&Object> = e.objects.iter().filter(|o| o.class_name == "Highlight").collect();
     if let Some(o) = hs.get(255) {
-        let texto = format!("{} Highlight: mais de 255 (doc Highlight)", hs.len());
-        let conserto = "fonte: data/doc_m2.md, Highlight: \"Studio only displays 255 simultaneous Highlight instances on the client\"";
-        msgs.push(erro(o.line, texto, Some(conserto.into())));
+        let text = format!("{} Highlight: more than 255 (doc Highlight)", hs.len());
+        let fix = "source: data/doc_m2.md, Highlight: \"Studio only displays 255 simultaneous Highlight instances on the client\"";
+        msgs.push(error(o.line, text, Some(fix.into())));
     }
 }
 
-fn checar_props(e: &Effect, o: &Object, criacao: bool, msgs: &mut Vec<Msg>) {
+fn check_props(e: &Effect, o: &Object, creation: bool, msgs: &mut Vec<Msg>) {
     let c = o.class_name.as_str();
-    let mut vistas: Vec<&str> = Vec::new();
-    let mut lidos: Vec<(&RawProp, Value)> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut read: Vec<(&RawProp, Value)> = Vec::new();
     for p in &o.props {
-        let nome = p.name.as_str();
-        let v = checar_prop(e, c, nome, &p.value, p.line, msgs);
-        if vistas.contains(&nome) {
-            msgs.push(erro(p.line, format!("{nome} repetida"), None));
+        let name = p.name.as_str();
+        let v = check_prop(e, c, name, &p.value, p.line, msgs);
+        if seen.contains(&name) {
+            msgs.push(error(p.line, format!("{name} repeated"), None));
             continue;
         }
-        vistas.push(nome);
+        seen.push(name);
         if let Some(v) = v {
-            lidos.push((p, v));
+            read.push((p, v));
         }
     }
-    avisos(c, &lidos, msgs);
-    if criacao {
-        avisos_estilo(e, o, &lidos, msgs);
+    warnings(c, &read, msgs);
+    if creation {
+        style_warnings(e, o, &read, msgs);
     }
 }
 
-/// Confere uma prop de `c` com o texto `txt`: existe, não é obsoleta, é escrevível,
-/// o valor lê como o tipo dela (com paleta e textura), item de enum e dentro do limite.
-/// Devolve o valor lido, se deu certo.
-fn checar_prop(e: &Effect, c: &str, nome: &str, txt: &str, linha: usize, msgs: &mut Vec<Msg>) -> Option<Value> {
-    let Some(info) = schema::prop(c, nome) else {
-        let todas = schema::props(c);
-        let sugestao = mais_parecida(nome, todas.iter().map(|(n, _)| n.as_str()))
+/// Checks a prop of `c` with text `txt`: it exists, is not deprecated, is writable, the value parses
+/// as its type (with palette and texture), is an enum item and is within the limit.
+/// Returns the parsed value, if it worked.
+fn check_prop(e: &Effect, c: &str, name: &str, txt: &str, line: usize, msgs: &mut Vec<Msg>) -> Option<Value> {
+    let Some(info) = schema::prop(c, name) else {
+        let all = schema::props(c);
+        let suggestion = closest(name, all.iter().map(|(n, _)| n.as_str()))
             .filter(|(_, d)| *d <= 3)
-            .map(|(z, _)| format!("quis dizer `{z}`?"));
-        msgs.push(erro(linha, format!("{c}.{nome} não existe"), sugestao));
+            .map(|(z, _)| format!("did you mean `{z}`?"));
+        msgs.push(error(line, format!("{c}.{name} does not exist"), suggestion));
         return None;
     };
     if info.deprecated {
-        let conserto = schema::replacement(c, nome).map(|s| format!("use `{s}`"));
-        msgs.push(erro(linha, format!("{c}.{nome} está obsoleta"), conserto));
+        let fix = schema::replacement(c, name).map(|s| format!("use `{s}`"));
+        msgs.push(error(line, format!("{c}.{name} is deprecated"), fix));
     }
     if !info.writable {
-        msgs.push(erro(linha, format!("{c}.{nome} não pode ser escrita por script"), None));
+        msgs.push(error(line, format!("{c}.{name} cannot be written by script"), None));
     }
     if info.ty == Type::Other("Ref".into()) {
-        checar_ref(e, c, nome, txt, linha, msgs);
+        check_ref(e, c, name, txt, line, msgs);
         return None;
     }
-    let v = if info.ty == Type::Content && eh_referencia(txt) {
-        // `nome` ou `nome.camada` de textura declarada, não um caminho ou rbxassetid.
-        // A camada só é conferida no `glint run`, que tem as folhas.
-        let nome = txt.trim().split('.').next().unwrap_or("");
-        if e.textures.iter().any(|t| t.name == nome) {
+    let v = if info.ty == Type::Content && is_reference(txt) {
+        // `name` or `name.layer` of a declared texture, not a path or rbxassetid.
+        // The layer is only checked in `glint run`, which has the sheets.
+        let tex = txt.trim().split('.').next().unwrap_or("");
+        if e.textures.iter().any(|t| t.name == tex) {
             Value::Text(txt.trim().into())
         } else {
-            msgs.push(erro(linha, format!("textura `{nome}` não declarada"), None));
+            msgs.push(error(line, format!("texture `{tex}` is not declared"), None));
             return None;
         }
     } else {
-        match ler_com_paleta(&info.ty, txt, &e.palettes) {
+        match parse_with_palette(&info.ty, txt, &e.palettes) {
             Ok(v) => v,
             Err(err) => {
-                msgs.push(erro(linha, format!("{c}.{nome}: {err}"), None));
+                msgs.push(error(line, format!("{c}.{name}: {err}"), None));
                 return None;
             }
         }
     };
     if let (Type::Enum(n), Value::Enum(item)) = (&info.ty, &v) {
-        if let Some(conserto) = item_fora(n, item) {
-            msgs.push(erro(linha, format!("{c}.{nome}: `{item}` não é item de {n}"), Some(conserto)));
+        if let Some(fix) = bad_item(n, item) {
+            msgs.push(error(line, format!("{c}.{name}: `{item}` is not an item of {n}"), Some(fix)));
         }
     }
-    if let Some(l) = schema::limit(c, nome) {
-        checar_limite(c, nome, l, &v, linha, msgs);
+    if let Some(l) = schema::limit(c, name) {
+        check_limit(c, name, l, &v, line, msgs);
     }
     Some(v)
 }
 
-/// Lê `txt` como `tipo`; em cor, antes troca `paleta.n` pela cor.
-fn ler_com_paleta(tipo: &Type, txt: &str, paletas: &[Palette]) -> Result<Value, String> {
-    match tipo {
-        Type::Color3 | Type::ColorSequence => value::parse(tipo, &resolver_paletas(txt, paletas)?),
-        _ => value::parse(tipo, txt),
+/// Parses `txt` as `ty`; for colors, first replaces `palette.n` with the color.
+fn parse_with_palette(ty: &Type, txt: &str, palettes: &[Palette]) -> Result<Value, String> {
+    match ty {
+        Type::Color3 | Type::ColorSequence => value::parse(ty, &resolve_palettes(txt, palettes)?),
+        _ => value::parse(ty, txt),
     }
 }
 
-/// Troca cada `paleta.n` (n a partir de 1) pela cor correspondente.
-fn resolver_paletas(txt: &str, paletas: &[Palette]) -> Result<String, String> {
+/// Replaces each `palette.n` (n from 1) with the matching color.
+fn resolve_palettes(txt: &str, palettes: &[Palette]) -> Result<String, String> {
     let mut out = String::new();
-    let mut palavra = String::new();
+    let mut word = String::new();
     for ch in txt.chars() {
         if ch.is_alphanumeric() || ch == '_' || ch == '.' {
-            palavra.push(ch);
+            word.push(ch);
         } else {
-            out.push_str(&trocar_palavra(&palavra, paletas)?);
-            palavra.clear();
+            out.push_str(&swap_word(&word, palettes)?);
+            word.clear();
             out.push(ch);
         }
     }
-    out.push_str(&trocar_palavra(&palavra, paletas)?);
+    out.push_str(&swap_word(&word, palettes)?);
     Ok(out)
 }
 
-/// `nome.n` com nome de identificador e n dígitos vira a cor; outra palavra fica como está.
-fn trocar_palavra(p: &str, paletas: &[Palette]) -> Result<String, String> {
-    let Some((nome, n)) = p.split_once('.') else {
+/// `name.n` with an identifier name and n digits becomes the color; any other word stays as it is.
+fn swap_word(p: &str, palettes: &[Palette]) -> Result<String, String> {
+    let Some((name, n)) = p.split_once('.') else {
         return Ok(p.into());
     };
-    let ident_nome = nome.starts_with(|c: char| c.is_ascii_alphabetic())
-        && nome.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !ident_nome || n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+    let ident_name = name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !ident_name || n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
         return Ok(p.into());
     }
-    let Some(pal) = paletas.iter().find(|x| x.name == nome) else {
-        return Err(format!("paleta `{nome}` não declarada"));
+    let Some(pal) = palettes.iter().find(|x| x.name == name) else {
+        return Err(format!("palette `{name}` is not declared"));
     };
-    let indice = n.parse::<usize>().ok().and_then(|i| i.checked_sub(1));
-    match indice.and_then(|i| pal.colors.get(i)) {
-        Some(cor) => Ok(cor.clone()),
-        None => Err(format!("cor `{p}` não existe (paleta {nome} tem {} cores)", pal.colors.len())),
+    let index = n.parse::<usize>().ok().and_then(|i| i.checked_sub(1));
+    match index.and_then(|i| pal.colors.get(i)) {
+        Some(color) => Ok(color.clone()),
+        None => Err(format!("color `{p}` does not exist (palette {name} has {} colors)", pal.colors.len())),
     }
 }
 
-/// `nome` ou `nome.camada`, com só letras, dígitos e `_` em cada parte: sem `://` e sem aspas,
-/// então é referência de textura.
-fn eh_referencia(txt: &str) -> bool {
+/// `name` or `name.layer`, with only letters, digits and `_` in each part: no `://` and no quotes,
+/// so it is a texture reference.
+fn is_reference(txt: &str) -> bool {
     let ident = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     match txt.trim().split_once('.') {
-        Some((nome, camada)) => ident(nome) && ident(camada),
+        Some((name, layer)) => ident(name) && ident(layer),
         None => ident(txt.trim()),
     }
 }
 
-/// Conserto com os itens do enum, se `item` não for um deles.
-fn item_fora(enum_nome: &str, item: &str) -> Option<String> {
-    let itens = schema::enum_items(enum_nome);
-    (!itens.iter().any(|i| i == item)).then(|| format!("itens: {}", itens.join(", ")))
+/// Fix listing the enum items, if `item` is not one of them.
+fn bad_item(enum_name: &str, item: &str) -> Option<String> {
+    let items = schema::enum_items(enum_name);
+    (!items.iter().any(|i| i == item)).then(|| format!("items: {}", items.join(", ")))
 }
 
-/// Todo ParticleEmitter que aparece em algum `emit` tem de ter Rate = 0 (PLANO §5, Camada 2).
-fn checar_disparadas(e: &Effect, msgs: &mut Vec<Msg>) {
-    let disparados: Vec<&str> = e
+/// Every ParticleEmitter that shows up in some `emit` must have Rate = 0 (check layer 2).
+fn check_triggered(e: &Effect, msgs: &mut Vec<Msg>) {
+    let triggered: Vec<&str> = e
         .timeline
         .iter()
         .filter_map(|ev| match &ev.action {
@@ -411,7 +411,7 @@ fn checar_disparadas(e: &Effect, msgs: &mut Vec<Msg>) {
         })
         .collect();
     for o in &e.objects {
-        if o.class_name != "ParticleEmitter" || !disparados.contains(&o.name.as_str()) {
+        if o.class_name != "ParticleEmitter" || !triggered.contains(&o.name.as_str()) {
             continue;
         }
         let rate_zero = o
@@ -420,519 +420,519 @@ fn checar_disparadas(e: &Effect, msgs: &mut Vec<Msg>) {
             .find(|p| p.name == "Rate")
             .is_some_and(|p| value::parse(&Type::Number, &p.value) == Ok(Value::Num(0.)));
         if !rate_zero {
-            let texto = format!("`{}` é disparada por emit, mas Rate não é 0", o.name);
-            let conserto = "escreva Rate = 0 (o padrão do banco é 20)".to_string();
-            msgs.push(erro(o.line, texto, Some(conserto)));
+            let text = format!("`{}` is triggered by emit, but Rate is not 0", o.name);
+            let fix = "write Rate = 0 (the database default is 20)".to_string();
+            msgs.push(error(o.line, text, Some(fix)));
         }
     }
 }
 
-/// Objeto declarado de classe aceita, ou erro se não for declarado.
-fn alvo<'a>(e: &'a Effect, obj: &str, linha: usize, msgs: &mut Vec<Msg>) -> Option<&'a Object> {
+/// Declared object of an accepted class, or an error if it is not declared.
+fn target<'a>(e: &'a Effect, obj: &str, line: usize, msgs: &mut Vec<Msg>) -> Option<&'a Object> {
     let Some(o) = e.objects.iter().find(|o| o.name == obj) else {
-        msgs.push(erro(linha, format!("`{obj}` não declarado"), None));
+        msgs.push(error(line, format!("`{obj}` is not declared"), None));
         return None;
     };
-    // Classe recusada já tem erro próprio; não checa as props dela.
-    ACEITAS.contains(&o.class_name.as_str()).then_some(o)
+    // A rejected class already has its own error; its props are not checked.
+    ACCEPTED.contains(&o.class_name.as_str()).then_some(o)
 }
 
-fn checar_timeline(e: &Effect, msgs: &mut Vec<Msg>) {
+fn check_timeline(e: &Effect, msgs: &mut Vec<Msg>) {
     for ev in &e.timeline {
         if ev.t < 0. {
-            msgs.push(erro(ev.line, "tempo negativo", None));
+            msgs.push(error(ev.line, "negative time", None));
         }
         match &ev.action {
             Action::Emit { obj, n } => {
                 match e.objects.iter().find(|o| o.name == *obj) {
-                    None => msgs.push(erro(ev.line, format!("`{obj}` não declarado"), None)),
+                    None => msgs.push(error(ev.line, format!("`{obj}` is not declared"), None)),
                     Some(o) if o.class_name != "ParticleEmitter" => {
-                        msgs.push(erro(ev.line, "emit só vale para ParticleEmitter", None));
+                        msgs.push(error(ev.line, "emit only applies to ParticleEmitter", None));
                     }
                     Some(_) => {}
                 }
                 if *n < 1 {
-                    msgs.push(erro(ev.line, format!("emit precisa de n >= 1 (veio {n})"), None));
+                    msgs.push(error(ev.line, format!("emit needs n >= 1 (got {n})"), None));
                 }
             }
-            Action::Set { obj, prop, value: valor } => {
-                if let Some(o) = alvo(e, obj, ev.line, msgs) {
-                    checar_prop(e, &o.class_name, prop, valor, ev.line, msgs);
+            Action::Set { obj, prop, value: val } => {
+                if let Some(o) = target(e, obj, ev.line, msgs) {
+                    check_prop(e, &o.class_name, prop, val, ev.line, msgs);
                 }
             }
-            Action::Tween { .. } => checar_tween(e, ev.line, &ev.action, msgs),
+            Action::Tween { .. } => check_tween(e, ev.line, &ev.action, msgs),
         }
     }
 }
 
-fn checar_tween(e: &Effect, linha: usize, acao: &Action, msgs: &mut Vec<Msg>) {
-    let Action::Tween { obj, prop, from: de, to: para, dur, style: estilo, direction: direcao } = acao else {
+fn check_tween(e: &Effect, line: usize, action: &Action, msgs: &mut Vec<Msg>) {
+    let Action::Tween { obj, prop, from, to, dur, style, direction } = action else {
         return;
     };
-    let Some(o) = alvo(e, obj, linha, msgs) else {
+    let Some(o) = target(e, obj, line, msgs) else {
         return;
     };
     let c = o.class_name.as_str();
     let Some(info) = schema::prop(c, prop) else {
-        msgs.push(erro(linha, format!("{c}.{prop} não existe"), None));
+        msgs.push(error(line, format!("{c}.{prop} does not exist"), None));
         return;
     };
     if !info.writable {
-        msgs.push(erro(linha, format!("{c}.{prop} não pode ser escrita por script"), None));
+        msgs.push(error(line, format!("{c}.{prop} cannot be written by script"), None));
         return;
     }
     if !schema::tweenable(&info.ty) {
-        let texto = format!("tween {obj}.{prop} → é {:?}; o TweenService não anima", info.ty);
-        let conserto = format!("mude {prop} na camada (pela vida da partícula) ou anime Brightness");
-        msgs.push(erro(linha, texto, Some(conserto)));
+        let text = format!("tween {obj}.{prop} → type {:?}; TweenService does not animate it", info.ty);
+        let fix = format!("change {prop} in the layer (over the particle's lifetime) or animate Brightness");
+        msgs.push(error(line, text, Some(fix)));
         return;
     }
-    for txt in [de, para] {
-        if let Err(err) = ler_com_paleta(&info.ty, txt, &e.palettes) {
-            msgs.push(erro(linha, format!("tween {obj}.{prop}: {err}"), None));
+    for txt in [from, to] {
+        if let Err(err) = parse_with_palette(&info.ty, txt, &e.palettes) {
+            msgs.push(error(line, format!("tween {obj}.{prop}: {err}"), None));
         }
     }
     if !(*dur > 0.) {
-        msgs.push(erro(linha, format!("tween {obj}.{prop}: duração tem de ser maior que 0"), None));
+        msgs.push(error(line, format!("tween {obj}.{prop}: duration must be greater than 0"), None));
     }
-    // Sem estilo/direção, vale o padrão do TweenInfo.new: Quad, Out
+    // Without style/direction, the TweenInfo.new default applies: Quad, Out
     // (doc TweenInfo, 2026-12-07).
-    if let Some(s) = estilo {
-        if let Some(conserto) = item_fora("EasingStyle", s) {
-            msgs.push(erro(linha, format!("tween {obj}.{prop}: `{s}` não é item de EasingStyle"), Some(conserto)));
+    if let Some(s) = style {
+        if let Some(fix) = bad_item("EasingStyle", s) {
+            msgs.push(error(line, format!("tween {obj}.{prop}: `{s}` is not an item of EasingStyle"), Some(fix)));
         }
     }
-    if let Some(d) = direcao {
-        if let Some(conserto) = item_fora("EasingDirection", d) {
-            let texto = format!("tween {obj}.{prop}: `{d}` não é item de EasingDirection");
-            msgs.push(erro(linha, texto, Some(conserto)));
+    if let Some(d) = direction {
+        if let Some(fix) = bad_item("EasingDirection", d) {
+            let text = format!("tween {obj}.{prop}: `{d}` is not an item of EasingDirection");
+            msgs.push(error(line, text, Some(fix)));
         }
     }
 }
 
-/// Confere Num, as duas pontas de Faixa e o valor (não o envelope) de SeqNum.
-fn checar_limite(c: &str, nome: &str, l: &Limit, v: &Value, linha: usize, msgs: &mut Vec<Msg>) {
-    let valores = match v {
+/// Checks Num, both ends of Range, and the value (not the envelope) of SeqNum.
+fn check_limit(c: &str, name: &str, l: &Limit, v: &Value, line: usize, msgs: &mut Vec<Msg>) {
+    let values = match v {
         Value::Num(n) => vec![*n],
         Value::Range(a, b) => vec![*a, *b],
-        Value::SeqNum(pontos) => pontos.iter().map(|p| p[1]).collect(),
+        Value::SeqNum(points) => points.iter().map(|p| p[1]).collect(),
         _ => return,
     };
-    let fora = |x: f64| l.min.is_some_and(|m| x < m) || l.max.is_some_and(|m| x > m);
-    if let Some(x) = valores.into_iter().find(|x| fora(*x)) {
-        let intervalo = match (l.min, l.max) {
+    let out = |x: f64| l.min.is_some_and(|m| x < m) || l.max.is_some_and(|m| x > m);
+    if let Some(x) = values.into_iter().find(|x| out(*x)) {
+        let range = match (l.min, l.max) {
             (Some(a), Some(b)) => format!("[{a}, {b}]"),
             (Some(a), None) => format!("[{a}, ∞)"),
             (None, Some(b)) => format!("(-∞, {b}]"),
             (None, None) => "(-∞, ∞)".into(),
         };
-        let texto = format!("{c}.{nome} = {x} fora de {intervalo}");
-        msgs.push(erro(linha, texto, Some(format!("fonte: {}", l.source))));
+        let text = format!("{c}.{name} = {x} out of {range}");
+        msgs.push(error(line, text, Some(format!("source: {}", l.source))));
     }
 }
 
-/// Avisos da doc (2026-12-07) sobre valores que são válidos mas não funcionam direito.
-fn avisos(c: &str, lidos: &[(&RawProp, Value)], msgs: &mut Vec<Msg>) {
+/// Warnings from the doc (2026-12-07) about values that are valid but do not work well.
+fn warnings(c: &str, read: &[(&RawProp, Value)], msgs: &mut Vec<Msg>) {
     if c == "Beam" {
-        return aviso_segmentos(lidos, msgs);
+        return segments_warning(read, msgs);
     }
     if c != "ParticleEmitter" {
         return;
     }
-    let lido = |nome: &str| lidos.iter().find(|(p, _)| p.name == nome);
-    if let Some((p, Value::Num(n))) = lido("Rate") {
+    let get = |name: &str| read.iter().find(|(p, _)| p.name == name);
+    if let Some((p, Value::Num(n))) = get("Rate") {
         if *n > 100. {
-            msgs.push(aviso(p.line, "Rate acima de 100/s: no celular o limite é 100/s"));
+            msgs.push(warning(p.line, "Rate above 100/s: on mobile the limit is 100/s"));
         }
     }
-    if let Some((p, Value::Range(_, max))) = lido("Lifetime") {
+    if let Some((p, Value::Range(_, max))) = get("Lifetime") {
         if *max == 0. {
-            msgs.push(aviso(p.line, "Lifetime 0 não emite nada"));
+            msgs.push(warning(p.line, "Lifetime 0 emits nothing"));
         }
     }
-    if let (Some((_, Value::Enum(modo))), Some((f, _))) = (lido("FlipbookMode"), lido("FlipbookFramerate")) {
-        if modo == "OneShot" {
-            let texto = "FlipbookFramerate é ignorada em OneShot; a velocidade vem do Lifetime";
-            msgs.push(aviso(f.line, texto));
+    if let (Some((_, Value::Enum(mode))), Some((f, _))) = (get("FlipbookMode"), get("FlipbookFramerate")) {
+        if mode == "OneShot" {
+            let text = "FlipbookFramerate is ignored in OneShot; the speed comes from Lifetime";
+            msgs.push(warning(f.line, text));
         }
     }
 }
 
-/// Beam precisa de n-1 segmentos, com n = pontos de Color ou Transparency (doc Beam, 2026-12-07).
-fn aviso_segmentos(lidos: &[(&RawProp, Value)], msgs: &mut Vec<Msg>) {
-    let lido = |nome: &str| lidos.iter().find(|(p, _)| p.name == nome);
-    let Some((p, Value::Num(seg))) = lido("Segments") else {
+/// Beam needs n-1 segments, with n = points of Color or Transparency (doc Beam, 2026-12-07).
+fn segments_warning(read: &[(&RawProp, Value)], msgs: &mut Vec<Msg>) {
+    let get = |name: &str| read.iter().find(|(p, _)| p.name == name);
+    let Some((p, Value::Num(seg))) = get("Segments") else {
         return;
     };
-    let pontos = |nome: &str| match lido(nome) {
+    let points = |name: &str| match get(name) {
         Some((_, Value::SeqColor(pt))) => pt.len(),
         Some((_, Value::SeqNum(pt))) => pt.len(),
         _ => 0,
     };
-    let n = pontos("Color").max(pontos("Transparency"));
+    let n = points("Color").max(points("Transparency"));
     if n >= 2 && *seg < (n - 1) as f64 {
-        let texto = format!(
-            "Beam.Segments = {seg} < {} (pontos de Color/Transparency - 1); doc Beam: precisa de n-1 segmentos",
+        let text = format!(
+            "Beam.Segments = {seg} < {} (Color/Transparency points - 1); doc Beam: needs n-1 segments",
             n - 1
         );
-        msgs.push(aviso(p.line, &texto));
+        msgs.push(warning(p.line, &text));
     }
 }
 
-/// Avisos do estilo do efeito (PLANO §5, Camada 3): anime pede troca seca de quadro,
-/// realistic pede quadros misturados, cartoon pede Size que cresce e volta, pixel pede
-/// passos inteiros (creation/styles/*.md). Nunca viram erro.
-fn avisos_estilo(e: &Effect, o: &Object, lidos: &[(&RawProp, Value)], msgs: &mut Vec<Msg>) {
-    let lido = |nome: &str| lidos.iter().find(|(p, _)| p.name == nome);
-    match e.style.as_ref().map(|(nome, _)| nome.as_str()) {
+/// Style warnings for the effect (check layer 3): anime wants hard frame cuts, realistic wants
+/// blended frames, cartoon wants Size that grows past and comes back, pixel wants whole steps
+/// (creation/styles/*.md). They never become errors.
+fn style_warnings(e: &Effect, o: &Object, read: &[(&RawProp, Value)], msgs: &mut Vec<Msg>) {
+    let get = |name: &str| read.iter().find(|(p, _)| p.name == name);
+    match e.style.as_ref().map(|(name, _)| name.as_str()) {
         Some("anime") if o.class_name == "ParticleEmitter" => {
-            if let Some((p, Value::Bool(true))) = lido("FlipbookBlendFrames") {
-                let texto = "estilo anime: FlipbookBlendFrames = true mistura os quadros (anime pede troca seca)";
-                msgs.push(aviso(p.line, texto));
+            if let Some((p, Value::Bool(true))) = get("FlipbookBlendFrames") {
+                let text = "style anime: FlipbookBlendFrames = true blends the frames (anime wants hard cuts)";
+                msgs.push(warning(p.line, text));
             }
         }
         Some("realistic") if o.class_name == "ParticleEmitter" => {
-            let com_flipbook = matches!(lido("FlipbookLayout"), Some((_, Value::Enum(l))) if l != "None");
-            let mistura = matches!(lido("FlipbookBlendFrames"), Some((_, Value::Bool(true))));
-            if com_flipbook && !mistura {
-                let texto = "estilo realistic: flipbook sem FlipbookBlendFrames = true (realistic pede quadros misturados)";
-                msgs.push(aviso(o.line, texto));
+            let with_flipbook = matches!(get("FlipbookLayout"), Some((_, Value::Enum(l))) if l != "None");
+            let blend = matches!(get("FlipbookBlendFrames"), Some((_, Value::Bool(true))));
+            if with_flipbook && !blend {
+                let text = "style realistic: flipbook without FlipbookBlendFrames = true (realistic wants blended frames)";
+                msgs.push(warning(o.line, text));
             }
         }
         Some("cartoon") if o.role.as_deref() == Some("core") => {
-            if let Some((p, Value::SeqNum(pts))) = lido("Size") {
-                if sem_overshoot(pts) {
-                    let texto = "estilo cartoon: Size do core sem passar do tamanho final (cartoon pede crescer além e voltar)";
-                    msgs.push(aviso(p.line, texto));
+            if let Some((p, Value::SeqNum(pts))) = get("Size") {
+                if no_overshoot(pts) {
+                    let text = "style cartoon: core Size does not go past its final size (cartoon wants it to grow past and come back)";
+                    msgs.push(warning(p.line, text));
                 }
             }
         }
         Some("pixel") if o.class_name == "ParticleEmitter" => {
-            if let Some((p, Value::Bool(true))) = lido("FlipbookBlendFrames") {
-                let texto = "estilo pixel: FlipbookBlendFrames = true mistura os quadros (pixel pede passos inteiros)";
-                msgs.push(aviso(p.line, texto));
+            if let Some((p, Value::Bool(true))) = get("FlipbookBlendFrames") {
+                let text = "style pixel: FlipbookBlendFrames = true blends the frames (pixel wants whole steps)";
+                msgs.push(warning(p.line, text));
             }
         }
         _ => {}
     }
 }
 
-/// Sequência de Size sem ponto intermediário maior que o último, e não constante.
-fn sem_overshoot(pts: &[[f64; 3]]) -> bool {
-    let Some(ultimo) = pts.last() else { return false };
-    let constante = pts.iter().all(|p| p[1] == ultimo[1]);
-    let passa = pts.len() > 2 && pts[1..pts.len() - 1].iter().any(|p| p[1] > ultimo[1]);
-    !constante && !passa
+/// Size sequence with no middle point above the last one, and not constant.
+fn no_overshoot(pts: &[[f64; 3]]) -> bool {
+    let Some(last) = pts.last() else { return false };
+    let constant = pts.iter().all(|p| p[1] == last[1]);
+    let overshoots = pts.len() > 2 && pts[1..pts.len() - 1].iter().any(|p| p[1] > last[1]);
+    !constant && !overshoots
 }
 
-/// Candidato de menor distância de edição (o primeiro, em caso de empate).
-fn mais_parecida<'a>(alvo: &str, cands: impl Iterator<Item = &'a str>) -> Option<(&'a str, usize)> {
-    cands.map(|c| (c, distancia(alvo, c))).min_by_key(|(_, d)| *d)
+/// Candidate with the smallest edit distance (the first one, on a tie).
+fn closest<'a>(name: &str, cands: impl Iterator<Item = &'a str>) -> Option<(&'a str, usize)> {
+    cands.map(|c| (c, distance(name, c))).min_by_key(|(_, d)| *d)
 }
 
-/// Distância de Levenshtein, com uma linha só da tabela.
-fn distancia(a: &str, b: &str) -> usize {
+/// Levenshtein distance, with a single row of the table.
+fn distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
-    let mut linha: Vec<usize> = (0..=b.len()).collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, ca) in a.chars().enumerate() {
-        let mut ant = linha[0];
-        linha[0] = i + 1;
+        let mut prev = row[0];
+        row[0] = i + 1;
         for (j, cb) in b.iter().enumerate() {
-            let antes_da_troca = linha[j + 1];
-            linha[j + 1] = if ca == *cb {
-                ant
+            let before_swap = row[j + 1];
+            row[j + 1] = if ca == *cb {
+                prev
             } else {
-                1 + ant.min(linha[j]).min(antes_da_troca)
+                1 + prev.min(row[j]).min(before_swap)
             };
-            ant = antes_da_troca;
+            prev = before_swap;
         }
     }
-    linha[b.len()]
+    row[b.len()]
 }
 
-pub fn format(arquivo: &str, msgs: &[Msg]) -> String {
+pub fn format(file: &str, msgs: &[Msg]) -> String {
     let mut s = String::new();
     for m in msgs {
-        let rotulo = match m.level {
-            Level::Error => "ERRO ",
-            Level::Warning => "AVISO",
+        let label = match m.level {
+            Level::Error => "ERROR",
+            Level::Warning => "WARN ",
         };
-        s.push_str(&format!("{rotulo} {arquivo}:{}  {}\n", m.linha, m.texto));
-        if let Some(c) = &m.conserto {
-            s.push_str(&format!("      Conserto: {c}\n"));
+        s.push_str(&format!("{label} {file}:{}  {}\n", m.line, m.text));
+        if let Some(c) = &m.fix {
+            s.push_str(&format!("      Fix: {c}\n"));
         }
     }
     s
 }
 
 #[cfg(test)]
-mod testes {
+mod tests {
     use super::*;
 
     const SLASH: &str = include_str!("../examples/slash_m0.glint");
-    const ERROS: &str = include_str!("../examples/errors_m0.glint");
-    const CAB: &str = "effect x\nAttachment a on root\n";
+    const ERRORS: &str = include_str!("../examples/errors_m0.glint");
+    const HEAD: &str = "effect x\nAttachment a on root\n";
 
-    /// Props numa única linha (linha 3) de um ParticleEmitter `c` no Attachment `a`.
-    fn com_props(props: &str) -> Vec<Msg> {
-        check(&format!("{CAB}layer c: ParticleEmitter in a {{ {props} }}"))
+    /// Props on one line (line 3) of a ParticleEmitter `c` on Attachment `a`.
+    fn with_props(props: &str) -> Vec<Msg> {
+        check(&format!("{HEAD}layer c: ParticleEmitter in a {{ {props} }}"))
     }
 
-    fn tem(msgs: &[Msg], level: Level, linha: usize, texto: &str) -> bool {
+    fn has(msgs: &[Msg], level: Level, line: usize, text: &str) -> bool {
         msgs.iter()
-            .any(|m| m.level == level && m.linha == linha && m.texto.contains(texto))
+            .any(|m| m.level == level && m.line == line && m.text.contains(text))
     }
 
-    fn conserto_em(msgs: &[Msg], linha: usize, texto: &str) -> Option<String> {
+    fn fix_in(msgs: &[Msg], line: usize, text: &str) -> Option<String> {
         msgs.iter()
-            .find(|m| m.linha == linha && m.texto.contains(texto))
-            .and_then(|m| m.conserto.clone())
+            .find(|m| m.line == line && m.text.contains(text))
+            .and_then(|m| m.fix.clone())
     }
 
     #[test]
-    fn slash_m0_sem_nada() {
+    fn slash_m0_is_clean() {
         assert!(check(SLASH).is_empty(), "{:?}", check(SLASH));
     }
 
     #[test]
-    fn erros_m0_aponta_cada_tipo() {
-        let m = check(ERROS);
-        assert!(tem(&m, Level::Error, 5, "âncora `palm` não existe"));
-        assert!(conserto_em(&m, 8, "não existe").unwrap().contains("SpreadAngle"));
-        assert!(tem(&m, Level::Error, 9, "está obsoleta"));
-        assert!(conserto_em(&m, 9, "obsoleta").unwrap().contains("SpreadAngle"));
-        assert!(conserto_em(&m, 10, "não é item").unwrap().contains("Grid4x4"));
-        assert!(tem(&m, Level::Error, 11, "LightInfluence = 2 fora de"));
-        assert!(tem(&m, Level::Error, 12, "first time"));
-        assert!(tem(&m, Level::Error, 13, "Rate = 500 fora de"));
-        assert!(tem(&m, Level::Error, 14, "minimum greater than maximum"));
-        assert!(tem(&m, Level::Error, 16, "`nothing`"));
-        assert!(tem(&m, Level::Error, 17, "fora do escopo"));
+    fn errors_m0_points_at_each_kind() {
+        let m = check(ERRORS);
+        assert!(has(&m, Level::Error, 5, "anchor `palm` does not exist"));
+        assert!(fix_in(&m, 8, "does not exist").unwrap().contains("SpreadAngle"));
+        assert!(has(&m, Level::Error, 9, "is deprecated"));
+        assert!(fix_in(&m, 9, "deprecated").unwrap().contains("SpreadAngle"));
+        assert!(fix_in(&m, 10, "is not an item").unwrap().contains("Grid4x4"));
+        assert!(has(&m, Level::Error, 11, "LightInfluence = 2 out of"));
+        assert!(has(&m, Level::Error, 12, "first time"));
+        assert!(has(&m, Level::Error, 13, "Rate = 500 out of"));
+        assert!(has(&m, Level::Error, 14, "minimum greater than maximum"));
+        assert!(has(&m, Level::Error, 16, "`nothing`"));
+        assert!(has(&m, Level::Error, 17, "outside Glint's scope"));
     }
 
     #[test]
-    fn erro_de_sintaxe_para_ali() {
+    fn syntax_error_stops_there() {
         let m = check("Attachment a on root");
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].level, Level::Error);
-        assert!(m[0].texto.contains("missing `effect <name>`"));
+        assert!(m[0].text.contains("missing `effect <name>`"));
     }
 
     #[test]
-    fn classe_fora_do_escopo() {
+    fn class_outside_scope() {
         let m = check("effect x\nFire f in a");
-        assert!(tem(&m, Level::Error, 2, "fora do escopo do Glint"));
+        assert!(has(&m, Level::Error, 2, "outside Glint's scope"));
     }
 
     #[test]
-    fn classe_inexistente_sugere_aceita() {
-        let m = check("effect x\nParticula p in a");
-        assert!(tem(&m, Level::Error, 2, "classe Particula não existe no Roblox"));
-        assert_eq!(conserto_em(&m, 2, "não existe").as_deref(), Some("quis dizer `ParticleEmitter`?"));
+    fn unknown_class_suggests_accepted() {
+        let m = check("effect x\nParticel p in a");
+        assert!(has(&m, Level::Error, 2, "class Particel does not exist in Roblox"));
+        assert_eq!(fix_in(&m, 2, "does not exist").as_deref(), Some("did you mean `ParticleEmitter`?"));
         let m = check("effect x\nPointlite f in a");
-        assert_eq!(conserto_em(&m, 2, "não existe").as_deref(), Some("quis dizer `PointLight`?"));
+        assert_eq!(fix_in(&m, 2, "does not exist").as_deref(), Some("did you mean `PointLight`?"));
     }
 
     #[test]
-    fn classe_ruim_nao_checa_props() {
-        let m = check("effect x\nParticula p in a { Naoexiste = 1 }");
+    fn rejected_class_skips_props() {
+        let m = check("effect x\nParticel p in a { NotThere = 1 }");
         assert_eq!(m.len(), 1);
     }
 
     #[test]
-    fn ancora_inexistente_lista_as_certas() {
+    fn unknown_anchor_lists_the_right_ones() {
         let m = check("effect x\nAttachment a on palm");
-        assert!(tem(&m, Level::Error, 2, "âncora `palm` não existe"));
-        assert!(conserto_em(&m, 2, "âncora").unwrap().contains("root"));
+        assert!(has(&m, Level::Error, 2, "anchor `palm` does not exist"));
+        assert!(fix_in(&m, 2, "anchor").unwrap().contains("root"));
     }
 
     #[test]
-    fn posicao_invalida() {
+    fn invalid_position() {
         let m = check("effect x\nAttachment a on root at (1, 2)");
-        assert!(tem(&m, Level::Error, 2, "posição de a"));
+        assert!(has(&m, Level::Error, 2, "position of a"));
     }
 
     #[test]
-    fn rotacao_invalida() {
+    fn invalid_rotation() {
         let m = check("effect x
 Attachment a on root at (1, 2, 3) rot (0, 90)");
-        assert!(tem(&m, Level::Error, 2, "rotação de a"));
+        assert!(has(&m, Level::Error, 2, "rotation of a"));
         let m = check("effect x
 Attachment a on root at (1, 2, 3) rot (0, 0, 90)");
-        assert!(!m.iter().any(|x| x.texto.contains("rotação")));
+        assert!(!m.iter().any(|x| x.text.contains("rotation")));
     }
 
     #[test]
-    fn rot_so_em_attachment_e_part() {
+    fn rot_only_on_attachment_and_part() {
         let m = check("effect x
 Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
-        assert!(tem(&m, Level::Error, 2, "Highlight não usa `rot (rx, ry, rz)`"));
+        assert!(has(&m, Level::Error, 2, "Highlight does not use `rot (rx, ry, rz)`"));
     }
 
     #[test]
-    fn pai_que_nao_e_attachment() {
-        let m = check("effect x\nAttachment a on root\nlayer c: ParticleEmitter in nada");
-        assert!(tem(&m, Level::Error, 3, "`nada`"));
+    fn parent_that_is_not_attachment() {
+        let m = check("effect x\nAttachment a on root\nlayer c: ParticleEmitter in none");
+        assert!(has(&m, Level::Error, 3, "`none`"));
     }
 
     #[test]
-    fn variant_in_confere_o_attachment() {
-        let m = check(&format!("{CAB}layer c: ParticleEmitter in a\nlayer d: variant c in nada"));
-        assert!(tem(&m, Level::Error, 4, "pai de ParticleEmitter tem de ser Attachment ou Part declarado: `nada`"));
+    fn variant_in_checks_the_attachment() {
+        let m = check(&format!("{HEAD}layer c: ParticleEmitter in a\nlayer d: variant c in none"));
+        assert!(has(&m, Level::Error, 4, "parent of ParticleEmitter must be a declared Attachment or Part: `none`"));
     }
 
     #[test]
-    fn variant_in_attachment_existente_passa() {
-        let m = check(&format!("{CAB}layer c: ParticleEmitter in a\nlayer d: variant c in a"));
-        assert!(!m.iter().any(|x| x.linha == 4), "{m:?}");
+    fn variant_in_existing_attachment_passes() {
+        let m = check(&format!("{HEAD}layer c: ParticleEmitter in a\nlayer d: variant c in a"));
+        assert!(!m.iter().any(|x| x.line == 4), "{m:?}");
     }
 
     #[test]
-    fn pai_que_e_layer_nao_serve() {
-        let m = check(&format!("{CAB}layer c: ParticleEmitter in a\nlayer d: ParticleEmitter in c"));
-        assert!(tem(&m, Level::Error, 4, "`c`"));
+    fn parent_that_is_a_layer_does_not_work() {
+        let m = check(&format!("{HEAD}layer c: ParticleEmitter in a\nlayer d: ParticleEmitter in c"));
+        assert!(has(&m, Level::Error, 4, "`c`"));
     }
 
     #[test]
-    fn prop_inexistente_sugere_perto() {
-        let m = com_props("SpreadAngel = (15, 120)");
-        assert!(tem(&m, Level::Error, 3, "ParticleEmitter.SpreadAngel não existe"));
-        assert!(conserto_em(&m, 3, "não existe").unwrap().contains("SpreadAngle"));
+    fn unknown_prop_suggests_close() {
+        let m = with_props("SpreadAngel = (15, 120)");
+        assert!(has(&m, Level::Error, 3, "ParticleEmitter.SpreadAngel does not exist"));
+        assert!(fix_in(&m, 3, "does not exist").unwrap().contains("SpreadAngle"));
     }
 
     #[test]
-    fn prop_inexistente_longe_sem_sugestao() {
-        let m = com_props("Zzzzzzzz = 1");
-        assert!(tem(&m, Level::Error, 3, "não existe"));
-        assert_eq!(conserto_em(&m, 3, "não existe"), None);
+    fn unknown_prop_far_has_no_suggestion() {
+        let m = with_props("Zzzzzzzz = 1");
+        assert!(has(&m, Level::Error, 3, "does not exist"));
+        assert_eq!(fix_in(&m, 3, "does not exist"), None);
     }
 
     #[test]
-    fn prop_obsoleta_com_substituto() {
-        let m = com_props("VelocitySpread = 30");
-        assert!(tem(&m, Level::Error, 3, "está obsoleta"));
-        assert!(conserto_em(&m, 3, "obsoleta").unwrap().contains("SpreadAngle"));
+    fn deprecated_prop_with_replacement() {
+        let m = with_props("VelocitySpread = 30");
+        assert!(has(&m, Level::Error, 3, "is deprecated"));
+        assert!(fix_in(&m, 3, "deprecated").unwrap().contains("SpreadAngle"));
     }
 
     #[test]
-    fn prop_nao_escrevivel() {
+    fn prop_not_writable() {
         let m = check("effect x\nAttachment a on root { WorldRotation = (0,0,0) }");
-        assert!(tem(&m, Level::Error, 2, "não pode ser escrita por script"));
+        assert!(has(&m, Level::Error, 2, "cannot be written by script"));
     }
 
     #[test]
-    fn prop_repetida() {
-        let m = com_props("Rate = 1, Rate = 2");
-        assert!(tem(&m, Level::Error, 3, "Rate repetida"));
+    fn prop_repeated() {
+        let m = with_props("Rate = 1, Rate = 2");
+        assert!(has(&m, Level::Error, 3, "Rate repeated"));
     }
 
     #[test]
-    fn valor_invalido() {
-        let m = com_props("Size = [0.1:6, 1:8]");
-        assert!(tem(&m, Level::Error, 3, "first time"));
+    fn invalid_value() {
+        let m = with_props("Size = [0.1:6, 1:8]");
+        assert!(has(&m, Level::Error, 3, "first time"));
     }
 
     #[test]
-    fn item_de_enum_invalido() {
-        let m = com_props("FlipbookLayout = Grid5x5");
-        assert!(tem(&m, Level::Error, 3, "`Grid5x5` não é item de ParticleFlipbookLayout"));
-        assert!(conserto_em(&m, 3, "não é item").unwrap().contains("Grid4x4"));
+    fn invalid_enum_item() {
+        let m = with_props("FlipbookLayout = Grid5x5");
+        assert!(has(&m, Level::Error, 3, "`Grid5x5` is not an item of ParticleFlipbookLayout"));
+        assert!(fix_in(&m, 3, "is not an item").unwrap().contains("Grid4x4"));
     }
 
     #[test]
-    fn limite_de_numero() {
-        let m = com_props("LightInfluence = 2");
-        assert!(tem(&m, Level::Error, 3, "LightInfluence = 2 fora de [0, 1]"));
-        assert!(conserto_em(&m, 3, "fora de").unwrap().starts_with("fonte: "));
+    fn number_limit() {
+        let m = with_props("LightInfluence = 2");
+        assert!(has(&m, Level::Error, 3, "LightInfluence = 2 out of [0, 1]"));
+        assert!(fix_in(&m, 3, "out of").unwrap().starts_with("source: "));
     }
 
     #[test]
-    fn limite_de_faixa_so_com_max() {
-        let m = com_props("Lifetime = 1..25");
-        assert!(tem(&m, Level::Error, 3, "Lifetime = 25 fora de (-∞, 20]"));
+    fn range_limit_with_max_only() {
+        let m = with_props("Lifetime = 1..25");
+        assert!(has(&m, Level::Error, 3, "Lifetime = 25 out of (-∞, 20]"));
     }
 
     #[test]
-    fn limite_de_sequencia_olha_valor_nao_envelope() {
-        assert!(com_props("Transparency = [0:0~5, 1:0.5]").is_empty());
-        let m = com_props("Transparency = [0:0, 1:2]");
-        assert!(tem(&m, Level::Error, 3, "Transparency = 2 fora de [0, 1]"));
+    fn sequence_limit_checks_value_not_envelope() {
+        assert!(with_props("Transparency = [0:0~5, 1:0.5]").is_empty());
+        let m = with_props("Transparency = [0:0, 1:2]");
+        assert!(has(&m, Level::Error, 3, "Transparency = 2 out of [0, 1]"));
     }
 
     #[test]
-    fn aviso_rate_acima_de_100() {
-        let m = com_props("Rate = 500");
-        assert!(tem(&m, Level::Error, 3, "Rate = 500 fora de"));
-        assert!(tem(&m, Level::Warning, 3, "Rate acima de 100/s"));
-        assert!(com_props("Rate = 100").is_empty());
+    fn warning_rate_above_100() {
+        let m = with_props("Rate = 500");
+        assert!(has(&m, Level::Error, 3, "Rate = 500 out of"));
+        assert!(has(&m, Level::Warning, 3, "Rate above 100/s"));
+        assert!(with_props("Rate = 100").is_empty());
     }
 
     #[test]
-    fn aviso_lifetime_zero() {
-        let m = com_props("Lifetime = 0");
-        assert!(tem(&m, Level::Warning, 3, "Lifetime 0 não emite nada"));
+    fn warning_lifetime_zero() {
+        let m = with_props("Lifetime = 0");
+        assert!(has(&m, Level::Warning, 3, "Lifetime 0 emits nothing"));
     }
 
     #[test]
-    fn aviso_framerate_em_oneshot() {
-        let m = com_props("FlipbookMode = OneShot, FlipbookFramerate = 20");
-        assert!(tem(&m, Level::Warning, 3, "FlipbookFramerate é ignorada em OneShot"));
-        assert!(com_props("FlipbookFramerate = 20").is_empty());
+    fn warning_framerate_in_oneshot() {
+        let m = with_props("FlipbookMode = OneShot, FlipbookFramerate = 20");
+        assert!(has(&m, Level::Warning, 3, "FlipbookFramerate is ignored in OneShot"));
+        assert!(with_props("FlipbookFramerate = 20").is_empty());
     }
 
-    /// Efeito com `style estilo` numa linha 2, âncora na 3 e um ParticleEmitter `c` na 4 com `props`.
-    fn com_estilo(estilo: &str, props: &str) -> Vec<Msg> {
-        // `check_with(.., true)`: o teste não depende de `.glint/config` no diretório de trabalho.
-        check_with(&format!("effect x\n  style {estilo}\nAttachment a on root\nlayer c: ParticleEmitter in a {{ {props} }}"), true)
+    /// Effect with `style {style}` on line 2, an anchor on line 3 and a ParticleEmitter `c` on line 4 with `props`.
+    fn with_style(style: &str, props: &str) -> Vec<Msg> {
+        // `check_with(.., true)`: the test does not depend on `.glint/config` in the working directory.
+        check_with(&format!("effect x\n  style {style}\nAttachment a on root\nlayer c: ParticleEmitter in a {{ {props} }}"), true)
     }
 
     #[test]
-    fn aviso_estilo_anime_com_blend_na_linha_da_prop() {
-        let m = com_estilo("anime", "FlipbookBlendFrames = true");
+    fn style_anime_blend_on_prop_line() {
+        let m = with_style("anime", "FlipbookBlendFrames = true");
         assert_eq!(m.len(), 1, "{m:?}");
-        assert!(tem(&m, Level::Warning, 4, "estilo anime: FlipbookBlendFrames = true mistura os quadros"));
-        assert!(com_estilo("anime", "FlipbookBlendFrames = false").is_empty());
+        assert!(has(&m, Level::Warning, 4, "style anime: FlipbookBlendFrames = true blends the frames"));
+        assert!(with_style("anime", "FlipbookBlendFrames = false").is_empty());
     }
 
     #[test]
-    fn aviso_estilo_realistic_flipbook_sem_blend_na_linha_do_objeto() {
-        let m = com_estilo("realistic", "FlipbookLayout = Grid4x4");
+    fn style_realistic_flipbook_without_blend_on_object_line() {
+        let m = with_style("realistic", "FlipbookLayout = Grid4x4");
         assert_eq!(m.len(), 1, "{m:?}");
-        assert!(tem(&m, Level::Warning, 4, "estilo realistic: flipbook sem FlipbookBlendFrames = true"));
-        assert!(com_estilo("realistic", "FlipbookLayout = Grid4x4, FlipbookBlendFrames = true").is_empty());
-        assert!(com_estilo("realistic", "FlipbookLayout = None").is_empty());
-        assert!(com_estilo("realistic", "Rate = 5").is_empty());
+        assert!(has(&m, Level::Warning, 4, "style realistic: flipbook without FlipbookBlendFrames = true"));
+        assert!(with_style("realistic", "FlipbookLayout = Grid4x4, FlipbookBlendFrames = true").is_empty());
+        assert!(with_style("realistic", "FlipbookLayout = None").is_empty());
+        assert!(with_style("realistic", "Rate = 5").is_empty());
     }
 
     #[test]
-    fn estilo_so_avisa_no_proprio_estilo() {
-        assert!(com_props("FlipbookBlendFrames = true").is_empty());
-        assert!(com_estilo("free", "FlipbookBlendFrames = true").is_empty());
-        assert!(com_estilo("free", "FlipbookLayout = Grid4x4").is_empty());
+    fn style_warns_only_for_its_style() {
+        assert!(with_props("FlipbookBlendFrames = true").is_empty());
+        assert!(with_style("free", "FlipbookBlendFrames = true").is_empty());
+        assert!(with_style("free", "FlipbookLayout = Grid4x4").is_empty());
     }
 
     #[test]
-    fn formatar_texto() {
-        let msgs = vec![erro(8, "x", Some("y".into())), aviso(9, "z")];
+    fn format_text() {
+        let msgs = vec![error(8, "x", Some("y".into())), warning(9, "z")];
         assert_eq!(
             format("a.glint", &msgs),
-            "ERRO  a.glint:8  x\n      Conserto: y\nAVISO a.glint:9  z\n"
+            "ERROR a.glint:8  x\n      Fix: y\nWARN  a.glint:9  z\n"
         );
     }
 
     #[test]
     fn levenshtein() {
-        assert_eq!(distancia("Particula", "ParticleEmitter"), 9);
-        assert_eq!(distancia("", "abc"), 3);
-        assert_eq!(distancia("kitten", "sitting"), 3);
+        assert_eq!(distance("Particle", "ParticleEmitter"), 7);
+        assert_eq!(distance("", "abc"), 3);
+        assert_eq!(distance("kitten", "sitting"), 3);
     }
 
-    const ERROS_M1: &str = include_str!("../examples/errors_m1.glint");
+    const ERRORS_M1: &str = include_str!("../examples/errors_m1.glint");
     const SLASH_M1: &str = include_str!("../examples/slash.glint");
 
-    /// Troca a linha `n` (1-based) por uma vazia, para as outras manterem o número.
-    fn sem_linha(fonte: &str, n: usize) -> String {
-        fonte
+    /// Replaces line `n` (1-based) with an empty one, so the other lines keep their number.
+    fn without_line(source: &str, n: usize) -> String {
+        source
             .lines()
             .enumerate()
             .map(|(i, l)| if i + 1 == n { "" } else { l })
@@ -940,290 +940,290 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
             .join("\n")
     }
 
-    /// Fonte com um efeito, uma âncora `a` e o corpo dado.
-    fn com_corpo(corpo: &str) -> String {
-        format!("effect x\nAttachment a on root\n{corpo}")
+    /// Source with an effect, an anchor `a` and the given body.
+    fn with_body(body: &str) -> String {
+        format!("effect x\nAttachment a on root\n{body}")
     }
 
     #[test]
-    fn slash_m1_sem_nada() {
+    fn slash_m1_is_clean() {
         assert!(check(SLASH_M1).is_empty(), "{:?}", check(SLASH_M1));
     }
 
     #[test]
-    fn erros_m1_sintaxe_para_na_linha_15() {
-        let m = check(ERROS_M1);
+    fn errors_m1_syntax_stops_at_line_15() {
+        let m = check(ERRORS_M1);
         assert_eq!(m.len(), 1, "{m:?}");
-        assert_eq!(m[0].linha, 15);
+        assert_eq!(m[0].line, 15);
         assert_eq!(m[0].level, Level::Error);
     }
 
     #[test]
-    fn erros_m1_aponta_cada_tipo() {
-        let m = check(&sem_linha(ERROS_M1, 15));
-        assert!(tem(&m, Level::Error, 3, "estilo `gothic` não existe"));
-        assert!(conserto_em(&m, 3, "estilo").unwrap().contains("anime, realistic, cartoon, pixel ou free"));
-        assert!(tem(&m, Level::Error, 12, "cor `blue.5` não existe (paleta blue tem 2 cores)"));
-        assert!(tem(&m, Level::Error, 14, "textura `nothing` não declarada"));
-        assert!(tem(&m, Level::Error, 14, "`smoke` é disparada por emit, mas Rate não é 0"));
-        assert!(conserto_em(&m, 14, "disparada").unwrap().contains("Rate = 0"));
-        assert!(tem(&m, Level::Error, 16, "pai de PointLight"));
-        assert!(tem(&m, Level::Error, 20, "emit só vale para ParticleEmitter"));
-        assert!(tem(&m, Level::Error, 21, "tween core.Transparency → é NumberSequence; o TweenService não anima"));
-        assert!(conserto_em(&m, 21, "não anima").unwrap().contains("anime Brightness"));
-        assert!(tem(&m, Level::Error, 22, "`Wobbly` não é item de EasingStyle"));
-        assert!(tem(&m, Level::Error, 23, "tempo negativo"));
-        assert!(tem(&m, Level::Error, 23, "emit precisa de n >= 1"));
+    fn errors_m1_points_at_each_kind() {
+        let m = check(&without_line(ERRORS_M1, 15));
+        assert!(has(&m, Level::Error, 3, "style `gothic` does not exist"));
+        assert!(fix_in(&m, 3, "style").unwrap().contains("anime, realistic, cartoon, pixel or free"));
+        assert!(has(&m, Level::Error, 12, "color `blue.5` does not exist (palette blue has 2 colors)"));
+        assert!(has(&m, Level::Error, 14, "texture `nothing` is not declared"));
+        assert!(has(&m, Level::Error, 14, "`smoke` is triggered by emit, but Rate is not 0"));
+        assert!(fix_in(&m, 14, "triggered").unwrap().contains("Rate = 0"));
+        assert!(has(&m, Level::Error, 16, "parent of PointLight"));
+        assert!(has(&m, Level::Error, 20, "emit only applies to ParticleEmitter"));
+        assert!(has(&m, Level::Error, 21, "tween core.Transparency → type NumberSequence; TweenService does not animate it"));
+        assert!(fix_in(&m, 21, "does not animate").unwrap().contains("animate Brightness"));
+        assert!(has(&m, Level::Error, 22, "`Wobbly` is not an item of EasingStyle"));
+        assert!(has(&m, Level::Error, 23, "negative time"));
+        assert!(has(&m, Level::Error, 23, "emit needs n >= 1"));
     }
 
     #[test]
-    fn estilos_aceitos() {
-        for estilo in ["anime", "realistic", "cartoon", "pixel", "free"] {
-            assert!(check(&format!("effect x\n  style {estilo}")).is_empty(), "{estilo}");
+    fn styles_accepted() {
+        for style in ["anime", "realistic", "cartoon", "pixel", "free"] {
+            assert!(check(&format!("effect x\n  style {style}")).is_empty(), "{style}");
         }
         let m = check("effect x\n  style gotico");
-        assert!(tem(&m, Level::Error, 2, "estilo `gotico` não existe"));
+        assert!(has(&m, Level::Error, 2, "style `gotico` does not exist"));
     }
 
-    /// Efeito com `style estilo` na linha 2, âncora na 3 e um ParticleEmitter `core` na 4 com `props`.
-    fn com_core(estilo: &str, props: &str) -> Vec<Msg> {
-        check(&format!("effect x\n  style {estilo}\nAttachment a on root\nlayer core: ParticleEmitter in a {{ {props} }}"))
+    /// Effect with `style` on line 2, an anchor on line 3 and a ParticleEmitter `core` on line 4 with `props`.
+    fn with_core(style: &str, props: &str) -> Vec<Msg> {
+        check(&format!("effect x\n  style {style}\nAttachment a on root\nlayer core: ParticleEmitter in a {{ {props} }}"))
     }
 
     #[test]
-    fn aviso_estilo_cartoon_size_sem_overshoot_na_linha_da_prop() {
-        let m = com_core("cartoon", "Size = [0:1, 1:3]");
+    fn style_cartoon_size_without_overshoot_on_prop_line() {
+        let m = with_core("cartoon", "Size = [0:1, 1:3]");
         assert_eq!(m.len(), 1, "{m:?}");
-        assert!(tem(&m, Level::Warning, 4, "estilo cartoon: Size do core sem passar do tamanho final"));
-        assert!(com_core("cartoon", "Size = [0:1, 0.3:5, 1:3]").is_empty());
-        assert!(com_core("cartoon", "Size = 3").is_empty());
-        assert!(com_core("cartoon", "Size = [0:2, 1:2]").is_empty());
+        assert!(has(&m, Level::Warning, 4, "style cartoon: core Size does not go past its final size"));
+        assert!(with_core("cartoon", "Size = [0:1, 0.3:5, 1:3]").is_empty());
+        assert!(with_core("cartoon", "Size = 3").is_empty());
+        assert!(with_core("cartoon", "Size = [0:2, 1:2]").is_empty());
     }
 
     #[test]
-    fn estilo_cartoon_so_avisa_no_core() {
-        assert!(com_estilo("cartoon", "Size = [0:1, 1:3]").is_empty());
-        assert!(com_estilo("pixel", "Size = [0:1, 1:3]").is_empty());
+    fn style_cartoon_warns_only_on_core() {
+        assert!(with_style("cartoon", "Size = [0:1, 1:3]").is_empty());
+        assert!(with_style("pixel", "Size = [0:1, 1:3]").is_empty());
     }
 
     #[test]
-    fn aviso_estilo_pixel_blend_na_linha_da_prop() {
-        let m = com_estilo("pixel", "FlipbookBlendFrames = true");
+    fn style_pixel_blend_on_prop_line() {
+        let m = with_style("pixel", "FlipbookBlendFrames = true");
         assert_eq!(m.len(), 1, "{m:?}");
-        assert!(tem(&m, Level::Warning, 4, "estilo pixel: FlipbookBlendFrames = true mistura os quadros"));
-        assert!(com_estilo("pixel", "FlipbookBlendFrames = false").is_empty());
-        assert!(com_estilo("pixel", "FlipbookLayout = Grid4x4").is_empty());
+        assert!(has(&m, Level::Warning, 4, "style pixel: FlipbookBlendFrames = true blends the frames"));
+        assert!(with_style("pixel", "FlipbookBlendFrames = false").is_empty());
+        assert!(with_style("pixel", "FlipbookLayout = Grid4x4").is_empty());
     }
 
     #[test]
-    fn point_light_so_com_attachment() {
-        assert!(check(&com_corpo("PointLight f in a { Brightness = 1 }")).is_empty());
-        let m = check(&com_corpo("layer c: ParticleEmitter in a { Rate = 0 }\nPointLight f in c"));
-        assert!(tem(&m, Level::Error, 4, "pai de PointLight tem de ser Attachment ou Part declarado: `c`"));
+    fn point_light_only_with_attachment() {
+        assert!(check(&with_body("PointLight f in a { Brightness = 1 }")).is_empty());
+        let m = check(&with_body("layer c: ParticleEmitter in a { Rate = 0 }\nPointLight f in c"));
+        assert!(has(&m, Level::Error, 4, "parent of PointLight must be a declared Attachment or Part: `c`"));
     }
 
     #[test]
-    fn paleta_resolve_e_erra() {
+    fn palette_resolves_and_fails() {
         let base = "effect x\npalette blue = #FFFFFF, #7FD4FF\nAttachment a on root\n";
         assert!(check(&format!("{base}layer c: ParticleEmitter in a {{ Color = blue.2 }}")).is_empty());
         let m = check(&format!("{base}layer c: ParticleEmitter in a {{ Color = [0:blue.1, 1:blue.9] }}"));
-        assert!(tem(&m, Level::Error, 4, "cor `blue.9` não existe"));
-        let m = check(&com_corpo("layer c: ParticleEmitter in a { Color = foo.1 }"));
-        assert!(tem(&m, Level::Error, 3, "paleta `foo` não declarada"));
+        assert!(has(&m, Level::Error, 4, "color `blue.9` does not exist"));
+        let m = check(&with_body("layer c: ParticleEmitter in a { Color = foo.1 }"));
+        assert!(has(&m, Level::Error, 3, "palette `foo` is not declared"));
     }
 
     #[test]
-    fn textura_declarada_ok() {
+    fn declared_texture_ok() {
         let base = "effect x\ntexture cut = tex/cut.glint\nAttachment a on root\n";
         assert!(check(&format!("{base}layer c: ParticleEmitter in a {{ Texture = cut }}")).is_empty());
-        let m = check(&format!("{base}layer c: ParticleEmitter in a {{ Texture = outra }}"));
-        assert!(tem(&m, Level::Error, 4, "textura `outra` não declarada"));
+        let m = check(&format!("{base}layer c: ParticleEmitter in a {{ Texture = other }}"));
+        assert!(has(&m, Level::Error, 4, "texture `other` is not declared"));
     }
 
     #[test]
-    fn textura_com_camada_so_confere_o_nome() {
+    fn texture_layer_checks_only_the_name() {
         let base = "effect x\ntexture cut = tex/cut.glint\nAttachment a on root\n";
-        // A camada `glow` só é conferida no run; aqui vale o nome `cut`.
+        // The layer `glow` is only checked in run; here the name `cut` is what matters.
         assert!(check(&format!("{base}layer c: ParticleEmitter in a {{ Texture = cut.glow }}")).is_empty());
-        let m = check(&format!("{base}layer c: ParticleEmitter in a {{ Texture = nada.glow }}"));
-        assert!(tem(&m, Level::Error, 4, "textura `nada` não declarada"));
+        let m = check(&format!("{base}layer c: ParticleEmitter in a {{ Texture = none.glow }}"));
+        assert!(has(&m, Level::Error, 4, "texture `none` is not declared"));
         let m = check(&format!("{base}layer c: ParticleEmitter in a {{ Texture = cut.glow.x }}"));
-        assert!(tem(&m, Level::Error, 4, "Texture"), "{m:?}");
+        assert!(has(&m, Level::Error, 4, "Texture"), "{m:?}");
     }
 
     #[test]
-    fn rate_ausente_em_disparada() {
-        let m = check(&com_corpo(
+    fn rate_missing_on_triggered() {
+        let m = check(&with_body(
             "layer c: ParticleEmitter in a { Lifetime = 1 }\nper hit {\n  timeline {\n    0 emit c 1\n  }\n}",
         ));
-        assert!(tem(&m, Level::Error, 3, "`c` é disparada por emit, mas Rate não é 0"));
+        assert!(has(&m, Level::Error, 3, "`c` is triggered by emit, but Rate is not 0"));
     }
 
     #[test]
-    fn set_na_timeline_checa_como_prop() {
-        let base = com_corpo("PointLight f in a { Brightness = 0 }\nper hit {\n  timeline {\n");
+    fn set_in_timeline_checks_as_prop() {
+        let base = with_body("PointLight f in a { Brightness = 0 }\nper hit {\n  timeline {\n");
         assert!(check(&format!("{base}    0.1 set f.Brightness = 2\n  }}\n}}")).is_empty());
-        let m = check(&format!("{base}    0.1 set f.Nada = 2\n    0.2 set g.Brightness = 2\n  }}\n}}"));
-        assert!(tem(&m, Level::Error, 6, "PointLight.Nada não existe"));
-        assert!(tem(&m, Level::Error, 7, "`g` não declarado"));
+        let m = check(&format!("{base}    0.1 set f.Missing = 2\n    0.2 set g.Brightness = 2\n  }}\n}}"));
+        assert!(has(&m, Level::Error, 6, "PointLight.Missing does not exist"));
+        assert!(has(&m, Level::Error, 7, "`g` is not declared"));
     }
 
     #[test]
-    fn tween_de_cor_passa_pela_paleta() {
+    fn tween_color_goes_through_palette() {
         let base = "effect x\npalette blue = #FFFFFF, #7FD4FF\nAttachment a on root\nPointLight f in a { Color = blue.1 }\nper hit {\n  timeline {\n";
         assert!(check(&format!("{base}    0 tween f.Color blue.1 -> blue.2 0.1\n  }}\n}}")).is_empty());
         let m = check(&format!("{base}    0 tween f.Color blue.1 -> blue.7 0.1\n  }}\n}}"));
-        assert!(tem(&m, Level::Error, 7, "cor `blue.7` não existe"));
+        assert!(has(&m, Level::Error, 7, "color `blue.7` does not exist"));
     }
 
     #[test]
-    fn tween_dur_e_estilo_invalidos() {
-        let base = com_corpo("PointLight f in a { Brightness = 0 }\nper hit {\n  timeline {\n");
-        // Linhas: 1 effect, 2 Attachment, 3 PointLight, 4 per hit, 5 timeline, 6 tween.
+    fn tween_invalid_duration_and_style() {
+        let base = with_body("PointLight f in a { Brightness = 0 }\nper hit {\n  timeline {\n");
+        // Lines: 1 effect, 2 Attachment, 3 PointLight, 4 per hit, 5 timeline, 6 tween.
         let m = check(&format!("{base}    0 tween f.Brightness 0 -> 1 0\n  }}\n}}"));
-        assert!(tem(&m, Level::Error, 6, "duração tem de ser maior que 0"));
+        assert!(has(&m, Level::Error, 6, "duration must be greater than 0"));
         let m = check(&format!("{base}    0 tween f.Brightness 0 -> 1 0.1 Quad Sideways\n  }}\n}}"));
-        assert!(tem(&m, Level::Error, 6, "`Sideways` não é item de EasingDirection"));
-        assert!(conserto_em(&m, 6, "Sideways").unwrap().contains("InOut"));
+        assert!(has(&m, Level::Error, 6, "`Sideways` is not an item of EasingDirection"));
+        assert!(fix_in(&m, 6, "Sideways").unwrap().contains("InOut"));
     }
 
     #[test]
-    fn tweenavel_so_com_props_animaveis() {
-        let base = com_corpo("PointLight f in a { Brightness = 0 }\nper hit {\n  timeline {\n");
-        let m = check(&format!("{base}    0 tween f.Nada 0 -> 1 0.1\n  }}\n}}"));
-        assert!(tem(&m, Level::Error, 6, "PointLight.Nada não existe"));
+    fn tweenable_only_for_animatable_props() {
+        let base = with_body("PointLight f in a { Brightness = 0 }\nper hit {\n  timeline {\n");
+        let m = check(&format!("{base}    0 tween f.Missing 0 -> 1 0.1\n  }}\n}}"));
+        assert!(has(&m, Level::Error, 6, "PointLight.Missing does not exist"));
     }
 
     #[test]
-    fn tempo_e_emit_em_objeto_nao_emissor() {
-        let m = check(&com_corpo("PointLight f in a\nper hit {\n  timeline {\n    0 emit f 0\n  }\n}"));
-        assert!(tem(&m, Level::Error, 6, "emit só vale para ParticleEmitter"));
-        assert!(tem(&m, Level::Error, 6, "emit precisa de n >= 1 (veio 0)"));
+    fn time_and_emit_on_non_emitter() {
+        let m = check(&with_body("PointLight f in a\nper hit {\n  timeline {\n    0 emit f 0\n  }\n}"));
+        assert!(has(&m, Level::Error, 6, "emit only applies to ParticleEmitter"));
+        assert!(has(&m, Level::Error, 6, "emit needs n >= 1 (got 0)"));
     }
 
-    const MARCO2: &str = include_str!("../examples/milestone2.glint");
+    const MILESTONE2: &str = include_str!("../examples/milestone2.glint");
 
-    /// Beam `b` na linha 3, em cima do Attachment `a` (linha 2), com `props` extras.
-    fn com_beam(props: &str) -> Vec<Msg> {
+    /// Beam `b` on line 3, on top of Attachment `a` (line 2), with extra `props`.
+    fn with_beam(props: &str) -> Vec<Msg> {
         check(&format!("effect x\nAttachment a on root\nBeam b in a {{ Attachment0 = a, Attachment1 = a, {props} }}"))
     }
 
-    /// Trail `t` na linha 3, em cima do Attachment `a` (linha 2), com `props` extras.
-    fn com_trail(props: &str) -> Vec<Msg> {
+    /// Trail `t` on line 3, on top of Attachment `a` (line 2), with extra `props`.
+    fn with_trail(props: &str) -> Vec<Msg> {
         check(&format!("effect x\nAttachment a on root\nTrail t in a {{ Attachment0 = a, Attachment1 = a, {props} }}"))
     }
 
     #[test]
-    fn marco2_sem_nada() {
-        assert!(check(MARCO2).is_empty(), "{:?}", check(MARCO2));
+    fn milestone2_is_clean() {
+        assert!(check(MILESTONE2).is_empty(), "{:?}", check(MILESTONE2));
     }
 
     #[test]
-    fn classes_do_marco_2_nos_pais_certos() {
-        let fonte = "effect x\nAttachment a on root\nPart p on root\nParticleEmitter e in a\nPointLight l in p\n\
+    fn milestone2_classes_have_right_parents() {
+        let source = "effect x\nAttachment a on root\nPart p on root\nParticleEmitter e in a\nPointLight l in p\n\
             Beam b in a { Attachment0 = a, Attachment1 = a }\nTrail t in p { Attachment0 = a, Attachment1 = a }\n\
             Highlight h on target\nSpecialMesh m in p\nDecal d in p\n\
             ColorCorrectionEffect c on camera\nBloomEffect g on camera";
-        let m = check(fonte);
+        let m = check(source);
         assert!(m.is_empty(), "{m:?}");
     }
 
     #[test]
-    fn pai_de_cada_classe_do_marco_2() {
-        assert!(check("effect x\nPart p in a").iter().any(|m| m.linha == 2 && m.texto == "Part não fica `in` a"));
+    fn parent_of_each_milestone2_class() {
+        assert!(check("effect x\nPart p in a").iter().any(|m| m.line == 2 && m.text == "Part is not `in` a"));
         let m = check("effect x\nPart p in a");
-        assert!(conserto_em(&m, 2, "não fica").unwrap().contains("on root"));
+        assert!(fix_in(&m, 2, "is not").unwrap().contains("on root"));
         let m = check("effect x\nAttachment a on camera");
-        assert!(tem(&m, Level::Error, 2, "Attachment não fica em `camera`"));
+        assert!(has(&m, Level::Error, 2, "Attachment is not on `camera`"));
         assert!(check("effect x\nPart p on root\nAttachment a in p").is_empty());
         assert!(check("effect x\nHighlight h on root").is_empty());
         let m = check("effect x\nHighlight h on camera");
-        assert!(tem(&m, Level::Error, 2, "Highlight não fica em `camera`"));
+        assert!(has(&m, Level::Error, 2, "Highlight is not on `camera`"));
         let m = check("effect x\nBloomEffect g on root");
-        assert!(tem(&m, Level::Error, 2, "BloomEffect não fica em `root`"));
-        assert!(conserto_em(&m, 2, "não fica").unwrap().contains("on camera"));
+        assert!(has(&m, Level::Error, 2, "BloomEffect is not on `root`"));
+        assert!(fix_in(&m, 2, "is not").unwrap().contains("on camera"));
         let m = check("effect x\nColorCorrectionEffect c in a");
-        assert!(tem(&m, Level::Error, 2, "ColorCorrectionEffect não fica `in` a"));
+        assert!(has(&m, Level::Error, 2, "ColorCorrectionEffect is not `in` a"));
         let m = check("effect x\nAttachment a on root\nSpecialMesh m in a");
-        assert!(tem(&m, Level::Error, 3, "pai de SpecialMesh tem de ser Part declarado: `a`"));
-        assert!(conserto_em(&m, 3, "pai de").unwrap().contains("in Part"));
+        assert!(has(&m, Level::Error, 3, "parent of SpecialMesh must be a declared Part: `a`"));
+        assert!(fix_in(&m, 3, "parent of").unwrap().contains("in Part"));
         let m = check("effect x\nBeam b on root");
-        assert!(tem(&m, Level::Error, 2, "Beam não fica em `root`"));
+        assert!(has(&m, Level::Error, 2, "Beam is not on `root`"));
         let m = check("effect x\nHighlight h on root at (0, 1, 0)");
-        assert!(tem(&m, Level::Error, 2, "Highlight não usa `at (x, y, z)`"));
+        assert!(has(&m, Level::Error, 2, "Highlight does not use `at (x, y, z)`"));
     }
 
     #[test]
-    fn beam_e_trail_precisam_de_attachment0_e_1() {
+    fn beam_and_trail_need_attachment0_and_1() {
         let m = check("effect x\nAttachment a on root\nBeam b in a { Attachment0 = a }");
-        assert!(tem(&m, Level::Error, 3, "Beam b sem Attachment1"));
-        assert!(conserto_em(&m, 3, "sem Attachment1").unwrap().contains("data/doc_m2.md"));
+        assert!(has(&m, Level::Error, 3, "Beam b without Attachment1"));
+        assert!(fix_in(&m, 3, "without Attachment1").unwrap().contains("data/doc_m2.md"));
         let m = check("effect x\nAttachment a on root\nTrail t in a");
-        assert!(tem(&m, Level::Error, 3, "Trail t sem Attachment0"));
-        assert!(tem(&m, Level::Error, 3, "Trail t sem Attachment1"));
+        assert!(has(&m, Level::Error, 3, "Trail t without Attachment0"));
+        assert!(has(&m, Level::Error, 3, "Trail t without Attachment1"));
     }
 
     #[test]
-    fn attachment_de_beam_e_adornee_apontam_para_classe_certa() {
+    fn beam_attachment_and_adornee_point_to_right_class() {
         let base = "effect x\nAttachment a on root\nPart p on root\n";
         let m = check(&format!("{base}Beam b in a {{ Attachment0 = a, Attachment1 = p }}"));
-        assert!(tem(&m, Level::Error, 4, "Beam.Attachment1 tem de ser um Attachment declarado: `p` é Part"));
-        let m = check("effect x\nAttachment a on root\nBeam b in a { Attachment0 = a, Attachment1 = nada }");
-        assert!(tem(&m, Level::Error, 3, "`nada` não declarado"));
+        assert!(has(&m, Level::Error, 4, "Beam.Attachment1 must be a declared Attachment: `p` is Part"));
+        let m = check("effect x\nAttachment a on root\nBeam b in a { Attachment0 = a, Attachment1 = none }");
+        assert!(has(&m, Level::Error, 3, "`none` is not declared"));
         assert!(check(&format!("{base}Highlight h on target {{ Adornee = p }}")).is_empty());
         let m = check(&format!("{base}Highlight h on target {{ Adornee = a }}"));
-        assert!(tem(&m, Level::Error, 4, "Highlight.Adornee tem de ser um Part declarado: `a` é Attachment"));
+        assert!(has(&m, Level::Error, 4, "Highlight.Adornee must be a declared Part: `a` is Attachment"));
     }
 
     #[test]
-    fn limites_do_marco_2_com_fonte() {
-        let m = com_beam("LightInfluence = 2");
-        assert!(tem(&m, Level::Error, 3, "Beam.LightInfluence = 2 fora de [0, 1]"));
-        assert!(conserto_em(&m, 3, "fora de").unwrap().contains("data/doc_m2.md"));
-        assert!(tem(&com_beam("Brightness = 10001"), Level::Error, 3, "Beam.Brightness = 10001 fora de [0, 10000]"));
-        assert!(tem(&com_trail("Lifetime = 0.005"), Level::Error, 3, "Trail.Lifetime = 0.005 fora de [0.01, 20]"));
-        assert!(tem(&com_trail("Lifetime = 25"), Level::Error, 3, "Trail.Lifetime = 25 fora de [0.01, 20]"));
-        assert!(tem(&com_trail("WidthScale = [0:1, 1:2]"), Level::Error, 3, "Trail.WidthScale = 2 fora de [0, 1]"));
+    fn milestone2_limits_with_source() {
+        let m = with_beam("LightInfluence = 2");
+        assert!(has(&m, Level::Error, 3, "Beam.LightInfluence = 2 out of [0, 1]"));
+        assert!(fix_in(&m, 3, "out of").unwrap().contains("data/doc_m2.md"));
+        assert!(has(&with_beam("Brightness = 10001"), Level::Error, 3, "Beam.Brightness = 10001 out of [0, 10000]"));
+        assert!(has(&with_trail("Lifetime = 0.005"), Level::Error, 3, "Trail.Lifetime = 0.005 out of [0.01, 20]"));
+        assert!(has(&with_trail("Lifetime = 25"), Level::Error, 3, "Trail.Lifetime = 25 out of [0.01, 20]"));
+        assert!(has(&with_trail("WidthScale = [0:1, 1:2]"), Level::Error, 3, "Trail.WidthScale = 2 out of [0, 1]"));
         let m = check("effect x\nHighlight h on target { FillTransparency = 1.5 }");
-        assert!(tem(&m, Level::Error, 2, "Highlight.FillTransparency = 1.5 fora de [0, 1]"));
+        assert!(has(&m, Level::Error, 2, "Highlight.FillTransparency = 1.5 out of [0, 1]"));
         let m = check("effect x\nBloomEffect g on camera { Threshold = 2 }");
-        assert!(tem(&m, Level::Error, 2, "BloomEffect.Threshold = 2 fora de [0, 1]"));
+        assert!(has(&m, Level::Error, 2, "BloomEffect.Threshold = 2 out of [0, 1]"));
         let m = check("effect x\nAttachment a on root\nPart p on root\nDecal d in p { Transparency = 2 }");
-        assert!(tem(&m, Level::Error, 4, "Decal.Transparency = 2 fora de [0, 1]"));
+        assert!(has(&m, Level::Error, 4, "Decal.Transparency = 2 out of [0, 1]"));
     }
 
     #[test]
-    fn beam_segmentos_menor_que_pontos_menos_um_avisa() {
-        let cores = "Color = [0:#FFFFFF, 0.5:#FFFFFF, 1:#FFFFFF]";
-        let m = com_beam(&format!("Segments = 1, {cores}"));
-        assert!(tem(&m, Level::Warning, 3, "Beam.Segments = 1 < 2"));
-        assert!(com_beam(&format!("Segments = 2, {cores}")).is_empty());
+    fn beam_segments_below_points_minus_one_warns() {
+        let colors = "Color = [0:#FFFFFF, 0.5:#FFFFFF, 1:#FFFFFF]";
+        let m = with_beam(&format!("Segments = 1, {colors}"));
+        assert!(has(&m, Level::Warning, 3, "Beam.Segments = 1 < 2"));
+        assert!(with_beam(&format!("Segments = 2, {colors}")).is_empty());
     }
 
     #[test]
-    fn mais_de_255_highlight_erra() {
-        let fonte = |n: usize| {
+    fn more_than_255_highlights_error() {
+        let source = |n: usize| {
             let hs: String = (1..=n).map(|i| format!("Highlight h{i} on target\n")).collect();
             format!("effect x\n{hs}")
         };
-        assert!(check(&fonte(255)).is_empty());
-        let m = check(&fonte(256));
-        assert!(tem(&m, Level::Error, 257, "256 Highlight: mais de 255"));
+        assert!(check(&source(255)).is_empty());
+        let m = check(&source(256));
+        assert!(has(&m, Level::Error, 257, "256 Highlight: more than 255"));
     }
 
     #[test]
-    fn set_enabled_em_qualquer_classe() {
+    fn set_enabled_on_any_class() {
         let base = "effect x\nAttachment a on root\nBeam b in a { Attachment0 = a, Attachment1 = a }\nHighlight h on target\nper hit {\n  timeline {\n";
         assert!(check(&format!("{base}    0 set b.Enabled = false, set h.Enabled = false\n  }}\n}}")).is_empty());
         let m = check(&format!("{base}    0 set b.Enabled = 2\n  }}\n}}"));
-        assert!(tem(&m, Level::Error, 7, "Beam.Enabled: expected true or false"));
+        assert!(has(&m, Level::Error, 7, "Beam.Enabled: expected true or false"));
         let m = check(&format!("{base}    0 set a.Enabled = false\n  }}\n}}"));
-        assert!(tem(&m, Level::Error, 7, "Attachment.Enabled não existe"));
+        assert!(has(&m, Level::Error, 7, "Attachment.Enabled does not exist"));
     }
 
     #[test]
-    fn escopo_diz_marco_2() {
+    fn scope_says_milestone2() {
         let m = check("effect x\nFire f in a");
-        assert!(tem(&m, Level::Error, 2, "(marco 2: ParticleEmitter, Attachment, PointLight, Beam"));
+        assert!(has(&m, Level::Error, 2, "(milestone 2: ParticleEmitter, Attachment, PointLight, Beam"));
     }
 }

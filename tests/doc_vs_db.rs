@@ -1,6 +1,6 @@
-// Fonte das listas: create.roblox.com/docs/reference/engine/classes/ParticleEmitter
-// e .../Attachment, last_updated 2026-12-07T22:12Z, via get_roblox_docs.
-// Divergência conhecida: a doc diz Attachment.WorldRotation ReadWrite; o banco 0.741 diz Read/ReadOnly.
+// Source of the lists: create.roblox.com/docs/reference/engine/classes/ParticleEmitter
+// and .../Attachment, last_updated 2026-12-07T22:12Z, via get_roblox_docs.
+// Known divergence: the doc says Attachment.WorldRotation ReadWrite; the 0.741 database says Read/ReadOnly.
 
 use rbx_reflection::PropertyTag;
 
@@ -62,69 +62,69 @@ const ATTACHMENT_DOC: &[&str] = &[
     "WorldRotation",
 ];
 
-const OBSOLETAS_DOC: &[(&str, &str)] = &[
+const DEPRECATED_DOC: &[(&str, &str)] = &[
     ("ParticleEmitter", "VelocitySpread"),
     ("Attachment", "Rotation"),
     ("Attachment", "WorldRotation"),
 ];
 
 #[test]
-fn propriedades_da_doc_existem_no_banco() {
+fn props_from_doc_exist_in_db() {
     let db = rbx_reflection_database::get_bundled();
-    let mut faltam: Vec<String> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
 
-    for (classe, lista) in [("ParticleEmitter", PARTICLE_DOC), ("Attachment", ATTACHMENT_DOC)] {
-        let classe_db = match db.classes.get(classe) {
+    for (class, list) in [("ParticleEmitter", PARTICLE_DOC), ("Attachment", ATTACHMENT_DOC)] {
+        let class_db = match db.classes.get(class) {
             Some(c) => c,
             None => {
-                faltam.push(format!("classe {classe} inteira"));
+                missing.push(format!("whole class {class}"));
                 continue;
             }
         };
-        for nome in lista {
-            if !classe_db.properties.contains_key(*nome) {
-                faltam.push(format!("{classe}.{nome}"));
+        for name in list {
+            if !class_db.properties.contains_key(*name) {
+                missing.push(format!("{class}.{name}"));
             }
         }
     }
 
     assert!(
-        faltam.is_empty(),
-        "{} propriedade(s) da doc faltam no banco 0.741: {}",
-        faltam.len(),
-        faltam.join(", ")
+        missing.is_empty(),
+        "{} doc property(ies) missing from the 0.741 database: {}",
+        missing.len(),
+        missing.join(", ")
     );
 }
 
 #[test]
-fn obsoletas_da_doc_tem_tag_deprecated() {
+fn deprecated_from_doc_have_deprecated_tag() {
     let db = rbx_reflection_database::get_bundled();
-    let mut sem_tag: Vec<String> = Vec::new();
+    let mut without_tag: Vec<String> = Vec::new();
 
-    for (classe, prop) in OBSOLETAS_DOC {
-        let tem = db
+    for (class, prop) in DEPRECATED_DOC {
+        let has = db
             .classes
-            .get(classe)
+            .get(class)
             .and_then(|c| c.properties.get(prop))
             .is_some_and(|p| p.tags.contains(&PropertyTag::Deprecated));
-        if !tem {
-            sem_tag.push(format!("{classe}.{prop}"));
+        if !has {
+            without_tag.push(format!("{class}.{prop}"));
         }
     }
 
     assert!(
-        sem_tag.is_empty(),
-        "sem tag Deprecated no banco 0.741: {}",
-        sem_tag.join(", ")
+        without_tag.is_empty(),
+        "no Deprecated tag in the 0.741 database: {}",
+        without_tag.join(", ")
     );
 }
 
 #[test]
-fn versao_do_banco_e_741() {
+fn database_version_is_741() {
     let db = rbx_reflection_database::get_bundled();
     assert_eq!(
         db.version[1], 741,
-        "banco mudou para 0.{}; reconfira a doc (ParticleEmitter e Attachment) antes de trocar",
+        "database changed to 0.{}; recheck the doc (ParticleEmitter and Attachment) before changing it",
         db.version[1]
     );
 }

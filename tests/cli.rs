@@ -9,344 +9,344 @@ fn glint(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_glint"))
         .args(args)
         .output()
-        .expect("não consegui rodar o glint")
+        .expect("could not run glint")
 }
 
 fn stdout(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
-fn codigo(o: &Output) -> i32 {
-    o.status.code().expect("processo sem código de saída")
+fn code(o: &Output) -> i32 {
+    o.status.code().expect("process has no exit code")
 }
 
 #[test]
-fn check_arquivo_limpo_sai_0_sem_saida() {
+fn check_clean_file_exits_0_without_output() {
     let o = glint(&["check", "examples/slash_m0.glint"]);
-    assert_eq!(codigo(&o), 0);
+    assert_eq!(code(&o), 0);
     assert_eq!(stdout(&o), "");
 }
 
 #[test]
-fn check_arquivo_com_erros_sai_1_e_aponta_tudo() {
+fn check_file_with_errors_exits_1_and_points_at_all() {
     let o = glint(&["check", "examples/errors_m0.glint"]);
-    assert_eq!(codigo(&o), 1);
+    assert_eq!(code(&o), 1);
     let s = stdout(&o);
-    for trecho in ["SpreadAngle", "VelocitySpread", "Grid5x5", "LightInfluence", "Rate", "Conserto:"] {
-        assert!(s.contains(trecho), "falta `{trecho}` na saída:\n{s}");
+    for part in ["SpreadAngle", "VelocitySpread", "Grid5x5", "LightInfluence", "Rate", "Fix:"] {
+        assert!(s.contains(part), "missing `{part}` in the output:\n{s}");
     }
 }
 
 #[test]
-fn check_arquivo_ilegivel_sai_2() {
-    let o = glint(&["check", "nao_existe.glint"]);
-    assert_eq!(codigo(&o), 2);
+fn check_unreadable_file_exits_2() {
+    let o = glint(&["check", "missing.glint"]);
+    assert_eq!(code(&o), 2);
     assert!(!String::from_utf8_lossy(&o.stderr).is_empty());
 }
 
 #[test]
 fn spec_topic_particle() {
     let o = glint(&["spec", "--topic", "particle"]);
-    assert_eq!(codigo(&o), 0);
+    assert_eq!(code(&o), 0);
     let s = stdout(&o);
-    for trecho in ["FlipbookSizeX", "Grid4x4", "Position", "source: Roblox 0.741.19"] {
-        assert!(s.contains(trecho), "falta `{trecho}` na saída:\n{s}");
+    for part in ["FlipbookSizeX", "Grid4x4", "Position", "source: Roblox 0.741.19"] {
+        assert!(s.contains(part), "missing `{part}` in the output:\n{s}");
     }
     let rate = s
         .lines()
         .find(|l| l.starts_with("Rate:"))
-        .expect("sem linha de Rate");
-    assert!(rate.contains("[..400]"), "linha de Rate: {rate}");
-    assert!(s.chars().count() < 5000, "spec com {} caracteres", s.chars().count());
+        .expect("no Rate line");
+    assert!(rate.contains("[..400]"), "Rate line: {rate}");
+    assert!(s.chars().count() < 5000, "spec with {} characters", s.chars().count());
 }
 
 #[test]
-fn spec_geral() {
+fn spec_general() {
     let o = glint(&["spec"]);
-    assert_eq!(codigo(&o), 0);
+    assert_eq!(code(&o), 0);
     let s = stdout(&o);
-    assert!(s.starts_with("source: "), "primeira linha: {s}");
+    assert!(s.starts_with("source: "), "first line: {s}");
     assert!(s.contains("effect"));
     assert!(s.contains('~'));
 }
 
 #[test]
-fn sem_argumentos_sai_2() {
+fn no_args_exits_2() {
     let o = glint(&[]);
-    assert_eq!(codigo(&o), 2);
+    assert_eq!(code(&o), 2);
     assert!(!String::from_utf8_lossy(&o.stderr).is_empty());
 }
 
 #[test]
-fn comando_desconhecido_sai_2() {
-    let o = glint(&["nada"]);
-    assert_eq!(codigo(&o), 2);
+fn unknown_command_exits_2() {
+    let o = glint(&["unknown"]);
+    assert_eq!(code(&o), 2);
     assert!(!String::from_utf8_lossy(&o.stderr).is_empty());
 }
 
-/// Diretório temporário próprio do teste, vazio.
-fn pasta_temp(nome: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!("glint-cli-{}-{nome}", std::process::id()));
+/// Temporary directory of the test itself, empty.
+fn scratch_dir(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("glint-cli-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&p);
     std::fs::create_dir_all(&p).unwrap();
     p
 }
 
-fn texto(p: &Path) -> &str {
+fn path_str(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
 #[test]
-fn config_criacao_off_desliga_receitas_e_avisos_de_estilo() {
-    let dir = pasta_temp("config-criacao");
-    // Um aviso de estilo (anime + FlipbookBlendFrames) e, fora dele, um erro e dois avisos comuns.
-    let fonte = dir.join("anime.glint");
+fn config_creation_off_disables_recipes_and_style_warnings() {
+    let dir = scratch_dir("config-creation");
+    // One style warning (anime + FlipbookBlendFrames) and, outside it, one error and two common warnings.
+    let source = dir.join("anime.glint");
     std::fs::write(
-        &fonte,
+        &source,
         "effect x\n  style anime\nAttachment a on root\n\
          layer c: ParticleEmitter in a { FlipbookBlendFrames = true, Rate = 500 }\n\
          layer d: ParticleEmitter in a { Zzz = 1, Lifetime = 0 }\n",
     )
     .unwrap();
 
-    let o = glint_em(&dir, &["config"]);
-    assert_eq!(codigo(&o), 0);
+    let o = glint_in(&dir, &["config"]);
+    assert_eq!(code(&o), 0);
     assert!(stdout(&o).contains("creation = on"), "{}", stdout(&o));
-    let check_sem_config = glint_em(&dir, &["check", texto(&fonte)]);
+    let check_without_config = glint_in(&dir, &["check", path_str(&source)]);
 
-    let o = glint_em(&dir, &["config", "creation", "off"]);
-    assert_eq!(codigo(&o), 0);
+    let o = glint_in(&dir, &["config", "creation", "off"]);
+    assert_eq!(code(&o), 0);
     assert_eq!(std::fs::read_to_string(dir.join(".glint/config")).unwrap(), "creation = off\n");
 
-    let o = glint_em(&dir, &["create", "recipe", "slash"]);
-    assert_eq!(codigo(&o), 0);
+    let o = glint_in(&dir, &["create", "recipe", "slash"]);
+    assert_eq!(code(&o), 0);
     assert!(stdout(&o).contains("Creation disabled (glint config creation on to enable)"), "{}", stdout(&o));
     assert!(!stdout(&o).contains("# recipe: slash"));
 
-    // Argumentos inválidos também saem 0 com a Criação desligada.
+    // Invalid arguments also exit 0 with Creation off.
     for args in [&["create", "foo"][..], &["create", "recipe"], &["create"]] {
-        let o = glint_em(&dir, args);
-        assert_eq!(codigo(&o), 0, "{args:?}");
+        let o = glint_in(&dir, args);
+        assert_eq!(code(&o), 0, "{args:?}");
         assert!(stdout(&o).contains("Creation disabled (glint config creation on to enable)"), "{}", stdout(&o));
     }
 
-    let o = glint_em(&dir, &["spec", "--topic", "creation"]);
-    assert_eq!(codigo(&o), 0);
+    let o = glint_in(&dir, &["spec", "--topic", "creation"]);
+    assert_eq!(code(&o), 0);
     assert!(stdout(&o).contains("Creation disabled (glint config creation on to enable)"), "{}", stdout(&o));
 
-    let off = glint_em(&dir, &["check", texto(&fonte)]);
-    assert_eq!(codigo(&off), 1, "{}", stdout(&off));
-    let saida_off = stdout(&off);
-    assert!(!saida_off.contains("estilo anime"), "{saida_off}");
-    assert!(saida_off.contains("Rate = 500 fora de"), "{saida_off}");
-    assert!(saida_off.contains("Rate acima de 100/s"), "{saida_off}");
-    assert!(saida_off.contains("Zzz"), "{saida_off}");
-    assert!(saida_off.contains("Lifetime 0 não emite nada"), "{saida_off}");
+    let off = glint_in(&dir, &["check", path_str(&source)]);
+    assert_eq!(code(&off), 1, "{}", stdout(&off));
+    let out_off = stdout(&off);
+    assert!(!out_off.contains("style anime"), "{out_off}");
+    assert!(out_off.contains("Rate = 500 out of"), "{out_off}");
+    assert!(out_off.contains("Rate above 100/s"), "{out_off}");
+    assert!(out_off.contains("Zzz"), "{out_off}");
+    assert!(out_off.contains("Lifetime 0 emits nothing"), "{out_off}");
 
-    let o = glint_em(&dir, &["config", "creation", "on"]);
-    assert_eq!(codigo(&o), 0);
+    let o = glint_in(&dir, &["config", "creation", "on"]);
+    assert_eq!(code(&o), 0);
 
-    let o = glint_em(&dir, &["create", "foo"]);
-    assert_eq!(codigo(&o), 2);
+    let o = glint_in(&dir, &["create", "foo"]);
+    assert_eq!(code(&o), 2);
 
-    let o = glint_em(&dir, &["create", "recipe", "slash"]);
-    assert_eq!(codigo(&o), 0);
+    let o = glint_in(&dir, &["create", "recipe", "slash"]);
+    assert_eq!(code(&o), 0);
     assert!(stdout(&o).contains("# recipe: slash"), "{}", stdout(&o));
 
-    // Ligada, a saída é a desligada mais o aviso de estilo; os demais achados são iguais nos dois modos.
-    let on = glint_em(&dir, &["check", texto(&fonte)]);
-    assert_eq!(codigo(&on), 1, "{}", stdout(&on));
-    let saida_on = stdout(&on);
-    assert!(saida_on.contains("estilo anime"), "{saida_on}");
-    let sem_estilo: Vec<&str> = saida_on.lines().filter(|l| !l.contains("estilo anime")).collect();
-    assert_eq!(sem_estilo, saida_off.lines().collect::<Vec<_>>());
-    assert_eq!(stdout(&check_sem_config), saida_on);
+    // On, the output is the off one plus the style warning; the other findings are the same in both modes.
+    let on = glint_in(&dir, &["check", path_str(&source)]);
+    assert_eq!(code(&on), 1, "{}", stdout(&on));
+    let out_on = stdout(&on);
+    assert!(out_on.contains("style anime"), "{out_on}");
+    let without_style: Vec<&str> = out_on.lines().filter(|l| !l.contains("style anime")).collect();
+    assert_eq!(without_style, out_off.lines().collect::<Vec<_>>());
+    assert_eq!(stdout(&check_without_config), out_on);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn tex_gera_folha_por_out_e_valida() {
-    let dir = pasta_temp("tex-ok");
-    let fonte = dir.join("t.glint");
+fn tex_builds_sheet_with_out_and_validates() {
+    let dir = scratch_dir("tex-ok");
+    let source = dir.join("t.glint");
     std::fs::write(
-        &fonte,
+        &source,
         "tex t 128 grid 2x2\n\
          shape a = arc(r = 0.3, width = 0.08 -> 0.02, taper = both) | sweep(angle = 0 -> 90)\n\
          out body = a\n",
     )
     .unwrap();
-    let saida = dir.join("saida");
-    let o = glint(&["tex", texto(&fonte), "--out", texto(&saida)]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    let out = dir.join("out");
+    let o = glint(&["tex", path_str(&source), "--out", path_str(&out)]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
     let s = stdout(&o);
     assert!(s.contains("shape change"), "{s}");
 
-    let png = saida.join("t_body.png");
-    assert!(png.exists(), "falta {}", png.display());
+    let png = out.join("t_body.png");
+    assert!(png.exists(), "missing {}", png.display());
 
-    // A folha que saiu do `glint tex` também passa no `glint tex validar`.
-    let o = glint(&["tex", "validate", texto(&png), "--grid", "2x2"]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    // The sheet that `glint tex` wrote also passes `glint tex validate`.
+    let o = glint(&["tex", "validate", path_str(&png), "--grid", "2x2"]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
     assert!(stdout(&o).contains("shape change"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn tex_circulo_magico_sai_0_e_passa_no_validador() {
-    let dir = pasta_temp("tex-magic-circle");
-    let saida = dir.join("saida");
-    let fonte = Path::new(env!("CARGO_MANIFEST_DIR")).join("creation/textures/magic_circle.glint");
-    let o = glint(&["tex", texto(&fonte), "--out", texto(&saida)]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+fn tex_magic_circle_exits_0_and_passes_validator() {
+    let dir = scratch_dir("tex-magic-circle");
+    let out = dir.join("out");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("creation/textures/magic_circle.glint");
+    let o = glint(&["tex", path_str(&source), "--out", path_str(&out)]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
     assert!(stdout(&o).contains("shape change"), "{}", stdout(&o));
-    // Uma única saída, com o círculo inteiro (anéis, estrela e raios combinados com max).
-    assert!(saida.join("magic_circle_body.png").exists());
-    assert!(!saida.join("magic_circle_externo.png").exists());
-    assert!(!saida.join("magic_circle_interno.png").exists());
+    // A single output, with the whole circle (rings, star and rays combined with max).
+    assert!(out.join("magic_circle_body.png").exists());
+    assert!(!out.join("magic_circle_outer.png").exists());
+    assert!(!out.join("magic_circle_inner.png").exists());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn tex_out_color_sai_0_sem_erro_de_tingida() {
-    let dir = pasta_temp("tex-color");
-    let fonte = dir.join("t.glint");
+fn tex_out_color_exits_0_without_tinted_error() {
+    let dir = scratch_dir("tex-color");
+    let source = dir.join("t.glint");
     std::fs::write(
-        &fonte,
+        &source,
         "tex t 128 grid 1x1\n\
          shape a = circle(r = 0.2)\n\
          out body = color(blur(a, 6px), #00FF00@0, #FFFF00@1)\n",
     )
     .unwrap();
-    let saida = dir.join("saida");
-    let o = glint(&["tex", texto(&fonte), "--out", texto(&saida)]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    assert!(!stdout(&o).contains("tingida"), "{}", stdout(&o));
-    assert!(saida.join("t_body.png").exists());
+    let out = dir.join("out");
+    let o = glint(&["tex", path_str(&source), "--out", path_str(&out)]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
+    assert!(!stdout(&o).contains("tinted"), "{}", stdout(&o));
+    assert!(out.join("t_body.png").exists());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn tex_com_erro_de_sintaxe_sai_1() {
-    let dir = pasta_temp("tex-erro");
-    let fonte = dir.join("ruim.glint");
-    std::fs::write(&fonte, "tex t 128 grid 2x2\nshape a = arc(r = 0.3\nout body = a\n").unwrap();
-    let o = glint(&["tex", texto(&fonte), "--out", texto(&dir.join("saida"))]);
-    assert_eq!(codigo(&o), 1);
-    assert!(stdout(&o).contains("ERRO"), "{}", stdout(&o));
-    assert!(!dir.join("saida").exists());
+fn tex_with_syntax_error_exits_1() {
+    let dir = scratch_dir("tex-error");
+    let source = dir.join("bad.glint");
+    std::fs::write(&source, "tex t 128 grid 2x2\nshape a = arc(r = 0.3\nout body = a\n").unwrap();
+    let o = glint(&["tex", path_str(&source), "--out", path_str(&dir.join("out"))]);
+    assert_eq!(code(&o), 1);
+    assert!(stdout(&o).contains("ERROR"), "{}", stdout(&o));
+    assert!(!dir.join("out").exists());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn tex_sem_arquivo_sai_2() {
+fn tex_without_file_exits_2() {
     let o = glint(&["tex"]);
-    assert_eq!(codigo(&o), 2);
+    assert_eq!(code(&o), 2);
     assert!(!String::from_utf8_lossy(&o.stderr).is_empty());
 }
 
 #[test]
-fn tex_validar_png_30x30_sai_1() {
-    let dir = pasta_temp("tex-validar");
-    let png = dir.join("trigo.png");
-    let arq = std::fs::File::create(&png).unwrap();
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(arq), 30, 30);
+fn tex_validate_png_30x30_exits_1() {
+    let dir = scratch_dir("tex-validate");
+    let png = dir.join("wheat.png");
+    let file = std::fs::File::create(&png).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), 30, 30);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().unwrap().write_image_data(&vec![255u8; 30 * 30 * 4]).unwrap();
 
-    // 30 não divide em 4x4 quadros inteiros: erro de grade.
-    let o = glint(&["tex", "validate", texto(&png), "--grid", "4x4"]);
-    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
-    assert!(stdout(&o).contains("ERRO"), "{}", stdout(&o));
+    // 30 does not divide into 4x4 whole frames: grid error.
+    let o = glint(&["tex", "validate", path_str(&png), "--grid", "4x4"]);
+    assert_eq!(code(&o), 1, "{}", stdout(&o));
+    assert!(stdout(&o).contains("ERROR"), "{}", stdout(&o));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn tex_validar_achado_de_quadro_nao_repete_o_numero() {
-    let dir = pasta_temp("tex-quadro");
-    let png = dir.join("borda.png");
-    // 64x64 em 2x2: pixel (1, 1) no quadro 1 (primeiro), a 1 px da borda.
+fn tex_validate_frame_finding_does_not_repeat_number() {
+    let dir = scratch_dir("tex-frame");
+    let png = dir.join("edge.png");
+    // 64x64 in 2x2: pixel (1, 1) in frame 1 (the first), 1 px from the edge.
     let mut rgba = vec![0u8; 64 * 64 * 4];
     let i = (1 * 64 + 1) * 4;
     rgba[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
-    let arq = std::fs::File::create(&png).unwrap();
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(arq), 64, 64);
+    let file = std::fs::File::create(&png).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), 64, 64);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().unwrap().write_image_data(&rgba).unwrap();
 
-    let o = glint(&["tex", "validate", texto(&png), "--grid", "2x2"]);
-    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+    let o = glint(&["tex", "validate", path_str(&png), "--grid", "2x2"]);
+    assert_eq!(code(&o), 1, "{}", stdout(&o));
     let s = stdout(&o);
     assert!(s.contains("frame 1 touches the edge"), "{s}");
-    assert!(!s.contains("frame 1: frame 1"), "número repetido:\n{s}");
+    assert!(!s.contains("frame 1: frame 1"), "number repeated:\n{s}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn assets_ligar_recusa_textura_nao_declarada() {
-    let dir = pasta_temp("assets-nao-declarada");
-    let fonte = dir.join("efeito.glint");
-    std::fs::write(&fonte, "effect teste\ntexture cut = tex/cut.glint\n").unwrap();
+fn assets_link_refuses_undeclared_texture() {
+    let dir = scratch_dir("assets-undeclared");
+    let source = dir.join("effect.glint");
+    std::fs::write(&source, "effect test\ntexture cut = tex/cut.glint\n").unwrap();
 
-    let o = glint(&["assets", "link", texto(&fonte), "fire.glow", "123"]);
-    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+    let o = glint(&["assets", "link", path_str(&source), "fire.glow", "123"]);
+    assert_eq!(code(&o), 1, "{}", stdout(&o));
     assert!(stdout(&o).contains("fire"), "{}", stdout(&o));
     assert!(!dir.join("assets.txt").exists());
 
-    let o = glint(&["assets", "link", texto(&fonte), "cut.glow", "123"]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    let o = glint(&["assets", "link", path_str(&source), "cut.glow", "123"]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
     assert_eq!(stdout(&o).trim(), "linked: cut.glow = rbxassetid://123");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn assets_ligar_nao_sobrescreve_assets_nao_utf8() {
-    let dir = pasta_temp("assets-latin1");
-    let fonte = dir.join("efeito.glint");
-    std::fs::write(&fonte, "effect teste\ntexture cut = tex/cut.glint\n").unwrap();
-    let original: &[u8] = b"# ids da a\xe7\xe3o\ncut.glow = rbxassetid://9\nwind = rbxassetid://5\n";
+fn assets_link_does_not_overwrite_non_utf8_assets() {
+    let dir = scratch_dir("assets-latin1");
+    let source = dir.join("effect.glint");
+    std::fs::write(&source, "effect test\ntexture cut = tex/cut.glint\n").unwrap();
+    let original: &[u8] = b"# latin1 comment \xe7\xe3o\ncut.glow = rbxassetid://9\nwind = rbxassetid://5\n";
     std::fs::write(dir.join("assets.txt"), original).unwrap();
 
-    let o = glint(&["assets", "link", texto(&fonte), "cut.glow", "123"]);
-    assert_ne!(codigo(&o), 0, "{}", stdout(&o));
+    let o = glint(&["assets", "link", path_str(&source), "cut.glow", "123"]);
+    assert_ne!(code(&o), 0, "{}", stdout(&o));
     assert_eq!(std::fs::read(dir.join("assets.txt")).unwrap(), original);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn assets_ligar_recusa_chave_com_lixo_na_camada() {
-    let dir = pasta_temp("assets-chave-ruim");
-    let fonte = dir.join("efeito.glint");
-    std::fs::write(&fonte, "effect teste\ntexture cut = tex/cut.glint\n").unwrap();
+fn assets_link_refuses_key_with_junk_in_layer() {
+    let dir = scratch_dir("assets-bad-key");
+    let source = dir.join("effect.glint");
+    std::fs::write(&source, "effect test\ntexture cut = tex/cut.glint\n").unwrap();
 
-    // a textura base (`cut`) é válida, mas a camada não pode carregar `=`, espaço ou quebra de linha
-    for ruim in ["cut.a=b", "cut.x y", "cut.x\ny"] {
-        let o = glint(&["assets", "link", texto(&fonte), ruim, "5"]);
-        assert_eq!(codigo(&o), 2, "{ruim:?}: {}", stdout(&o));
-        assert!(!dir.join("assets.txt").exists(), "gravou com {ruim:?}");
+    // the base texture (`cut`) is valid, but the layer cannot carry `=`, a space or a line break
+    for bad in ["cut.a=b", "cut.x y", "cut.x\ny"] {
+        let o = glint(&["assets", "link", path_str(&source), bad, "5"]);
+        assert_eq!(code(&o), 2, "{bad:?}: {}", stdout(&o));
+        assert!(!dir.join("assets.txt").exists(), "wrote with {bad:?}");
     }
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn run_slash_m0_gera_previa_e_numeros() {
-    let dir = pasta_temp("run-slash");
-    let saida = dir.join("saida");
-    let o = glint(&["run", "examples/slash_m0.glint", "--out", texto(&saida)]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    for arq in ["sheet.png", "dense.png", "preview.gif"] {
-        assert!(saida.join(arq).exists(), "falta {arq}");
+fn run_slash_m0_makes_preview_and_numbers() {
+    let dir = scratch_dir("run-slash");
+    let out = dir.join("out");
+    let o = glint(&["run", "examples/slash_m0.glint", "--out", path_str(&out)]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
+    for file in ["sheet.png", "dense.png", "preview.gif"] {
+        assert!(out.join(file).exists(), "missing {file}");
     }
     assert!(stdout(&o).contains("peak"), "{}", stdout(&o));
 
@@ -354,16 +354,16 @@ fn run_slash_m0_gera_previa_e_numeros() {
 }
 
 #[test]
-fn run_textura_inexistente_sai_1() {
-    let dir = pasta_temp("run-inexistente");
-    let fonte = dir.join("efeito.glint");
+fn run_missing_texture_exits_1() {
+    let dir = scratch_dir("run-missing");
+    let source = dir.join("effect.glint");
     std::fs::write(
-        &fonte,
-        "effect x\ntexture x = nao_existe.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = x }\n",
+        &source,
+        "effect x\ntexture x = missing.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = x }\n",
     )
     .unwrap();
-    let o = glint(&["run", texto(&fonte), "--out", texto(&dir.join("saida"))]);
-    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+    let o = glint(&["run", path_str(&source), "--out", path_str(&dir.join("out"))]);
+    assert_eq!(code(&o), 1, "{}", stdout(&o));
     assert!(stdout(&o).contains("texture `x`: file"), "{}", stdout(&o));
     assert!(stdout(&o).contains("does not exist"), "{}", stdout(&o));
 
@@ -371,8 +371,8 @@ fn run_textura_inexistente_sai_1() {
 }
 
 #[test]
-fn run_referencia_com_camada_e_camada_inexistente() {
-    let dir = pasta_temp("run-camada");
+fn run_ref_with_layer_and_missing_layer() {
+    let dir = scratch_dir("run-layer");
     std::fs::write(
         dir.join("t.glint"),
         "tex t 128 grid 2x2\n\
@@ -381,226 +381,225 @@ fn run_referencia_com_camada_e_camada_inexistente() {
          out glow = blur(a, 1px) * 0.6\n",
     )
     .unwrap();
-    let efeito = |camada: &str| {
+    let effect_with = |layer: &str| {
         format!(
-            "effect x\ntexture t = t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a {{ Texture = t.{camada} }}\n"
+            "effect x\ntexture t = t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a {{ Texture = t.{layer} }}\n"
         )
     };
 
-    std::fs::write(dir.join("ok.glint"), efeito("glow")).unwrap();
-    let o = glint(&["run", texto(&dir.join("ok.glint")), "--out", texto(&dir.join("saida"))]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    assert!(dir.join("saida").join("tex").join("t_glow.png").exists());
+    std::fs::write(dir.join("ok.glint"), effect_with("glow")).unwrap();
+    let o = glint(&["run", path_str(&dir.join("ok.glint")), "--out", path_str(&dir.join("out"))]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
+    assert!(dir.join("out").join("tex").join("t_glow.png").exists());
 
-    std::fs::write(dir.join("ruim.glint"), efeito("nada")).unwrap();
-    let o = glint(&["run", texto(&dir.join("ruim.glint")), "--out", texto(&dir.join("saida2"))]);
-    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
-    assert!(stdout(&o).contains("layer `nada` does not exist"), "{}", stdout(&o));
+    std::fs::write(dir.join("bad.glint"), effect_with("none")).unwrap();
+    let o = glint(&["run", path_str(&dir.join("bad.glint")), "--out", path_str(&dir.join("out2"))]);
+    assert_eq!(code(&o), 1, "{}", stdout(&o));
+    assert!(stdout(&o).contains("layer `none` does not exist"), "{}", stdout(&o));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn run_dur_invalida_sai_2() {
-    for d in ["inf", "NaN", "-1", "0"] {
+fn run_invalid_dur_exits_2() {
+    for d in ["inf", "nan", "-1", "0"] {
         let o = glint(&["run", "examples/slash_m0.glint", "--out",
             std::env::temp_dir().join("glint_dur_inv").to_str().unwrap(), "--dur", d]);
-        assert_eq!(codigo(&o), 2, "--dur {d}: {}", stdout(&o));
+        assert_eq!(code(&o), 2, "--dur {d}: {}", stdout(&o));
     }
 }
 
 #[test]
-fn run_trilha_move_o_braco_e_gera_cobertura() {
-    let dir = pasta_temp("run-trilha");
-    let saida = dir.join("saida");
+fn run_track_moves_arm_and_makes_coverage() {
+    let dir = scratch_dir("run-track");
+    let out = dir.join("out");
     let o = glint(&[
         "run",
         "examples/trail_arm.glint",
         "--out",
-        texto(&saida),
+        path_str(&out),
         "--track",
         "examples/arm_track.csv",
     ]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    // Sem a trilha a mão fica parada e o Trail não grava nada; o pico só aparece se ela andou.
-    let fala = stdout(&o);
-    let pico = fala.split("peak ").nth(1).and_then(|r| r.split('%').next()).and_then(|n| n.trim().parse::<f64>().ok());
-    assert!(pico.is_some_and(|p| p > 0.0), "{fala}");
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
+    // Without the track, the hand stays still and the Trail records nothing; the peak only shows if it moved.
+    let said = stdout(&o);
+    let peak = said.split("peak ").nth(1).and_then(|r| r.split('%').next()).and_then(|n| n.trim().parse::<f64>().ok());
+    assert!(peak.is_some_and(|p| p > 0.0), "{said}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn run_fundo_escuro_e_camera_sai_0() {
-    let dir = pasta_temp("run-camera");
-    let saida = dir.join("saida");
-    let o = glint(&["run", "examples/slash.glint", "--background", "dark", "--camera", "0,3,8:0,1.5,-3:60", "--out", texto(&saida)]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+fn run_dark_background_and_camera_exits_0() {
+    let dir = scratch_dir("run-camera");
+    let out = dir.join("out");
+    let o = glint(&["run", "examples/slash.glint", "--background", "dark", "--camera", "0,3,8:0,1.5,-3:60", "--out", path_str(&out)]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn run_camera_mal_formada_ou_fundo_invalido_sai_2() {
+fn run_bad_camera_or_background_exits_2() {
     for args in [["--camera", "1,2"], ["--camera", "1,2,3:0,0,0:abc"], ["--camera", "1,2,3:0,0,0:60:9"], ["--camera", "1,1,1:1,1,1"], ["--background", "blue"]] {
         let o = glint(&["run", "examples/slash.glint", args[0], args[1]]);
-        assert_eq!(codigo(&o), 2, "{args:?}: {}", stdout(&o));
+        assert_eq!(code(&o), 2, "{args:?}: {}", stdout(&o));
     }
 }
 
-/// Roda o glint com `dir` como pasta atual (é ali que nasce `.glint/`, o acervo de impressões).
-/// A Criação é a do repositório (GLINT_CREATION), para o `.glint/config` de `dir` decidir sozinho.
-fn glint_em(dir: &Path, args: &[&str]) -> Output {
+/// Runs glint with `dir` as the current directory (that is where `.glint/` lives, the fingerprint store).
+/// The Creation is the repository's (GLINT_CREATION), so the `.glint/config` in `dir` decides on its own.
+fn glint_in(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_glint"))
         .current_dir(dir)
         .env("GLINT_CREATION",Path::new(env!("CARGO_MANIFEST_DIR")).join("creation"))
         .args(args)
         .output()
-        .expect("não consegui rodar o glint")
+        .expect("could not run glint")
 }
 
-/// Caminho de um arquivo do repositório.
-fn do_repo(rel: &str) -> PathBuf {
+/// Path of a file in the repository.
+fn from_repo(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
 }
 
-/// Cópia do slash anime com outro nome. As texturas viram caminho absoluto, porque a cópia não
-/// mora em `examples/`.
-fn copia_do_slash(dir: &Path, nome: &str) -> PathBuf {
-    let tex = texto_barra(&do_repo("examples/tex"));
-    let fonte = std::fs::read_to_string(do_repo("examples/slash.glint"))
+/// Copy of the anime slash under another name. The textures become absolute paths, because the copy does not live in `examples/`.
+fn copy_of_slash(dir: &Path, name: &str) -> PathBuf {
+    let tex = slash_path(&from_repo("examples/tex"));
+    let source = std::fs::read_to_string(from_repo("examples/slash.glint"))
         .unwrap()
-        .replace("effect slash_blue", &format!("effect {nome}"))
+        .replace("effect slash_blue", &format!("effect {name}"))
         .replace("= tex/", &format!("= {tex}/"));
-    let caminho = dir.join(format!("{nome}.glint"));
-    std::fs::write(&caminho, fonte).unwrap();
-    caminho
+    let path = dir.join(format!("{name}.glint"));
+    std::fs::write(&path, source).unwrap();
+    path
 }
 
-fn texto_barra(p: &Path) -> String {
+fn slash_path(p: &Path) -> String {
     p.display().to_string().replace('\\', "/")
 }
 
 #[test]
-fn run_grava_impressao_e_avisa_copia_antes_do_resumo() {
-    let dir = pasta_temp("unicidade-copia");
-    let o = glint_em(&dir, &["run", texto(&do_repo("examples/slash.glint")), "--out", "s1"]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    let acervo = std::fs::read_to_string(dir.join(".glint").join("fingerprints.json")).expect("grava fingerprints.json");
-    assert!(acervo.contains("\"slash_blue\": {\"silhouette\": \""), "{acervo}");
+fn run_writes_fingerprint_and_warns_copy_before_summary() {
+    let dir = scratch_dir("uniqueness-copy");
+    let o = glint_in(&dir, &["run", path_str(&from_repo("examples/slash.glint")), "--out", "s1"]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
+    let store = std::fs::read_to_string(dir.join(".glint").join("fingerprints.json")).expect("writes fingerprints.json");
+    assert!(store.contains("\"slash_blue\": {\"silhouette\": \""), "{store}");
 
-    // Mesmo efeito, outro nome: a impressão é idêntica, então 100%.
-    let copia = copia_do_slash(&dir, "slash_copia");
-    let o = glint_em(&dir, &["run", texto(&copia), "--out", "s2"]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    // Same effect, other name: the fingerprint is identical, so 100%.
+    let copy = copy_of_slash(&dir, "slash_copy");
+    let o = glint_in(&dir, &["run", path_str(&copy), "--out", "s2"]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
     let s = stdout(&o);
-    let aviso = "WARNING uniqueness: looks 100% like \"slash_blue\" from the same project";
-    assert!(s.contains(aviso), "{s}");
-    assert!(s.find(aviso) < s.find("---"), "aviso depois do resumo:\n{s}");
+    let warning = "WARNING uniqueness: looks 100% like \"slash_blue\" from the same project";
+    assert!(s.contains(warning), "{s}");
+    assert!(s.find(warning) < s.find("---"), "warning after the summary:\n{s}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn slash_anime_contra_realistic_nao_avisa_unicidade() {
-    let dir = pasta_temp("unicidade-estilos");
-    let o = glint_em(&dir, &["run", texto(&do_repo("examples/slash.glint")), "--out", "anime"]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    let o = glint_em(&dir, &["run", texto(&do_repo("creation/recipes/slash_realistic.glint")), "--out", "realistic"]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+fn slash_anime_vs_realistic_no_uniqueness_warning() {
+    let dir = scratch_dir("uniqueness-styles");
+    let o = glint_in(&dir, &["run", path_str(&from_repo("examples/slash.glint")), "--out", "anime"]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
+    let o = glint_in(&dir, &["run", path_str(&from_repo("creation/recipes/slash_realistic.glint")), "--out", "realistic"]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
     assert!(!stdout(&o).contains("WARNING uniqueness"), "{}", stdout(&o));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn custo_avisa_luzes_demais_sem_bloquear() {
-    let dir = pasta_temp("custo-luzes");
-    let mut fonte = String::from("effect luzes\nAttachment a on root\n");
+fn cost_warns_too_many_lights_without_blocking() {
+    let dir = scratch_dir("cost-lights");
+    let mut source = String::from("effect lights\nAttachment a on root\n");
     for k in 0..5 {
-        fonte.push_str(&format!("PointLight l{k} in a {{ Brightness = 1 }}\n"));
+        source.push_str(&format!("PointLight l{k} in a {{ Brightness = 1 }}\n"));
     }
-    let arquivo = dir.join("luzes.glint");
-    std::fs::write(&arquivo, fonte).unwrap();
-    let o = glint_em(&dir, &["run", texto(&arquivo), "--out", "saida"]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    let file = dir.join("lights.glint");
+    std::fs::write(&file, source).unwrap();
+    let o = glint_in(&dir, &["run", path_str(&file), "--out", "out"]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
     assert!(stdout(&o).contains("WARNING cost: 5 PointLight"), "{}", stdout(&o));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn criacao_receita_com_estilo_imprime_partida() {
+fn create_recipe_with_style_prints_starter() {
     let o = glint(&["create", "recipe", "slash", "--style", "anime"]);
-    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
     assert!(s.contains("starter"), "{s}");
     assert!(s.contains("effect slash_blue"), "{s}");
 }
 
 #[test]
-fn criacao_receita_estilo_inexistente_lista_os_que_existem() {
+fn create_recipe_unknown_style_lists_existing() {
     let o = glint(&["create", "recipe", "slash", "--style", "pixel"]);
-    assert_eq!(codigo(&o), 1);
-    let e = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(e.contains("anime") && e.contains("realistic"), "{e}");
+    assert_eq!(code(&o), 1);
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(err.contains("anime") && err.contains("realistic"), "{err}");
 }
 
 #[test]
-fn criacao_spec_topico_lista_principios_e_receitas() {
+fn create_spec_topic_lists_principles_and_recipes() {
     let o = glint(&["spec", "--topic", "creation"]);
-    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
     assert!(s.contains("peak-in-first-quarter"), "{s}");
     assert!(s.contains("slash"), "{s}");
 }
 
 #[test]
-fn criacao_pasta_inexistente_sai_1() {
+fn create_missing_folder_exits_1() {
     let o = Command::new(env!("CARGO_BIN_EXE_glint"))
         .args(["create", "principle", "peak-in-first-quarter"])
-        .env("GLINT_CREATION", "pasta_que_nao_existe_glint")
+        .env("GLINT_CREATION", "folder_that_does_not_exist_glint")
         .output()
-        .expect("não consegui rodar o glint");
-    assert_eq!(codigo(&o), 1);
-    let e = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(e.contains("Creation disabled or not found"), "{e}");
+        .expect("could not run glint");
+    assert_eq!(code(&o), 1);
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(err.contains("Creation disabled or not found"), "{err}");
 }
 
-fn gravar_rgba(caminho: &Path, w: u32, h: u32, rgba: &[u8]) {
-    let arq = std::fs::File::create(caminho).unwrap();
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(arq), w, h);
+fn write_rgba(path: &Path, w: u32, h: u32, rgba: &[u8]) {
+    let file = std::fs::File::create(path).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().unwrap().write_image_data(rgba).unwrap();
 }
 
-fn ler_rgba(caminho: &Path) -> (usize, usize, Vec<u8>) {
-    let arq = std::io::BufReader::new(std::fs::File::open(caminho).unwrap());
-    let mut leitor = png::Decoder::new(arq).read_info().unwrap();
-    let mut buf = vec![0; leitor.output_buffer_size().unwrap()];
-    let info = leitor.next_frame(&mut buf).unwrap();
+fn read_rgba(path: &Path) -> (usize, usize, Vec<u8>) {
+    let file = std::io::BufReader::new(std::fs::File::open(path).unwrap());
+    let mut reader = png::Decoder::new(file).read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
     assert_eq!(info.color_type, png::ColorType::Rgba);
     (info.width as usize, info.height as usize, buf)
 }
 
-/// Quadro quadrado: cinza `g` dentro de uma margem de 4 px, transparente fora.
-fn quadro_cinza(lado: u32, g: u8) -> Vec<u8> {
+/// Square frame: gray `g` inside a 4 px margin, transparent outside.
+fn gray_frame(side: u32, g: u8) -> Vec<u8> {
     let mut v = Vec::new();
-    for y in 0..lado {
-        for x in 0..lado {
-            let dentro = (4..lado - 4).contains(&x) && (4..lado - 4).contains(&y);
-            v.extend(if dentro { [g, g, g, 255] } else { [0, 0, 0, 0] });
+    for y in 0..side {
+        for x in 0..side {
+            let inside = (4..side - 4).contains(&x) && (4..side - 4).contains(&y);
+            v.extend(if inside { [g, g, g, 255] } else { [0, 0, 0, 0] });
         }
     }
     v
 }
 
-/// Quadro 32x32 com forma própria (quadrado, disco, cruz, triângulo), cinza `g`. Formas
-/// diferentes para a folha passar na checagem de shape change. As formas são simétricas
-/// em torno do centro (15,5), com margem de 4 px nas quatro bordas.
-fn quadro_forma(k: usize, g: u8) -> Vec<u8> {
-    let dentro = |x: i32, y: i32| {
-        // Coordenadas dobradas: o centro do quadro fica em 0 e o passo é 2 px.
+/// 32x32 frame with its own shape (square, disc, cross, triangle), gray `g`. Different shapes so the
+/// sheet passes the shape change check. The shapes are symmetric around the center (15,5), with a 4 px
+/// margin on all four edges.
+fn shape_frame(k: usize, g: u8) -> Vec<u8> {
+    let inside = |x: i32, y: i32| {
+        // Folded coordinates: the frame center is at 0 and the step is 2 px.
         let (dx, dy) = (2 * x - 31, 2 * y - 31);
         match k {
             0 => (4..28).contains(&x) && (4..28).contains(&y),
@@ -612,28 +611,28 @@ fn quadro_forma(k: usize, g: u8) -> Vec<u8> {
     let mut v = Vec::new();
     for y in 0..32 {
         for x in 0..32 {
-            v.extend(if dentro(x, y) { [g, g, g, 255] } else { [0, 0, 0, 0] });
+            v.extend(if inside(x, y) { [g, g, g, 255] } else { [0, 0, 0, 0] });
         }
     }
     v
 }
 
 #[test]
-fn tex_importar_grade_2x2_em_ordem_de_linha() {
-    let dir = pasta_temp("tex-importar-grade");
-    let mut nomes = Vec::new();
+fn tex_import_2x2_grid_in_row_order() {
+    let dir = scratch_dir("tex-import-grid");
+    let mut names = Vec::new();
     for k in 0..4usize {
         let p = dir.join(format!("q{k}.png"));
-        gravar_rgba(&p, 32, 32, &quadro_forma(k, 40 + 50 * k as u8));
-        nomes.push(texto(&p).to_string());
+        write_rgba(&p, 32, 32, &shape_frame(k, 40 + 50 * k as u8));
+        names.push(path_str(&p).to_string());
     }
-    let saida = dir.join("folha.png");
-    let mut args = vec!["tex", "import", texto(&saida), "--grid", "2x2"];
-    args.extend(nomes.iter().map(String::as_str));
+    let out = dir.join("sheet.png");
+    let mut args = vec!["tex", "import", path_str(&out), "--grid", "2x2"];
+    args.extend(names.iter().map(String::as_str));
     let o = glint(&args);
-    assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
 
-    let (w, h, rgba) = ler_rgba(&saida);
+    let (w, h, rgba) = read_rgba(&out);
     assert_eq!((w, h), (64, 64));
     let pixel = |x: usize, y: usize| {
         let i = (y * w + x) * 4;
@@ -642,434 +641,434 @@ fn tex_importar_grade_2x2_em_ordem_de_linha() {
     for k in 0..4usize {
         let (ox, oy) = ((k % 2) * 32, (k / 2) * 32);
         let g = 40 + 50 * k as u8;
-        assert_eq!(pixel(ox + 16, oy + 16), [g, g, g, 255], "quadro {}", k + 1);
-        assert_eq!(pixel(ox, oy)[3], 0, "canto do quadro {} deveria ser transparente", k + 1);
+        assert_eq!(pixel(ox + 16, oy + 16), [g, g, g, 255], "frame {}", k + 1);
+        assert_eq!(pixel(ox, oy)[3], 0, "corner of frame {} should be transparent", k + 1);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn tex_importar_preto_branco_recupera_alfa_e_cor() {
-    let dir = pasta_temp("tex-importar-pb");
-    let preto = dir.join("p.png");
-    let branco = dir.join("b.png");
-    // Pixel vermelho com alfa 0.5: sobre preto (0.5,0,0), sobre branco (1,0.5,0.5).
-    gravar_rgba(&preto, 1, 1, &[128, 0, 0, 255]);
-    gravar_rgba(&branco, 1, 1, &[255, 128, 128, 255]);
-    let saida = dir.join("folha.png");
+fn tex_import_black_white_recovers_alpha_and_color() {
+    let dir = scratch_dir("tex-import-bw");
+    let black = dir.join("b.png");
+    let white = dir.join("w.png");
+    // Red pixel with alpha 0.5: over black (0.5,0,0), over white (1,0.5,0.5).
+    write_rgba(&black, 1, 1, &[128, 0, 0, 255]);
+    write_rgba(&white, 1, 1, &[255, 128, 128, 255]);
+    let out = dir.join("sheet.png");
     let o = glint(&[
-        "tex", "import", texto(&saida), "--grid", "1x1", "--black", texto(&preto), "--white", texto(&branco),
+        "tex", "import", path_str(&out), "--grid", "1x1", "--black", path_str(&black), "--white", path_str(&white),
     ]);
-    // Um pixel vermelho visível dispara a regra de moderação do validador (Erro): a folha sai
-    // com código 1 mesmo com alfa e cor certos. Por isso a asserção é 1, e não 0.
-    assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    // A visible red pixel trips the validator's moderation rule (Error): the sheet exits with code 1
+    // even with the right alpha and color. So the assertion is 1, not 0.
+    assert_eq!(code(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     assert!(stdout(&o).contains("moderate"), "{}", stdout(&o));
 
-    let (_, _, rgba) = ler_rgba(&saida);
-    let alfa = rgba[3] as f32 / 255.0;
-    assert!((alfa - 0.5).abs() <= 0.01, "alfa {alfa}");
-    for (c, esperado) in [(0, 1.0f32), (1, 0.0), (2, 0.0)] {
-        let cor = rgba[c] as f32 / 255.0;
-        assert!((cor - esperado).abs() <= 0.02, "canal {c}: {cor}");
+    let (_, _, rgba) = read_rgba(&out);
+    let alpha = rgba[3] as f32 / 255.0;
+    assert!((alpha - 0.5).abs() <= 0.01, "alpha {alpha}");
+    for (c, expected) in [(0, 1.0f32), (1, 0.0), (2, 0.0)] {
+        let color = rgba[c] as f32 / 255.0;
+        assert!((color - expected).abs() <= 0.02, "channel {c}: {color}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn tex_importar_folha_com_erro_sai_1() {
-    let dir = pasta_temp("tex-importar-erro");
-    let mut nomes = Vec::new();
+fn tex_import_sheet_with_error_exits_1() {
+    let dir = scratch_dir("tex-import-error");
+    let mut names = Vec::new();
     for k in 0..4 {
         let p = dir.join(format!("q{k}.png"));
-        // Quatro quadros de mesma forma: a folha gravada tem Erro (não muda de forma).
-        gravar_rgba(&p, 32, 32, &quadro_cinza(32, 100));
-        nomes.push(texto(&p).to_string());
+        // Four frames with the same shape: the written sheet has an Error (it does not change shape).
+        write_rgba(&p, 32, 32, &gray_frame(32, 100));
+        names.push(path_str(&p).to_string());
     }
-    let saida = dir.join("folha.png");
-    let mut args = vec!["tex", "import", texto(&saida), "--grid", "2x2"];
-    args.extend(nomes.iter().map(String::as_str));
+    let out = dir.join("sheet.png");
+    let mut args = vec!["tex", "import", path_str(&out), "--grid", "2x2"];
+    args.extend(names.iter().map(String::as_str));
     let o = glint(&args);
-    assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(code(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     assert!(stdout(&o).contains("not shape"), "{}", stdout(&o));
-    assert!(saida.exists());
+    assert!(out.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn tex_importar_quadros_a_mais_sai_2() {
-    let dir = pasta_temp("tex-importar-excesso");
-    let mut nomes = Vec::new();
+fn tex_import_extra_frames_exits_2() {
+    let dir = scratch_dir("tex-import-excess");
+    let mut names = Vec::new();
     for k in 0..5u8 {
         let p = dir.join(format!("q{k}.png"));
-        gravar_rgba(&p, 32, 32, &quadro_cinza(32, 100));
-        nomes.push(texto(&p).to_string());
+        write_rgba(&p, 32, 32, &gray_frame(32, 100));
+        names.push(path_str(&p).to_string());
     }
-    let saida = dir.join("folha.png");
-    let mut args = vec!["tex", "import", texto(&saida), "--grid", "2x2"];
-    args.extend(nomes.iter().map(String::as_str));
+    let out = dir.join("sheet.png");
+    let mut args = vec!["tex", "import", path_str(&out), "--grid", "2x2"];
+    args.extend(names.iter().map(String::as_str));
     let o = glint(&args);
-    assert_eq!(codigo(&o), 2, "{}", stdout(&o));
+    assert_eq!(code(&o), 2, "{}", stdout(&o));
     assert!(!String::from_utf8_lossy(&o.stderr).is_empty());
-    assert!(!saida.exists());
+    assert!(!out.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Slash numa pasta temporária, com as três texturas ligadas a ids (`assets link`), como o --luau.
-fn slash_com_ids(dir: &Path) -> PathBuf {
-    let caminho = copia_do_slash(dir, "slash_rbx");
+/// Slash in a temporary folder, with the three textures linked to ids (`assets link`), like --luau.
+fn slash_with_ids(dir: &Path) -> PathBuf {
+    let path = copy_of_slash(dir, "slash_rbx");
     for (tex, id) in [("cut", "1001"), ("wind", "1002"), ("spec", "1003")] {
-        let o = glint(&["assets", "link", texto(&caminho), tex, id]);
-        assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+        let o = glint(&["assets", "link", path_str(&path), tex, id]);
+        assert_eq!(code(&o), 0, "{}", stdout(&o));
     }
-    caminho
+    path
 }
 
-/// Lê o .rbxmx de volta com o rbx_xml (o mesmo leitor que o teste usa para conferir a ida e volta).
-fn le_rbxmx(p: &Path) -> WeakDom {
-    let f = std::fs::File::open(p).expect("o export gravou o .rbxmx");
-    rbx_xml::from_reader_default(f).expect("o .rbxmx lê de volta")
+/// Reads the .rbxmx back with rbx_xml (the same reader the test uses to check the round trip).
+fn read_rbxmx(p: &Path) -> WeakDom {
+    let f = std::fs::File::open(p).expect("export wrote the .rbxmx");
+    rbx_xml::from_reader_default(f).expect("the .rbxmx reads back")
 }
 
-/// Valor de uma prop da instância (o banco indexa por Ustr).
-fn prop<'a>(i: &'a Instance, nome: &str) -> Option<&'a Variant> {
-    i.properties.get(&rbx_dom_weak::ustr(nome))
+/// Value of an instance prop (the database indexes by Ustr).
+fn prop<'a>(i: &'a Instance, name: &str) -> Option<&'a Variant> {
+    i.properties.get(&rbx_dom_weak::ustr(name))
 }
 
-/// Instância pela classe e pelo nome, em qualquer nível do arquivo.
-fn acha<'a>(dom: &'a WeakDom, classe: &str, nome: &str) -> &'a Instance {
+/// Instance by class and name, at any level of the file.
+fn find_inst<'a>(dom: &'a WeakDom, class: &str, name: &str) -> &'a Instance {
     dom.descendants()
-        .find(|i| i.class.as_str() == classe && i.name == nome)
-        .unwrap_or_else(|| panic!("falta {classe} `{nome}` no .rbxmx"))
+        .find(|i| i.class.as_str() == class && i.name == name)
+        .unwrap_or_else(|| panic!("missing {class} `{name}` in the .rbxmx"))
 }
 
 #[test]
-fn export_rbxmx_slash_volta_com_emissor_luz_e_modulo() {
-    let dir = pasta_temp("rbxmx-slash");
-    let glint_arq = slash_com_ids(&dir);
-    let saida = dir.join("slash.rbxmx");
-    let o = glint(&["export", texto(&glint_arq), "--rbxmx", texto(&saida)]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+fn export_rbxmx_slash_round_trips_with_emitter_light_and_module() {
+    let dir = scratch_dir("rbxmx-slash");
+    let glint_file = slash_with_ids(&dir);
+    let out = dir.join("slash.rbxmx");
+    let o = glint(&["export", path_str(&glint_file), "--rbxmx", path_str(&out)]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
 
-    let dom = le_rbxmx(&saida);
-    let core = acha(&dom, "ParticleEmitter", "core");
+    let dom = read_rbxmx(&out);
+    let core = find_inst(&dom, "ParticleEmitter", "core");
     assert_eq!(prop(core, "Rate"), Some(&Variant::Float32(0.0)));
-    let Some(Variant::NumberRange(vida)) = prop(core, "Lifetime") else {
-        panic!("Lifetime do core não é NumberRange: {:?}", prop(core, "Lifetime"));
+    let Some(Variant::NumberRange(life)) = prop(core, "Lifetime") else {
+        panic!("Lifetime of core is not NumberRange: {:?}", prop(core, "Lifetime"));
     };
-    assert!((vida.min - 0.25).abs() < 1e-6 && (vida.max - 0.3).abs() < 1e-6, "{vida:?}");
+    assert!((life.min - 0.25).abs() < 1e-6 && (life.max - 0.3).abs() < 1e-6, "{life:?}");
 
-    let flash = acha(&dom, "PointLight", "flash");
+    let flash = find_inst(&dom, "PointLight", "flash");
     assert_eq!(prop(flash, "Range"), Some(&Variant::Float32(10.0)));
-    // Color3 (blue.2 = #7FD4FF) e Enum lidos de volta com o tipo do banco.
-    let Some(Variant::Color3(cor)) = prop(flash, "Color") else {
-        panic!("Color do flash não é Color3: {:?}", prop(flash, "Color"));
+    // Color3 (blue.2 = #7FD4FF) and Enum read back with the database type.
+    let Some(Variant::Color3(color)) = prop(flash, "Color") else {
+        panic!("Color of flash is not Color3: {:?}", prop(flash, "Color"));
     };
-    assert!((cor.r - 127.0 / 255.0).abs() < 1e-3 && (cor.g - 212.0 / 255.0).abs() < 1e-3 && cor.b > 0.99, "{cor:?}");
+    assert!((color.r - 127.0 / 255.0).abs() < 1e-3 && (color.g - 212.0 / 255.0).abs() < 1e-3 && color.b > 0.99, "{color:?}");
     let orient = rbx_reflection_database::get_bundled()
         .enums
         .get("ParticleOrientation")
         .and_then(|e| e.items.get("VelocityPerpendicular"))
         .copied()
-        .expect("item do banco");
+        .expect("database item");
     assert_eq!(prop(core, "Orientation"), Some(&Variant::Enum(rbx_dom_weak::types::Enum::from_u32(orient))));
 
-    // Attachment `center` grava CFrame com o `at (0, 1.5, -3)`: Position não sobrevive ao .rbxmx.
-    let centro = acha(&dom, "Attachment", "center");
-    let Some(Variant::CFrame(cf)) = prop(centro, "CFrame") else {
-        panic!("CFrame do centro não é CFrame: {:?}", prop(centro, "CFrame"));
+    // Attachment `center` writes CFrame with `at (0, 1.5, -3)`: Position does not survive the .rbxmx.
+    let center = find_inst(&dom, "Attachment", "center");
+    let Some(Variant::CFrame(cf)) = prop(center, "CFrame") else {
+        panic!("CFrame of center is not CFrame: {:?}", prop(center, "CFrame"));
     };
     let p = cf.position;
     assert!(p.x.abs() < 1e-6 && (p.y - 1.5).abs() < 1e-6 && (p.z + 3.0).abs() < 1e-6, "{p:?}");
 
-    let modulo = acha(&dom, "ModuleScript", "Effect");
-    let Some(Variant::String(fonte)) = prop(modulo, "Source") else {
-        panic!("Source do Efeito não é texto");
+    let module = find_inst(&dom, "ModuleScript", "Effect");
+    let Some(Variant::String(source)) = prop(module, "Source") else {
+        panic!("Source of Effect is not text");
     };
-    assert!(fonte.contains("function M.play"), "{fonte}");
+    assert!(source.contains("function M.play"), "{source}");
 
-    // Âncora usada pelo efeito (root, onde está o centro): Part invisível e ancorada, dentro de Modelo.
-    let ancora = acha(&dom, "Part", "Anchor_root");
-    assert_eq!(prop(ancora, "Transparency"), Some(&Variant::Float32(1.0)));
-    assert_eq!(prop(ancora, "Anchored"), Some(&Variant::Bool(true)));
+    // Anchor used by the effect (root, where the center is): an invisible, anchored Part, inside Model.
+    let anchor = find_inst(&dom, "Part", "Anchor_root");
+    assert_eq!(prop(anchor, "Transparency"), Some(&Variant::Float32(1.0)));
+    assert_eq!(prop(anchor, "Anchored"), Some(&Variant::Bool(true)));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn export_rbxmx_marco2_beam_aponta_para_o_attachment_mao() {
-    let dir = pasta_temp("rbxmx-milestone2");
-    let saida = dir.join("milestone2.rbxmx");
-    let o = glint(&["export", texto(&do_repo("examples/milestone2.glint")), "--rbxmx", texto(&saida)]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+fn export_rbxmx_milestone2_beam_points_to_hand_attachment() {
+    let dir = scratch_dir("rbxmx-milestone2");
+    let out = dir.join("milestone2.rbxmx");
+    let o = glint(&["export", path_str(&from_repo("examples/milestone2.glint")), "--rbxmx", path_str(&out)]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
 
-    let dom = le_rbxmx(&saida);
-    let feixe = acha(&dom, "Beam", "beam");
-    let Some(Variant::Ref(a0)) = prop(feixe, "Attachment0") else {
-        panic!("Attachment0 do beam não é Ref: {:?}", prop(feixe, "Attachment0"));
+    let dom = read_rbxmx(&out);
+    let beam = find_inst(&dom, "Beam", "beam");
+    let Some(Variant::Ref(a0)) = prop(beam, "Attachment0") else {
+        panic!("Attachment0 of beam is not Ref: {:?}", prop(beam, "Attachment0"));
     };
-    let alvo = dom.get_by_ref(*a0).expect("a Ref aponta para uma instância do arquivo");
-    assert_eq!((alvo.class.as_str(), alvo.name.as_str()), ("Attachment", "hand"));
+    let target = dom.get_by_ref(*a0).expect("the Ref points to an instance in the file");
+    assert_eq!((target.class.as_str(), target.name.as_str()), ("Attachment", "hand"));
 
-    // ColorSequence [0:#FFFFFF, 1:#7FD4FF] lida de volta: dois pontos, o último com o azul certo.
-    let Some(Variant::ColorSequence(cs)) = prop(feixe, "Color") else {
-        panic!("Color do beam não é ColorSequence: {:?}", prop(feixe, "Color"));
+    // ColorSequence [0:#FFFFFF, 1:#7FD4FF] read back: two points, the last with the right blue.
+    let Some(Variant::ColorSequence(cs)) = prop(beam, "Color") else {
+        panic!("Color of beam is not ColorSequence: {:?}", prop(beam, "Color"));
     };
     assert_eq!(cs.keypoints.len(), 2);
-    let fim = cs.keypoints[1].color;
+    let end = cs.keypoints[1].color;
     assert!((cs.keypoints[1].time - 1.0).abs() < 1e-6, "{:?}", cs.keypoints[1].time);
-    assert!((fim.r - 127.0 / 255.0).abs() < 1e-3 && (fim.g - 212.0 / 255.0).abs() < 1e-3, "{fim:?}");
+    assert!((end.r - 127.0 / 255.0).abs() < 1e-3 && (end.g - 212.0 / 255.0).abs() < 1e-3, "{end:?}");
 
-    // Part `center` no `at (0, 1.5, -3)` como CFrame, como o Attachment.
-    let centro = acha(&dom, "Part", "center");
-    let Some(Variant::CFrame(cf)) = prop(centro, "CFrame") else {
-        panic!("CFrame da Part não é CFrame: {:?}", prop(centro, "CFrame"));
+    // Part `center` at `at (0, 1.5, -3)` as CFrame, like the Attachment.
+    let center = find_inst(&dom, "Part", "center");
+    let Some(Variant::CFrame(cf)) = prop(center, "CFrame") else {
+        panic!("CFrame of the Part is not CFrame: {:?}", prop(center, "CFrame"));
     };
     assert!((cf.position.y - 1.5).abs() < 1e-6 && (cf.position.z + 3.0).abs() < 1e-6, "{:?}", cf.position);
 
-    // Efeito de tela fica na pasta Camera, dentro de Modelo.
-    acha(&dom, "Folder", "Camera");
-    acha(&dom, "ColorCorrectionEffect", "color");
+    // Screen effect stays in the Camera folder, inside Model.
+    find_inst(&dom, "Folder", "Camera");
+    find_inst(&dom, "ColorCorrectionEffect", "color");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn export_rbxmx_textura_sem_id_sai_1_e_nao_grava() {
-    let dir = pasta_temp("rbxmx-sem-id");
-    let glint_arq = copia_do_slash(&dir, "sem_id");
-    let saida = dir.join("sem_id.rbxmx");
-    let o = glint(&["export", texto(&glint_arq), "--rbxmx", texto(&saida)]);
-    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
+fn export_rbxmx_texture_without_id_exits_1_and_writes_nothing() {
+    let dir = scratch_dir("rbxmx-no-id");
+    let glint_file = copy_of_slash(&dir, "no_id");
+    let out = dir.join("no_id.rbxmx");
+    let o = glint(&["export", path_str(&glint_file), "--rbxmx", path_str(&out)]);
+    assert_eq!(code(&o), 1, "{}", stdout(&o));
     assert!(stdout(&o).contains("texture `cut` has no id: run glint assets link"), "{}", stdout(&o));
-    assert!(!saida.exists());
+    assert!(!out.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Linha do .glint que começa por `prefixo`.
-fn linha_de<'a>(fonte: &'a str, prefixo: &str) -> &'a str {
-    fonte.lines().find(|l| l.starts_with(prefixo)).unwrap_or_else(|| panic!("falta `{prefixo}`:\n{fonte}"))
+/// Line of the .glint that starts with `prefix`.
+fn line_of<'a>(source: &'a str, prefix: &str) -> &'a str {
+    source.lines().find(|l| l.starts_with(prefix)).unwrap_or_else(|| panic!("missing `{prefix}`:\n{source}"))
 }
 
 #[test]
-fn import_marco2_volta_com_check_limpo_e_props_fora_do_padrao() {
-    let dir = pasta_temp("import-milestone2");
+fn import_milestone2_round_trips_with_clean_check_and_non_default_props() {
+    let dir = scratch_dir("import-milestone2");
     let rbxmx = dir.join("milestone2.rbxmx");
-    let o = glint(&["export", texto(&do_repo("examples/milestone2.glint")), "--rbxmx", texto(&rbxmx)]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    let saida = dir.join("milestone2_volta.glint");
-    let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
-    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
-    let aviso = String::from_utf8_lossy(&o.stderr);
+    let o = glint(&["export", path_str(&from_repo("examples/milestone2.glint")), "--rbxmx", path_str(&rbxmx)]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
+    let out = dir.join("milestone2_back.glint");
+    let o = glint(&["import", path_str(&rbxmx), "-o", path_str(&out)]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let warning = String::from_utf8_lossy(&o.stderr);
     assert!(
-        aviso.contains("texture rbxassetid://1: no file for the preview; link a texture with glint assets link"),
-        "{aviso}"
+        warning.contains("texture rbxassetid://1: no file for the preview; link a texture with glint assets link"),
+        "{warning}"
     );
 
-    let c = glint(&["check", texto(&saida)]);
-    assert_eq!(codigo(&c), 0, "{}", stdout(&c));
-    assert!(!stdout(&c).contains("ERRO"), "{}", stdout(&c));
+    let c = glint(&["check", path_str(&out)]);
+    assert_eq!(code(&c), 0, "{}", stdout(&c));
+    assert!(!stdout(&c).contains("ERROR"), "{}", stdout(&c));
 
-    let fonte = std::fs::read_to_string(&saida).unwrap();
-    assert!(fonte.starts_with("effect milestone2\nstyle free\n"), "{fonte}");
-    assert!(fonte.contains("# timeline: see ModuleScript Effect (not imported)"), "{fonte}");
-    assert!(!fonte.contains("Anchor_"), "{fonte}");
-    // Âncoras vêm das Parts Anchor_ (hand, weapon.tip, root) ou viram world, com a posição.
-    assert!(linha_de(&fonte, "Attachment hand").starts_with("Attachment hand on hand at (0, 0, 0)"), "{fonte}");
-    assert!(linha_de(&fonte, "Attachment tip").starts_with("Attachment tip on weapon.tip at"), "{fonte}");
-    assert!(linha_de(&fonte, "Part center").starts_with("Part center on world at (0, 1.5, -3)"), "{fonte}");
-    // Props fora do padrão voltam; as iguais ao padrão do banco (Segments, Scale, Size do Bloom...) não.
-    let beam = linha_de(&fonte, "Beam beam in hand");
-    for trecho in ["Width0 = 0.2", "Color = [0:#FFFFFF, 1:#7FD4FF]", "Transparency = [0:0, 1:0.5]", "Attachment1 = tip"] {
-        assert!(beam.contains(trecho), "{beam}");
+    let source = std::fs::read_to_string(&out).unwrap();
+    assert!(source.starts_with("effect milestone2\nstyle free\n"), "{source}");
+    assert!(source.contains("# timeline: see ModuleScript Effect (not imported)"), "{source}");
+    assert!(!source.contains("Anchor_"), "{source}");
+    // Anchors come from the Anchor_ Parts (hand, weapon.tip, root) or become world, with the position.
+    assert!(line_of(&source, "Attachment hand").starts_with("Attachment hand on hand at (0, 0, 0)"), "{source}");
+    assert!(line_of(&source, "Attachment tip").starts_with("Attachment tip on weapon.tip at"), "{source}");
+    assert!(line_of(&source, "Part center").starts_with("Part center on world at (0, 1.5, -3)"), "{source}");
+    // Non-default props come back; the ones equal to the database default (Segments, Scale, Bloom's Size...) do not.
+    let beam = line_of(&source, "Beam beam in hand");
+    for part in ["Width0 = 0.2", "Color = [0:#FFFFFF, 1:#7FD4FF]", "Transparency = [0:0, 1:0.5]", "Attachment1 = tip"] {
+        assert!(beam.contains(part), "{beam}");
     }
     assert!(!beam.contains("Segments") && !beam.contains("LightInfluence"), "{beam}");
-    assert_eq!(linha_de(&fonte, "Highlight focus"), "Highlight focus on target", "{fonte}");
-    let cor = linha_de(&fonte, "ColorCorrectionEffect color on camera");
-    for trecho in ["Brightness = 0.05", "Contrast = 0.1", "Saturation = 0.1"] {
-        assert!(cor.contains(trecho), "{cor}");
+    assert_eq!(line_of(&source, "Highlight focus"), "Highlight focus on target", "{source}");
+    let color = line_of(&source, "ColorCorrectionEffect color on camera");
+    for part in ["Brightness = 0.05", "Contrast = 0.1", "Saturation = 0.1"] {
+        assert!(color.contains(part), "{color}");
     }
-    let bloom = linha_de(&fonte, "BloomEffect glow on camera");
+    let bloom = line_of(&source, "BloomEffect glow on camera");
     assert!(bloom.contains("Intensity = 0.5") && bloom.contains("Threshold = 0.9"), "{bloom}");
-    assert!(linha_de(&fonte, "SpecialMesh sphere in center").contains("MeshType = Sphere"), "{fonte}");
-    assert!(linha_de(&fonte, "Decal mark in center").contains("Texture = rbxassetid://1"), "{fonte}");
+    assert!(line_of(&source, "SpecialMesh sphere in center").contains("MeshType = Sphere"), "{source}");
+    assert!(line_of(&source, "Decal mark in center").contains("Texture = rbxassetid://1"), "{source}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn import_classe_desconhecida_vira_comentario_e_aviso() {
-    let dir = pasta_temp("import-desconhecida");
+fn import_unknown_class_becomes_comment_and_warning() {
+    let dir = scratch_dir("import-unknown");
     let rbxmx = dir.join("x.rbxmx");
     let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
-    let raiz = dom.root_ref();
-    let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
-    let modelo = dom.insert(pasta, InstanceBuilder::new("Folder").with_name("Model"));
-    let ancora = dom.insert(modelo, InstanceBuilder::new("Part").with_name("Anchor_root"));
-    dom.insert(ancora, InstanceBuilder::new("Sound").with_name("passos"));
+    let root = dom.root_ref();
+    let folder = dom.insert(root, InstanceBuilder::new("Folder").with_name("x"));
+    let model = dom.insert(folder, InstanceBuilder::new("Folder").with_name("Model"));
+    let anchor = dom.insert(model, InstanceBuilder::new("Part").with_name("Anchor_root"));
+    dom.insert(anchor, InstanceBuilder::new("Sound").with_name("steps"));
     let mut f = std::fs::File::create(&rbxmx).unwrap();
-    rbx_xml::to_writer_default(&mut f, &dom, &[pasta]).unwrap();
+    rbx_xml::to_writer_default(&mut f, &dom, &[folder]).unwrap();
     drop(f);
 
-    let saida = dir.join("x.glint");
-    let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
-    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
-    let fonte = std::fs::read_to_string(&saida).unwrap();
-    assert!(fonte.starts_with("effect x\n"), "{fonte}");
-    assert!(fonte.contains("# skipped: Sound passos\n"), "{fonte}");
-    let aviso = String::from_utf8_lossy(&o.stderr);
-    assert!(aviso.contains("class Sound is not accepted by Glint; passos was left out"), "{aviso}");
-    let c = glint(&["check", texto(&saida)]);
-    assert_eq!(codigo(&c), 0, "{}", stdout(&c));
-    assert!(!stdout(&c).contains("ERRO"), "{}", stdout(&c));
+    let out = dir.join("x.glint");
+    let o = glint(&["import", path_str(&rbxmx), "-o", path_str(&out)]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let source = std::fs::read_to_string(&out).unwrap();
+    assert!(source.starts_with("effect x\n"), "{source}");
+    assert!(source.contains("# skipped: Sound steps\n"), "{source}");
+    let warning = String::from_utf8_lossy(&o.stderr);
+    assert!(warning.contains("class Sound is not accepted by Glint; steps was left out"), "{warning}");
+    let c = glint(&["check", path_str(&out)]);
+    assert_eq!(code(&c), 0, "{}", stdout(&c));
+    assert!(!stdout(&c).contains("ERROR"), "{}", stdout(&c));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn import_nome_com_espaco_recusa_sem_gravar() {
-    let dir = pasta_temp("import-nome-invalido");
+fn import_name_with_space_refuses_without_writing() {
+    let dir = scratch_dir("import-invalid-name");
     let rbxmx = dir.join("milestone2.rbxmx");
-    let o = glint(&["export", texto(&do_repo("examples/milestone2.glint")), "--rbxmx", texto(&rbxmx)]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    // Renomeia a Attachment `hand` para `hand full` no modelo.
+    let o = glint(&["export", path_str(&from_repo("examples/milestone2.glint")), "--rbxmx", path_str(&rbxmx)]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
+    // Renames the Attachment `hand` to `hand full` in the model.
     let mut dom = rbx_xml::from_reader_default(std::fs::File::open(&rbxmx).unwrap()).unwrap();
-    let mao = dom.descendants().find(|i| i.name == "hand").unwrap().referent();
-    dom.get_by_ref_mut(mao).unwrap().name = "hand full".to_string();
+    let hand_ref = dom.descendants().find(|i| i.name == "hand").unwrap().referent();
+    dom.get_by_ref_mut(hand_ref).unwrap().name = "hand full".to_string();
     let mut f = std::fs::File::create(&rbxmx).unwrap();
     rbx_xml::to_writer_default(&mut f, &dom, dom.root().children()).unwrap();
     drop(f);
 
-    let saida = dir.join("volta.glint");
-    let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
-    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
-    let erro = String::from_utf8_lossy(&o.stderr);
-    assert!(erro.contains("Attachment `hand full` is not an identifier"), "{erro}");
-    assert!(!saida.exists());
+    let out = dir.join("back.glint");
+    let o = glint(&["import", path_str(&rbxmx), "-o", path_str(&out)]);
+    assert_eq!(code(&o), 1, "{}", stdout(&o));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("Attachment `hand full` is not an identifier"), "{err}");
+    assert!(!out.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn import_particula_em_ancora_ganha_attachment_de_apoio() {
-    let dir = pasta_temp("import-ancora-particula");
+fn import_particle_on_anchor_gets_support_attachment() {
+    let dir = scratch_dir("import-anchor-particle");
     let rbxmx = dir.join("x.rbxmx");
     let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
-    let raiz = dom.root_ref();
-    let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
-    let ancora = dom.insert(pasta, InstanceBuilder::new("Part").with_name("Anchor_root"));
-    // Emissor direto na Part de âncora ganha um Attachment de apoio no mesmo lugar (aviso avisa).
-    dom.insert(ancora, InstanceBuilder::new("ParticleEmitter").with_name("smoke"));
-    let ponta = dom.insert(ancora, InstanceBuilder::new("Attachment").with_name("tip"));
-    dom.insert(ponta, InstanceBuilder::new("ParticleEmitter").with_name("glow"));
+    let root = dom.root_ref();
+    let folder = dom.insert(root, InstanceBuilder::new("Folder").with_name("x"));
+    let anchor = dom.insert(folder, InstanceBuilder::new("Part").with_name("Anchor_root"));
+    // Emitter directly on the anchor Part gets a support Attachment in the same place (the warning says so).
+    dom.insert(anchor, InstanceBuilder::new("ParticleEmitter").with_name("smoke"));
+    let tip = dom.insert(anchor, InstanceBuilder::new("Attachment").with_name("tip"));
+    dom.insert(tip, InstanceBuilder::new("ParticleEmitter").with_name("glow"));
     let mut f = std::fs::File::create(&rbxmx).unwrap();
-    rbx_xml::to_writer_default(&mut f, &dom, &[pasta]).unwrap();
+    rbx_xml::to_writer_default(&mut f, &dom, &[folder]).unwrap();
     drop(f);
 
-    let saida = dir.join("x.glint");
-    let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
-    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
-    let aviso = String::from_utf8_lossy(&o.stderr);
+    let out = dir.join("x.glint");
+    let o = glint(&["import", path_str(&rbxmx), "-o", path_str(&out)]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let warning = String::from_utf8_lossy(&o.stderr);
     assert!(
-        aviso.contains("ParticleEmitter smoke: parent Anchor_root is not an Attachment; Attachment smoke_point created for it"),
-        "{aviso}"
+        warning.contains("ParticleEmitter smoke: parent Anchor_root is not an Attachment; Attachment smoke_point created for it"),
+        "{warning}"
     );
 
-    let fonte = std::fs::read_to_string(&saida).unwrap();
-    assert_eq!(linha_de(&fonte, "Attachment smoke_point"), "Attachment smoke_point on root at (0, 0, 0)", "{fonte}");
-    assert_eq!(linha_de(&fonte, "layer smoke:"), "layer smoke: ParticleEmitter in smoke_point", "{fonte}");
-    assert!(linha_de(&fonte, "Attachment tip").starts_with("Attachment tip on root at"), "{fonte}");
-    assert!(linha_de(&fonte, "layer glow:").starts_with("layer glow: ParticleEmitter in tip"), "{fonte}");
+    let source = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(line_of(&source, "Attachment smoke_point"), "Attachment smoke_point on root at (0, 0, 0)", "{source}");
+    assert_eq!(line_of(&source, "layer smoke:"), "layer smoke: ParticleEmitter in smoke_point", "{source}");
+    assert!(line_of(&source, "Attachment tip").starts_with("Attachment tip on root at"), "{source}");
+    assert!(line_of(&source, "layer glow:").starts_with("layer glow: ParticleEmitter in tip"), "{source}");
 
-    let c = glint(&["check", texto(&saida)]);
-    assert_eq!(codigo(&c), 0, "{}", stdout(&c));
-    assert!(!stdout(&c).contains("ERRO"), "{}", stdout(&c));
+    let c = glint(&["check", path_str(&out)]);
+    assert_eq!(code(&c), 0, "{}", stdout(&c));
+    assert!(!stdout(&c).contains("ERROR"), "{}", stdout(&c));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Monta um .rbxmx com `dom` (já montado) e devolve o caminho.
-fn grava_rbxmx(dir: &Path, dom: &WeakDom, pastas: &[Ref]) -> PathBuf {
-    let caminho = dir.join("x.rbxmx");
-    let mut f = std::fs::File::create(&caminho).unwrap();
-    rbx_xml::to_writer_default(&mut f, dom, pastas).unwrap();
-    caminho
+/// Writes a .rbxmx with `dom` (already built) and returns the path.
+fn write_rbxmx(dir: &Path, dom: &WeakDom, folders: &[Ref]) -> PathBuf {
+    let path = dir.join("x.rbxmx");
+    let mut f = std::fs::File::create(&path).unwrap();
+    rbx_xml::to_writer_default(&mut f, dom, folders).unwrap();
+    path
 }
 
-/// Roda `import -o` e confere que o .glint gravado não tem Erro no check. Devolve o texto.
-fn importa_limpo(rbxmx: &Path, saida: &Path) -> String {
-    let o = glint(&["import", texto(rbxmx), "-o", texto(saida)]);
-    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
-    let c = glint(&["check", texto(saida)]);
-    assert!(!stdout(&c).contains("ERRO"), "{}", stdout(&c));
-    std::fs::read_to_string(saida).unwrap()
-}
-
-#[test]
-fn import_filho_de_objeto_ignorado_tambem_fica_de_fora() {
-    let dir = pasta_temp("import-filho-ignorado");
-    let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
-    let raiz = dom.root_ref();
-    let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
-    // Model não é Folder: a Part sai, e o SpecialMesh dentro dela não pode apontar para a Part.
-    let modelo = dom.insert(pasta, InstanceBuilder::new("Model").with_name("Model"));
-    let centro = dom.insert(modelo, InstanceBuilder::new("Part").with_name("center"));
-    dom.insert(centro, InstanceBuilder::new("SpecialMesh").with_name("sphere"));
-    let rbxmx = grava_rbxmx(&dir, &dom, &[pasta]);
-
-    let saida = dir.join("x.glint");
-    let fonte = importa_limpo(&rbxmx, &saida);
-    assert!(fonte.contains("# skipped: Part center\n"), "{fonte}");
-    assert!(fonte.contains("# skipped: SpecialMesh sphere\n"), "{fonte}");
-    assert!(!fonte.contains("in center"), "{fonte}");
-    let _ = std::fs::remove_dir_all(&dir);
+/// Runs `import -o` and checks that the written .glint has no Error in check. Returns the text.
+fn import_clean(rbxmx: &Path, out: &Path) -> String {
+    let o = glint(&["import", path_str(rbxmx), "-o", path_str(out)]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let c = glint(&["check", path_str(out)]);
+    assert!(!stdout(&c).contains("ERROR"), "{}", stdout(&c));
+    std::fs::read_to_string(out).unwrap()
 }
 
 #[test]
-fn import_ancora_fora_da_lista_fica_de_fora_com_aviso() {
-    let dir = pasta_temp("import-ancora-fora");
+fn import_ignored_object_child_also_left_out() {
+    let dir = scratch_dir("import-ignored-child");
     let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
-    let raiz = dom.root_ref();
-    let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
-    let ancora = dom.insert(pasta, InstanceBuilder::new("Part").with_name("Anchor_foo"));
-    dom.insert(ancora, InstanceBuilder::new("Attachment").with_name("a"));
-    let rbxmx = grava_rbxmx(&dir, &dom, &[pasta]);
+    let root = dom.root_ref();
+    let folder = dom.insert(root, InstanceBuilder::new("Folder").with_name("x"));
+    // Model is not a Folder: the Part is left out, and the SpecialMesh inside it cannot point to the Part.
+    let model = dom.insert(folder, InstanceBuilder::new("Model").with_name("Model"));
+    let center = dom.insert(model, InstanceBuilder::new("Part").with_name("center"));
+    dom.insert(center, InstanceBuilder::new("SpecialMesh").with_name("sphere"));
+    let rbxmx = write_rbxmx(&dir, &dom, &[folder]);
 
-    let saida = dir.join("x.glint");
-    let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
-    assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
-    let aviso = String::from_utf8_lossy(&o.stderr);
-    assert!(aviso.contains("Anchor_foo is not a Glint anchor"), "{aviso}");
-    let fonte = std::fs::read_to_string(&saida).unwrap();
-    assert!(fonte.contains("# skipped: Attachment a\n"), "{fonte}");
-    assert!(!fonte.contains("on foo"), "{fonte}");
-    let c = glint(&["check", texto(&saida)]);
-    assert_eq!(codigo(&c), 0, "{}", stdout(&c));
-    assert!(!stdout(&c).contains("ERRO"), "{}", stdout(&c));
+    let out = dir.join("x.glint");
+    let source = import_clean(&rbxmx, &out);
+    assert!(source.contains("# skipped: Part center\n"), "{source}");
+    assert!(source.contains("# skipped: SpecialMesh sphere\n"), "{source}");
+    assert!(!source.contains("in center"), "{source}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn import_particula_em_part_ganha_attachment_no_lugar_da_part() {
-    let dir = pasta_temp("import-particula-part");
+fn import_anchor_outside_list_left_out_with_warning() {
+    let dir = scratch_dir("import-anchor-outside");
     let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
-    let raiz = dom.root_ref();
-    let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
-    let modelo = dom.insert(pasta, InstanceBuilder::new("Folder").with_name("Model"));
-    let p = dom.insert(modelo, InstanceBuilder::new("Part").with_name("p"));
+    let root = dom.root_ref();
+    let folder = dom.insert(root, InstanceBuilder::new("Folder").with_name("x"));
+    let anchor = dom.insert(folder, InstanceBuilder::new("Part").with_name("Anchor_foo"));
+    dom.insert(anchor, InstanceBuilder::new("Attachment").with_name("a"));
+    let rbxmx = write_rbxmx(&dir, &dom, &[folder]);
+
+    let out = dir.join("x.glint");
+    let o = glint(&["import", path_str(&rbxmx), "-o", path_str(&out)]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let warning = String::from_utf8_lossy(&o.stderr);
+    assert!(warning.contains("Anchor_foo is not a Glint anchor"), "{warning}");
+    let source = std::fs::read_to_string(&out).unwrap();
+    assert!(source.contains("# skipped: Attachment a\n"), "{source}");
+    assert!(!source.contains("on foo"), "{source}");
+    let c = glint(&["check", path_str(&out)]);
+    assert_eq!(code(&c), 0, "{}", stdout(&c));
+    assert!(!stdout(&c).contains("ERROR"), "{}", stdout(&c));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn import_particle_on_part_gets_attachment_in_part_place() {
+    let dir = scratch_dir("import-particle-part");
+    let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
+    let root = dom.root_ref();
+    let folder = dom.insert(root, InstanceBuilder::new("Folder").with_name("x"));
+    let model = dom.insert(folder, InstanceBuilder::new("Folder").with_name("Model"));
+    let p = dom.insert(model, InstanceBuilder::new("Part").with_name("p"));
     dom.insert(p, InstanceBuilder::new("ParticleEmitter").with_name("e"));
-    let rbxmx = grava_rbxmx(&dir, &dom, &[pasta]);
+    let rbxmx = write_rbxmx(&dir, &dom, &[folder]);
 
-    let saida = dir.join("x.glint");
-    let fonte = importa_limpo(&rbxmx, &saida);
-    assert_eq!(linha_de(&fonte, "Attachment e_point"), "Attachment e_point on world at (0, 0, 0)", "{fonte}");
-    assert_eq!(linha_de(&fonte, "layer e:"), "layer e: ParticleEmitter in e_point", "{fonte}");
+    let out = dir.join("x.glint");
+    let source = import_clean(&rbxmx, &out);
+    assert_eq!(line_of(&source, "Attachment e_point"), "Attachment e_point on world at (0, 0, 0)", "{source}");
+    assert_eq!(line_of(&source, "layer e:"), "layer e: ParticleEmitter in e_point", "{source}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn import_beam_com_attachment_que_ficou_de_fora_recusa() {
-    let dir = pasta_temp("import-beam-recusa");
+fn import_beam_with_left_out_attachment_refuses() {
+    let dir = scratch_dir("import-beam-refuse");
     let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
-    let raiz = dom.root_ref();
-    let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
-    // O Attachment `a` está num Model (fica de fora); o Beam dele aponta para `a` e não tem como ficar válido.
-    let modelo = dom.insert(pasta, InstanceBuilder::new("Model").with_name("Model"));
-    let a = dom.insert(modelo, InstanceBuilder::new("Attachment").with_name("a"));
-    let p = dom.insert(pasta, InstanceBuilder::new("Part").with_name("p"));
+    let root = dom.root_ref();
+    let folder = dom.insert(root, InstanceBuilder::new("Folder").with_name("x"));
+    // The Attachment `a` is in a Model (left out); its Beam points to `a` and cannot be valid.
+    let model = dom.insert(folder, InstanceBuilder::new("Model").with_name("Model"));
+    let a = dom.insert(model, InstanceBuilder::new("Attachment").with_name("a"));
+    let p = dom.insert(folder, InstanceBuilder::new("Part").with_name("p"));
     dom.insert(
         p,
         InstanceBuilder::new("Beam")
@@ -1077,19 +1076,19 @@ fn import_beam_com_attachment_que_ficou_de_fora_recusa() {
             .with_property("Attachment0", Variant::Ref(a))
             .with_property("Attachment1", Variant::Ref(a)),
     );
-    let rbxmx = grava_rbxmx(&dir, &dom, &[pasta]);
+    let rbxmx = write_rbxmx(&dir, &dom, &[folder]);
 
-    let saida = dir.join("x.glint");
-    let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
-    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("Beam b sem Attachment0"), "{}", String::from_utf8_lossy(&o.stderr));
-    assert!(!saida.exists());
+    let out = dir.join("x.glint");
+    let o = glint(&["import", path_str(&rbxmx), "-o", path_str(&out)]);
+    assert_eq!(code(&o), 1, "{}", stdout(&o));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("Beam b without Attachment0"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!out.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Projeto mínimo de subir: um efeito com a textura `cut` (uma folha, `body`) numa pasta própria.
-fn projeto_subir(nome: &str) -> PathBuf {
-    let dir = pasta_temp(nome);
+/// Minimal upload project: one effect with the texture `cut` (a sheet, `body`) in its own folder.
+fn upload_project(name: &str) -> PathBuf {
+    let dir = scratch_dir(name);
     std::fs::create_dir_all(dir.join("tex")).unwrap();
     std::fs::write(
         dir.join("tex").join("cut.glint"),
@@ -1097,15 +1096,15 @@ fn projeto_subir(nome: &str) -> PathBuf {
     )
     .unwrap();
     std::fs::write(
-        dir.join("efeito.glint"),
-        "effect teste\ntexture cut = tex/cut.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = cut }\n",
+        dir.join("effect.glint"),
+        "effect test\ntexture cut = tex/cut.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = cut }\n",
     )
     .unwrap();
     dir
 }
 
-/// `glint assets upload` com o ambiente de credenciais limpo; `envs` põe o que o teste quer.
-fn subir_em(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
+/// `glint assets upload` with a clean credentials environment; `envs` sets what the test wants.
+fn upload_in(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_glint"));
     c.current_dir(dir)
         .env_remove("API_for_assets")
@@ -1117,36 +1116,36 @@ fn subir_em(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     for (k, v) in envs {
         c.env(k, v);
     }
-    c.output().expect("não consegui rodar o glint")
+    c.output().expect("could not run glint")
 }
 
-/// Servidor HTTP mínimo: o POST de criação responde a operação e o GET dela responde pronta, com um id
-/// novo a cada GET (987, 988, ...). Atende duas conexões por envio (POST e GET) e depois fecha.
-fn servidor_falso(envios: usize) -> String {
+/// Minimal HTTP server: the creation POST answers an operation, and its GET answers done, with a new id
+/// on each GET (987, 988, ...). Serves two connections per send (POST and GET), then closes.
+fn fake_server(sends: usize) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         let mut ids = 986u32;
-        for stream in listener.incoming().take(2 * envios) {
+        for stream in listener.incoming().take(2 * sends) {
             let mut s = stream.unwrap();
-            let mut leitor = BufReader::new(s.try_clone().unwrap());
-            let mut linha = String::new();
-            leitor.read_line(&mut linha).unwrap();
-            let metodo = linha.split_whitespace().next().unwrap_or("").to_string();
-            let mut tamanho = 0usize;
+            let mut reader = BufReader::new(s.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let method = line.split_whitespace().next().unwrap_or("").to_string();
+            let mut size = 0usize;
             loop {
                 let mut h = String::new();
-                leitor.read_line(&mut h).unwrap();
+                reader.read_line(&mut h).unwrap();
                 if h.trim_end().is_empty() {
                     break;
                 }
                 if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
-                    tamanho = v.trim().parse().unwrap();
+                    size = v.trim().parse().unwrap();
                 }
             }
-            let mut corpo_pedido = vec![0u8; tamanho];
-            leitor.read_exact(&mut corpo_pedido).unwrap();
-            let resposta = if metodo == "POST" {
+            let mut request_body = vec![0u8; size];
+            reader.read_exact(&mut request_body).unwrap();
+            let response = if method == "POST" {
                 r#"{"path":"operations/abc"}"#.to_string()
             } else {
                 ids += 1;
@@ -1154,8 +1153,8 @@ fn servidor_falso(envios: usize) -> String {
             };
             write!(
                 s,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resposta}",
-                resposta.len()
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                response.len()
             )
             .unwrap();
         }
@@ -1164,15 +1163,15 @@ fn servidor_falso(envios: usize) -> String {
 }
 
 #[test]
-fn assets_subir_envia_espera_e_liga_o_id() {
-    let dir = projeto_subir("assets-subir-rede");
-    let base = servidor_falso(1);
-    let o = subir_em(
+fn assets_upload_sends_waits_and_links_id() {
+    let dir = upload_project("assets-upload-net");
+    let base = fake_server(1);
+    let o = upload_in(
         &dir,
-        &["efeito.glint"],
-        &[("API_for_assets", "teste"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &base)],
+        &["effect.glint"],
+        &[("API_for_assets", "test"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &base)],
     );
-    assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     assert!(stdout(&o).contains("cut: rbxassetid://987 (moderation: Approved)"), "{}", stdout(&o));
     let ids = std::fs::read_to_string(dir.join("assets.txt")).unwrap();
     assert!(ids.contains("cut = rbxassetid://987"), "{ids}");
@@ -1180,59 +1179,59 @@ fn assets_subir_envia_espera_e_liga_o_id() {
 }
 
 #[test]
-fn assets_subir_seco_nao_usa_a_rede_nem_mostra_a_chave() {
-    let dir = projeto_subir("assets-subir-seco");
-    // Porta 9 (descarte) não responde: se o --seco tentasse a rede, falharia.
-    let o = subir_em(
+fn assets_upload_dry_run_no_network_or_key() {
+    let dir = upload_project("assets-upload-dry");
+    // Port 9 (discard) does not answer: if --dry-run tried the network, it would fail.
+    let o = upload_in(
         &dir,
-        &["efeito.glint", "--dry-run"],
-        &[("API_for_assets", "segredo-xq7"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", "http://127.0.0.1:9")],
+        &["effect.glint", "--dry-run"],
+        &[("API_for_assets", "secret-xq7"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", "http://127.0.0.1:9")],
     );
-    assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
-    assert!(s.contains("would upload:") && s.contains("as `teste_cut_body` (key cut)"), "{s}");
-    let todo = format!("{s}{}", String::from_utf8_lossy(&o.stderr));
-    assert!(!todo.contains("segredo-xq7"), "{todo}");
+    assert!(s.contains("would upload:") && s.contains("as `test_cut_body` (key cut)"), "{s}");
+    let all = format!("{s}{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!all.contains("secret-xq7"), "{all}");
     assert!(!dir.join("assets.txt").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn assets_subir_sem_credencial_sai_1_e_diz_o_nome() {
-    let dir = projeto_subir("assets-subir-sem-chave");
-    let o = subir_em(&dir, &["efeito.glint", "--dry-run"], &[("ROBLOX_CREATOR_ID", "1")]);
-    assert_eq!(codigo(&o), 1, "{}", stdout(&o));
-    let e = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(e.contains("API_for_assets") && !e.contains("ROBLOX_CREATOR_ID"), "{e}");
+fn assets_upload_without_key_exits_1_and_names_it() {
+    let dir = upload_project("assets-upload-no-key");
+    let o = upload_in(&dir, &["effect.glint", "--dry-run"], &[("ROBLOX_CREATOR_ID", "1")]);
+    assert_eq!(code(&o), 1, "{}", stdout(&o));
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(err.contains("API_for_assets") && !err.contains("ROBLOX_CREATOR_ID"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn assets_subir_folha_com_erro_nao_sobe() {
-    let dir = pasta_temp("assets-subir-erro");
+fn assets_upload_sheet_with_error_is_not_uploaded() {
+    let dir = scratch_dir("assets-upload-error");
     std::fs::create_dir_all(dir.join("tex")).unwrap();
-    // Raio 0.5 encosta na borda de cada quadro: Erro de margem na folha (a textura lê normal).
+    // Radius 0.5 touches the edge of each frame: a margin Error on the sheet (the texture still reads fine).
     std::fs::write(
         dir.join("tex").join("cut.glint"),
         "tex cut 128 grid 2x2\nshape a = arc(r = 0.5, width = 0.3 -> 0.3, taper = both) | sweep(angle = 0 -> 90)\nout body = a\n",
     )
     .unwrap();
     std::fs::write(
-        dir.join("efeito.glint"),
-        "effect teste\ntexture cut = tex/cut.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = cut }\n",
+        dir.join("effect.glint"),
+        "effect test\ntexture cut = tex/cut.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = cut }\n",
     )
     .unwrap();
-    // Porta que acabou de fechar: se o filtro deixasse a folha subir, o curl falharia.
-    let fechada = {
+    // Port that just closed: if the filter had let the sheet through, curl would fail.
+    let closed = {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         format!("http://{}", l.local_addr().unwrap())
     };
-    let o = subir_em(
+    let o = upload_in(
         &dir,
-        &["efeito.glint"],
-        &[("API_for_assets", "teste"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &fechada)],
+        &["effect.glint"],
+        &[("API_for_assets", "test"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &closed)],
     );
-    assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(code(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
     assert!(s.contains("NOT UPLOADED  cut"), "{s}");
     assert!(!s.contains("rbxassetid"), "{s}");
@@ -1241,61 +1240,61 @@ fn assets_subir_folha_com_erro_nao_sobe() {
 }
 
 #[test]
-fn assets_subir_textura_png_nao_sobe_e_sai_1() {
-    let dir = projeto_subir("assets-subir-png");
+fn assets_upload_png_texture_not_uploaded_exits_1() {
+    let dir = upload_project("assets-upload-png");
     std::fs::write(
-        dir.join("efeito.glint"),
-        "effect teste\ntexture x = algo.png\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = x }\n",
+        dir.join("effect.glint"),
+        "effect test\ntexture x = thing.png\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = x }\n",
     )
     .unwrap();
-    // Porta que acabou de fechar: se a textura chegasse à rede, o curl falharia.
-    let fechada = {
+    // Port that just closed: if the texture reached the network, curl would fail.
+    let closed = {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         format!("http://{}", l.local_addr().unwrap())
     };
-    let o = subir_em(
+    let o = upload_in(
         &dir,
-        &["efeito.glint"],
-        &[("API_for_assets", "chave-secreta-xyz"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &fechada)],
+        &["effect.glint"],
+        &[("API_for_assets", "secret-key-xyz"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &closed)],
     );
-    assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert_eq!(code(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
     assert!(s.contains("NOT UPLOADED  x"), "{s}");
-    let todo = format!("{s}{}", String::from_utf8_lossy(&o.stderr));
-    assert!(!todo.contains("chave-secreta-xyz"), "{todo}");
+    let all = format!("{s}{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!all.contains("secret-key-xyz"), "{all}");
     assert!(!dir.join("assets.txt").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn assets_subir_env_ilegivel_nao_atrapalha_com_variaveis_no_ambiente() {
-    let dir = projeto_subir("assets-subir-env-latin1");
+fn assets_upload_unreadable_env_does_not_break_with_env_vars() {
+    let dir = upload_project("assets-upload-env-latin1");
     std::fs::write(dir.join(".env"), &[0xffu8, 0xfe]).unwrap();
-    let o = subir_em(
+    let o = upload_in(
         &dir,
-        &["efeito.glint", "--dry-run"],
-        &[("API_for_assets", "chave-secreta-xyz"), ("ROBLOX_CREATOR_ID", "1")],
+        &["effect.glint", "--dry-run"],
+        &[("API_for_assets", "secret-key-xyz"), ("ROBLOX_CREATOR_ID", "1")],
     );
-    assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
-    let todo = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
-    assert!(!todo.contains("chave-secreta-xyz"), "{todo}");
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    let all = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(!all.contains("secret-key-xyz"), "{all}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn assets_subir_le_env_quando_falta_variavel() {
-    let dir = projeto_subir("assets-subir-env");
-    std::fs::write(dir.join(".env"), "API_for_assets=chave-secreta-xyz\nROBLOX_CREATOR_ID=1\n").unwrap();
-    let o = subir_em(&dir, &["efeito.glint", "--dry-run"], &[]);
-    assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+fn assets_upload_reads_env_when_variable_missing() {
+    let dir = upload_project("assets-upload-env");
+    std::fs::write(dir.join(".env"), "API_for_assets=secret-key-xyz\nROBLOX_CREATOR_ID=1\n").unwrap();
+    let o = upload_in(&dir, &["effect.glint", "--dry-run"], &[]);
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     assert!(stdout(&o).contains("would upload:"), "{}", stdout(&o));
-    let todo = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
-    assert!(!todo.contains("chave-secreta-xyz"), "{todo}");
+    let all = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(!all.contains("secret-key-xyz"), "{all}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Textura `t` com duas folhas (body, glow). A layer `c` usa `t`; a variante `d` usa `t.glow`.
-fn efeito_duas_camadas(dir: &Path) {
+/// Texture `t` with two sheets (body, glow). Layer `c` uses `t`; variant `d` uses `t.glow`.
+fn effect_two_layers(dir: &Path) {
     std::fs::create_dir_all(dir.join("tex")).unwrap();
     std::fs::write(
         dir.join("tex").join("t.glint"),
@@ -1303,116 +1302,116 @@ fn efeito_duas_camadas(dir: &Path) {
     )
     .unwrap();
     std::fs::write(
-        dir.join("efeito.glint"),
-        "effect teste\ntexture t = tex/t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = t }\nlayer d: variant c { Texture = t.glow }\n",
+        dir.join("effect.glint"),
+        "effect test\ntexture t = tex/t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = t }\nlayer d: variant c { Texture = t.glow }\n",
     )
     .unwrap();
 }
 
 #[test]
-fn assets_subir_sobe_cada_camada_usada_e_liga_a_chave() {
-    let dir = pasta_temp("assets-subir-camadas");
-    efeito_duas_camadas(&dir);
-    let creds = [("API_for_assets", "teste"), ("ROBLOX_CREATOR_ID", "1")];
-    let seco = subir_em(&dir, &["efeito.glint", "--dry-run"], &creds);
-    assert_eq!(codigo(&seco), 0, "{}{}", stdout(&seco), String::from_utf8_lossy(&seco.stderr));
-    let s = stdout(&seco);
-    assert!(s.contains("as `teste_t_body` (key t)") && s.contains("as `teste_t_glow` (key t.glow)"), "{s}");
+fn assets_upload_sends_each_used_layer_and_links_key() {
+    let dir = scratch_dir("assets-upload-layers");
+    effect_two_layers(&dir);
+    let creds = [("API_for_assets", "test"), ("ROBLOX_CREATOR_ID", "1")];
+    let dry = upload_in(&dir, &["effect.glint", "--dry-run"], &creds);
+    assert_eq!(code(&dry), 0, "{}{}", stdout(&dry), String::from_utf8_lossy(&dry.stderr));
+    let s = stdout(&dry);
+    assert!(s.contains("as `test_t_body` (key t)") && s.contains("as `test_t_glow` (key t.glow)"), "{s}");
     assert!(!dir.join("assets.txt").exists());
 
-    // Dois envios: `t` leva o primeiro id (987) e `t.glow` o segundo (988).
-    let base = servidor_falso(2);
+    // Two sends: `t` takes the first id (987) and `t.glow` the second (988).
+    let base = fake_server(2);
     let mut envs = creds.to_vec();
     envs.push(("GLINT_API_BASE", base.as_str()));
-    let o = subir_em(&dir, &["efeito.glint"], &envs);
-    assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    let o = upload_in(&dir, &["effect.glint"], &envs);
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let ids = std::fs::read_to_string(dir.join("assets.txt")).unwrap();
     assert!(ids.contains("t = rbxassetid://987") && ids.contains("t.glow = rbxassetid://988"), "{ids}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn export_rbxmx_textura_de_camada_em_layer_e_variante() {
-    let dir = pasta_temp("rbxmx-camadas");
-    efeito_duas_camadas(&dir);
-    let efeito = dir.join("efeito.glint");
-    for (chave, id) in [("t", "1001"), ("t.glow", "1002")] {
-        let o = glint(&["assets", "link", texto(&efeito), chave, id]);
-        assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+fn export_rbxmx_layer_texture_in_layer_and_variant() {
+    let dir = scratch_dir("rbxmx-layers");
+    effect_two_layers(&dir);
+    let effect_file = dir.join("effect.glint");
+    for (key, id) in [("t", "1001"), ("t.glow", "1002")] {
+        let o = glint(&["assets", "link", path_str(&effect_file), key, id]);
+        assert_eq!(code(&o), 0, "{}", stdout(&o));
     }
-    let saida = dir.join("efeito.rbxmx");
-    let o = glint(&["export", texto(&efeito), "--rbxmx", texto(&saida)]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
+    let out = dir.join("effect.rbxmx");
+    let o = glint(&["export", path_str(&effect_file), "--rbxmx", path_str(&out)]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
 
-    let dom = le_rbxmx(&saida);
-    let layer = acha(&dom, "ParticleEmitter", "c");
-    let variante = acha(&dom, "ParticleEmitter", "d");
-    // ParticleEmitter.Texture é gravada como TextureContent no .rbxmx (nome de serialização do banco).
+    let dom = read_rbxmx(&out);
+    let layer = find_inst(&dom, "ParticleEmitter", "c");
+    let variant = find_inst(&dom, "ParticleEmitter", "d");
+    // ParticleEmitter.Texture is written as TextureContent in the .rbxmx (the database serialization name).
     let tex_layer = format!("{:?}", prop(layer, "TextureContent"));
-    let tex_variante = format!("{:?}", prop(variante, "TextureContent"));
+    let tex_variant = format!("{:?}", prop(variant, "TextureContent"));
     assert!(tex_layer.contains("rbxassetid://1001") && !tex_layer.contains("1002"), "{tex_layer}");
-    assert!(tex_variante.contains("rbxassetid://1002"), "{tex_variante}");
+    assert!(tex_variant.contains("rbxassetid://1002"), "{tex_variant}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn export_rbxmx_camada_inexistente_sai_1_e_nao_grava() {
-    // `t` tem id, mas `t.nada` não é camada de `t`: sem id próprio, não pode cair no id de `t`.
-    let dir = pasta_temp("rbxmx-camada-inexistente");
-    efeito_duas_camadas(&dir);
-    let efeito = dir.join("efeito.glint");
-    let o = glint(&["assets", "link", texto(&efeito), "t", "1001"]);
-    assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    for fonte in [
-        "effect teste\ntexture t = tex/t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = t.nada }\n",
-        "effect teste\ntexture t = tex/t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = t }\nlayer d: variant c { Texture = t.nada }\n",
+fn export_rbxmx_missing_layer_exits_1_and_writes_nothing() {
+    // `t` has an id, but `t.none` is not a layer of `t`: without its own id, it cannot fall back to the id of `t`.
+    let dir = scratch_dir("rbxmx-missing-layer");
+    effect_two_layers(&dir);
+    let effect_file = dir.join("effect.glint");
+    let o = glint(&["assets", "link", path_str(&effect_file), "t", "1001"]);
+    assert_eq!(code(&o), 0, "{}", stdout(&o));
+    for source in [
+        "effect test\ntexture t = tex/t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = t.none }\n",
+        "effect test\ntexture t = tex/t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = t }\nlayer d: variant c { Texture = t.none }\n",
     ] {
-        std::fs::write(&efeito, fonte).unwrap();
-        let saida = dir.join("efeito.rbxmx");
-        let o = glint(&["export", texto(&efeito), "--rbxmx", texto(&saida)]);
-        assert_ne!(codigo(&o), 0, "{}", stdout(&o));
-        assert!(stdout(&o).contains("texture `t.nada` has no id"), "{}", stdout(&o));
-        assert!(!stdout(&o).contains("1001") && !saida.exists());
+        std::fs::write(&effect_file, source).unwrap();
+        let out = dir.join("effect.rbxmx");
+        let o = glint(&["export", path_str(&effect_file), "--rbxmx", path_str(&out)]);
+        assert_ne!(code(&o), 0, "{}", stdout(&o));
+        assert!(stdout(&o).contains("texture `t.none` has no id"), "{}", stdout(&o));
+        assert!(!stdout(&o).contains("1001") && !out.exists());
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn assets_subir_camada_inexistente_nao_envia_e_sai_1() {
-    let dir = pasta_temp("assets-subir-camada-inexistente");
-    efeito_duas_camadas(&dir);
+fn assets_upload_missing_layer_not_sent_exits_1() {
+    let dir = scratch_dir("assets-upload-missing-layer");
+    effect_two_layers(&dir);
     std::fs::write(
-        dir.join("efeito.glint"),
-        "effect teste\ntexture t = tex/t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = t.nada }\n",
+        dir.join("effect.glint"),
+        "effect test\ntexture t = tex/t.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = t.none }\n",
     )
     .unwrap();
-    // Porta fechada: se alguma folha chegasse à rede, o curl falharia com a mensagem dele.
-    let fechada = {
+    // Closed port: if any sheet reached the network, curl would fail with its own message.
+    let closed = {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         format!("http://{}", l.local_addr().unwrap())
     };
-    let o = subir_em(
+    let o = upload_in(
         &dir,
-        &["efeito.glint"],
-        &[("API_for_assets", "teste"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &fechada)],
+        &["effect.glint"],
+        &[("API_for_assets", "test"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &closed)],
     );
-    assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
-    assert!(stdout(&o).contains("NOT UPLOADED  t.nada"), "{}", stdout(&o));
+    assert_eq!(code(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(stdout(&o).contains("NOT UPLOADED  t.none"), "{}", stdout(&o));
     assert!(!String::from_utf8_lossy(&o.stderr).contains("curl"), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!dir.join("assets.txt").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn arco_com_layer_replicada_passa_em_check_e_run() {
-    let dir = pasta_temp("arco-fire");
-    let caminho = dir.join("fire_arco.glint");
+fn arc_with_replicated_layer_passes_check_and_run() {
+    let dir = scratch_dir("arc-fire");
+    let path = dir.join("fire_arc.glint");
     std::fs::write(
-        &caminho,
-        "effect fire_arco
-Attachment tubo[4] on root along arc(c = (0, 1, -3), r = 2, from = -90, to = 90, plane = XY)
+        &path,
+        "effect fire_arc
+Attachment tube[4] on root along arc(c = (0, 1, -3), r = 2, from = -90, to = 90, plane = XY)
 
-layer fire: ParticleEmitter in tubo[*] {
+layer fire: ParticleEmitter in tube[*] {
   Rate = 0, Speed = 0.001, Lifetime = 0.25..0.3
   Size = [0:6, 1:8.5], Transparency = [0:0, 0.7:0, 1:1]
   Color = #FFFFFF, LightEmission = 1, LightInfluence = 0, Brightness = 6
@@ -1424,10 +1423,10 @@ timeline {
 ",
     )
     .unwrap();
-    let c = glint_em(&dir, &["check", texto(&caminho)]);
-    assert_eq!(codigo(&c), 0, "{}", stdout(&c));
-    let saida = dir.join("saida");
-    let r = glint_em(&dir, &["run", texto(&caminho), "--out", texto(&saida)]);
-    assert_eq!(codigo(&r), 0, "{}", stdout(&r));
+    let c = glint_in(&dir, &["check", path_str(&path)]);
+    assert_eq!(code(&c), 0, "{}", stdout(&c));
+    let out = dir.join("out");
+    let r = glint_in(&dir, &["run", path_str(&path), "--out", path_str(&out)]);
+    assert_eq!(code(&r), 0, "{}", stdout(&r));
     let _ = std::fs::remove_dir_all(&dir);
 }
