@@ -23,35 +23,35 @@ const ANCORAS: [&str; 7] = ["root", "hand", "weapon.base", "weapon.tip", "target
 const ANCORAS_OBJETO: &[&str] = &["root", "hand", "weapon.base", "weapon.tip", "target", "world"];
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Nivel {
-    Erro,
-    Aviso,
+pub enum Level {
+    Error,
+    Warning,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Msg {
-    pub nivel: Nivel,
+    pub level: Level,
     pub linha: usize,
     pub texto: String,
     pub conserto: Option<String>,
 }
 
 fn erro(linha: usize, texto: impl Into<String>, conserto: Option<String>) -> Msg {
-    Msg { nivel: Nivel::Erro, linha, texto: texto.into(), conserto }
+    Msg { level: Level::Error, linha, texto: texto.into(), conserto }
 }
 
 fn aviso(linha: usize, texto: &str) -> Msg {
-    Msg { nivel: Nivel::Aviso, linha, texto: texto.into(), conserto: None }
+    Msg { level: Level::Warning, linha, texto: texto.into(), conserto: None }
 }
 
 /// Verifica a fonte de um .glint, com os avisos de estilo se a Criação estiver ligada.
 /// Vazio = nada a corrigir; ordenado por linha.
-pub fn checar(fonte: &str) -> Vec<Msg> {
-    checar_com(fonte, crate::criacao::ligada())
+pub fn check(fonte: &str) -> Vec<Msg> {
+    check_with(fonte, crate::criacao::ligada())
 }
 
-/// Como `checar`, com a Criação ligada ou não (os avisos de estilo só valem ligada).
-pub fn checar_com(fonte: &str, criacao: bool) -> Vec<Msg> {
+/// Como `check`, com a Criação ligada ou não (os avisos de estilo só valem ligada).
+pub fn check_with(fonte: &str, criacao: bool) -> Vec<Msg> {
     let efeito = match format::parse(fonte) {
         Ok(e) => e,
         Err(erros) => return erros.into_iter().map(|e| erro(e.line, e.msg, None)).collect(),
@@ -59,9 +59,9 @@ pub fn checar_com(fonte: &str, criacao: bool) -> Vec<Msg> {
     let mut msgs = Vec::new();
     if let Some((nome, linha)) = &efeito.style {
         match nome.as_str() {
-            "anime" | "realistic" | "cartoon" | "pixel" | "livre" => {}
+            "anime" | "realistic" | "cartoon" | "pixel" | "free" => {}
             _ => {
-                let conserto = "use anime, realistic, cartoon, pixel ou livre".to_string();
+                let conserto = "use anime, realistic, cartoon, pixel ou free".to_string();
                 msgs.push(erro(*linha, format!("estilo `{nome}` não existe"), Some(conserto)));
             }
         }
@@ -650,12 +650,12 @@ fn distancia(a: &str, b: &str) -> usize {
     linha[b.len()]
 }
 
-pub fn formatar(arquivo: &str, msgs: &[Msg]) -> String {
+pub fn format(arquivo: &str, msgs: &[Msg]) -> String {
     let mut s = String::new();
     for m in msgs {
-        let rotulo = match m.nivel {
-            Nivel::Erro => "ERRO ",
-            Nivel::Aviso => "AVISO",
+        let rotulo = match m.level {
+            Level::Error => "ERRO ",
+            Level::Warning => "AVISO",
         };
         s.push_str(&format!("{rotulo} {arquivo}:{}  {}\n", m.linha, m.texto));
         if let Some(c) = &m.conserto {
@@ -675,12 +675,12 @@ mod testes {
 
     /// Props numa única linha (linha 3) de um ParticleEmitter `c` no Attachment `a`.
     fn com_props(props: &str) -> Vec<Msg> {
-        checar(&format!("{CAB}layer c: ParticleEmitter in a {{ {props} }}"))
+        check(&format!("{CAB}layer c: ParticleEmitter in a {{ {props} }}"))
     }
 
-    fn tem(msgs: &[Msg], nivel: Nivel, linha: usize, texto: &str) -> bool {
+    fn tem(msgs: &[Msg], level: Level, linha: usize, texto: &str) -> bool {
         msgs.iter()
-            .any(|m| m.nivel == nivel && m.linha == linha && m.texto.contains(texto))
+            .any(|m| m.level == level && m.linha == linha && m.texto.contains(texto))
     }
 
     fn conserto_em(msgs: &[Msg], linha: usize, texto: &str) -> Option<String> {
@@ -691,206 +691,206 @@ mod testes {
 
     #[test]
     fn slash_m0_sem_nada() {
-        assert!(checar(SLASH).is_empty(), "{:?}", checar(SLASH));
+        assert!(check(SLASH).is_empty(), "{:?}", check(SLASH));
     }
 
     #[test]
     fn erros_m0_aponta_cada_tipo() {
-        let m = checar(ERROS);
-        assert!(tem(&m, Nivel::Erro, 5, "âncora `palm` não existe"));
+        let m = check(ERROS);
+        assert!(tem(&m, Level::Error, 5, "âncora `palm` não existe"));
         assert!(conserto_em(&m, 8, "não existe").unwrap().contains("SpreadAngle"));
-        assert!(tem(&m, Nivel::Erro, 9, "está obsoleta"));
+        assert!(tem(&m, Level::Error, 9, "está obsoleta"));
         assert!(conserto_em(&m, 9, "obsoleta").unwrap().contains("SpreadAngle"));
         assert!(conserto_em(&m, 10, "não é item").unwrap().contains("Grid4x4"));
-        assert!(tem(&m, Nivel::Erro, 11, "LightInfluence = 2 fora de"));
-        assert!(tem(&m, Nivel::Erro, 12, "first time"));
-        assert!(tem(&m, Nivel::Erro, 13, "Rate = 500 fora de"));
-        assert!(tem(&m, Nivel::Erro, 14, "minimum greater than maximum"));
-        assert!(tem(&m, Nivel::Erro, 16, "`nothing`"));
-        assert!(tem(&m, Nivel::Erro, 17, "fora do escopo"));
+        assert!(tem(&m, Level::Error, 11, "LightInfluence = 2 fora de"));
+        assert!(tem(&m, Level::Error, 12, "first time"));
+        assert!(tem(&m, Level::Error, 13, "Rate = 500 fora de"));
+        assert!(tem(&m, Level::Error, 14, "minimum greater than maximum"));
+        assert!(tem(&m, Level::Error, 16, "`nothing`"));
+        assert!(tem(&m, Level::Error, 17, "fora do escopo"));
     }
 
     #[test]
     fn erro_de_sintaxe_para_ali() {
-        let m = checar("Attachment a on root");
+        let m = check("Attachment a on root");
         assert_eq!(m.len(), 1);
-        assert_eq!(m[0].nivel, Nivel::Erro);
+        assert_eq!(m[0].level, Level::Error);
         assert!(m[0].texto.contains("missing `effect <name>`"));
     }
 
     #[test]
     fn classe_fora_do_escopo() {
-        let m = checar("effect x\nFire f in a");
-        assert!(tem(&m, Nivel::Erro, 2, "fora do escopo do Glint"));
+        let m = check("effect x\nFire f in a");
+        assert!(tem(&m, Level::Error, 2, "fora do escopo do Glint"));
     }
 
     #[test]
     fn classe_inexistente_sugere_aceita() {
-        let m = checar("effect x\nParticula p in a");
-        assert!(tem(&m, Nivel::Erro, 2, "classe Particula não existe no Roblox"));
+        let m = check("effect x\nParticula p in a");
+        assert!(tem(&m, Level::Error, 2, "classe Particula não existe no Roblox"));
         assert_eq!(conserto_em(&m, 2, "não existe").as_deref(), Some("quis dizer `ParticleEmitter`?"));
-        let m = checar("effect x\nPointlite f in a");
+        let m = check("effect x\nPointlite f in a");
         assert_eq!(conserto_em(&m, 2, "não existe").as_deref(), Some("quis dizer `PointLight`?"));
     }
 
     #[test]
     fn classe_ruim_nao_checa_props() {
-        let m = checar("effect x\nParticula p in a { Naoexiste = 1 }");
+        let m = check("effect x\nParticula p in a { Naoexiste = 1 }");
         assert_eq!(m.len(), 1);
     }
 
     #[test]
     fn ancora_inexistente_lista_as_certas() {
-        let m = checar("effect x\nAttachment a on palm");
-        assert!(tem(&m, Nivel::Erro, 2, "âncora `palm` não existe"));
+        let m = check("effect x\nAttachment a on palm");
+        assert!(tem(&m, Level::Error, 2, "âncora `palm` não existe"));
         assert!(conserto_em(&m, 2, "âncora").unwrap().contains("root"));
     }
 
     #[test]
     fn posicao_invalida() {
-        let m = checar("effect x\nAttachment a on root at (1, 2)");
-        assert!(tem(&m, Nivel::Erro, 2, "posição de a"));
+        let m = check("effect x\nAttachment a on root at (1, 2)");
+        assert!(tem(&m, Level::Error, 2, "posição de a"));
     }
 
     #[test]
     fn rotacao_invalida() {
-        let m = checar("effect x
+        let m = check("effect x
 Attachment a on root at (1, 2, 3) rot (0, 90)");
-        assert!(tem(&m, Nivel::Erro, 2, "rotação de a"));
-        let m = checar("effect x
+        assert!(tem(&m, Level::Error, 2, "rotação de a"));
+        let m = check("effect x
 Attachment a on root at (1, 2, 3) rot (0, 0, 90)");
         assert!(!m.iter().any(|x| x.texto.contains("rotação")));
     }
 
     #[test]
     fn rot_so_em_attachment_e_part() {
-        let m = checar("effect x
+        let m = check("effect x
 Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
-        assert!(tem(&m, Nivel::Erro, 2, "Highlight não usa `rot (rx, ry, rz)`"));
+        assert!(tem(&m, Level::Error, 2, "Highlight não usa `rot (rx, ry, rz)`"));
     }
 
     #[test]
     fn pai_que_nao_e_attachment() {
-        let m = checar("effect x\nAttachment a on root\nlayer c: ParticleEmitter in nada");
-        assert!(tem(&m, Nivel::Erro, 3, "`nada`"));
+        let m = check("effect x\nAttachment a on root\nlayer c: ParticleEmitter in nada");
+        assert!(tem(&m, Level::Error, 3, "`nada`"));
     }
 
     #[test]
     fn variant_in_confere_o_attachment() {
-        let m = checar(&format!("{CAB}layer c: ParticleEmitter in a\nlayer d: variant c in nada"));
-        assert!(tem(&m, Nivel::Erro, 4, "pai de ParticleEmitter tem de ser Attachment ou Part declarado: `nada`"));
+        let m = check(&format!("{CAB}layer c: ParticleEmitter in a\nlayer d: variant c in nada"));
+        assert!(tem(&m, Level::Error, 4, "pai de ParticleEmitter tem de ser Attachment ou Part declarado: `nada`"));
     }
 
     #[test]
     fn variant_in_attachment_existente_passa() {
-        let m = checar(&format!("{CAB}layer c: ParticleEmitter in a\nlayer d: variant c in a"));
+        let m = check(&format!("{CAB}layer c: ParticleEmitter in a\nlayer d: variant c in a"));
         assert!(!m.iter().any(|x| x.linha == 4), "{m:?}");
     }
 
     #[test]
     fn pai_que_e_layer_nao_serve() {
-        let m = checar(&format!("{CAB}layer c: ParticleEmitter in a\nlayer d: ParticleEmitter in c"));
-        assert!(tem(&m, Nivel::Erro, 4, "`c`"));
+        let m = check(&format!("{CAB}layer c: ParticleEmitter in a\nlayer d: ParticleEmitter in c"));
+        assert!(tem(&m, Level::Error, 4, "`c`"));
     }
 
     #[test]
     fn prop_inexistente_sugere_perto() {
         let m = com_props("SpreadAngel = (15, 120)");
-        assert!(tem(&m, Nivel::Erro, 3, "ParticleEmitter.SpreadAngel não existe"));
+        assert!(tem(&m, Level::Error, 3, "ParticleEmitter.SpreadAngel não existe"));
         assert!(conserto_em(&m, 3, "não existe").unwrap().contains("SpreadAngle"));
     }
 
     #[test]
     fn prop_inexistente_longe_sem_sugestao() {
         let m = com_props("Zzzzzzzz = 1");
-        assert!(tem(&m, Nivel::Erro, 3, "não existe"));
+        assert!(tem(&m, Level::Error, 3, "não existe"));
         assert_eq!(conserto_em(&m, 3, "não existe"), None);
     }
 
     #[test]
     fn prop_obsoleta_com_substituto() {
         let m = com_props("VelocitySpread = 30");
-        assert!(tem(&m, Nivel::Erro, 3, "está obsoleta"));
+        assert!(tem(&m, Level::Error, 3, "está obsoleta"));
         assert!(conserto_em(&m, 3, "obsoleta").unwrap().contains("SpreadAngle"));
     }
 
     #[test]
     fn prop_nao_escrevivel() {
-        let m = checar("effect x\nAttachment a on root { WorldRotation = (0,0,0) }");
-        assert!(tem(&m, Nivel::Erro, 2, "não pode ser escrita por script"));
+        let m = check("effect x\nAttachment a on root { WorldRotation = (0,0,0) }");
+        assert!(tem(&m, Level::Error, 2, "não pode ser escrita por script"));
     }
 
     #[test]
     fn prop_repetida() {
         let m = com_props("Rate = 1, Rate = 2");
-        assert!(tem(&m, Nivel::Erro, 3, "Rate repetida"));
+        assert!(tem(&m, Level::Error, 3, "Rate repetida"));
     }
 
     #[test]
     fn valor_invalido() {
         let m = com_props("Size = [0.1:6, 1:8]");
-        assert!(tem(&m, Nivel::Erro, 3, "first time"));
+        assert!(tem(&m, Level::Error, 3, "first time"));
     }
 
     #[test]
     fn item_de_enum_invalido() {
         let m = com_props("FlipbookLayout = Grid5x5");
-        assert!(tem(&m, Nivel::Erro, 3, "`Grid5x5` não é item de ParticleFlipbookLayout"));
+        assert!(tem(&m, Level::Error, 3, "`Grid5x5` não é item de ParticleFlipbookLayout"));
         assert!(conserto_em(&m, 3, "não é item").unwrap().contains("Grid4x4"));
     }
 
     #[test]
     fn limite_de_numero() {
         let m = com_props("LightInfluence = 2");
-        assert!(tem(&m, Nivel::Erro, 3, "LightInfluence = 2 fora de [0, 1]"));
+        assert!(tem(&m, Level::Error, 3, "LightInfluence = 2 fora de [0, 1]"));
         assert!(conserto_em(&m, 3, "fora de").unwrap().starts_with("fonte: "));
     }
 
     #[test]
     fn limite_de_faixa_so_com_max() {
         let m = com_props("Lifetime = 1..25");
-        assert!(tem(&m, Nivel::Erro, 3, "Lifetime = 25 fora de (-∞, 20]"));
+        assert!(tem(&m, Level::Error, 3, "Lifetime = 25 fora de (-∞, 20]"));
     }
 
     #[test]
     fn limite_de_sequencia_olha_valor_nao_envelope() {
         assert!(com_props("Transparency = [0:0~5, 1:0.5]").is_empty());
         let m = com_props("Transparency = [0:0, 1:2]");
-        assert!(tem(&m, Nivel::Erro, 3, "Transparency = 2 fora de [0, 1]"));
+        assert!(tem(&m, Level::Error, 3, "Transparency = 2 fora de [0, 1]"));
     }
 
     #[test]
     fn aviso_rate_acima_de_100() {
         let m = com_props("Rate = 500");
-        assert!(tem(&m, Nivel::Erro, 3, "Rate = 500 fora de"));
-        assert!(tem(&m, Nivel::Aviso, 3, "Rate acima de 100/s"));
+        assert!(tem(&m, Level::Error, 3, "Rate = 500 fora de"));
+        assert!(tem(&m, Level::Warning, 3, "Rate acima de 100/s"));
         assert!(com_props("Rate = 100").is_empty());
     }
 
     #[test]
     fn aviso_lifetime_zero() {
         let m = com_props("Lifetime = 0");
-        assert!(tem(&m, Nivel::Aviso, 3, "Lifetime 0 não emite nada"));
+        assert!(tem(&m, Level::Warning, 3, "Lifetime 0 não emite nada"));
     }
 
     #[test]
     fn aviso_framerate_em_oneshot() {
         let m = com_props("FlipbookMode = OneShot, FlipbookFramerate = 20");
-        assert!(tem(&m, Nivel::Aviso, 3, "FlipbookFramerate é ignorada em OneShot"));
+        assert!(tem(&m, Level::Warning, 3, "FlipbookFramerate é ignorada em OneShot"));
         assert!(com_props("FlipbookFramerate = 20").is_empty());
     }
 
     /// Efeito com `style estilo` numa linha 2, âncora na 3 e um ParticleEmitter `c` na 4 com `props`.
     fn com_estilo(estilo: &str, props: &str) -> Vec<Msg> {
-        // `checar_com(.., true)`: o teste não depende de `.glint/config` no diretório de trabalho.
-        checar_com(&format!("effect x\n  style {estilo}\nAttachment a on root\nlayer c: ParticleEmitter in a {{ {props} }}"), true)
+        // `check_with(.., true)`: o teste não depende de `.glint/config` no diretório de trabalho.
+        check_with(&format!("effect x\n  style {estilo}\nAttachment a on root\nlayer c: ParticleEmitter in a {{ {props} }}"), true)
     }
 
     #[test]
     fn aviso_estilo_anime_com_blend_na_linha_da_prop() {
         let m = com_estilo("anime", "FlipbookBlendFrames = true");
         assert_eq!(m.len(), 1, "{m:?}");
-        assert!(tem(&m, Nivel::Aviso, 4, "estilo anime: FlipbookBlendFrames = true mistura os quadros"));
+        assert!(tem(&m, Level::Warning, 4, "estilo anime: FlipbookBlendFrames = true mistura os quadros"));
         assert!(com_estilo("anime", "FlipbookBlendFrames = false").is_empty());
     }
 
@@ -898,7 +898,7 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
     fn aviso_estilo_realistic_flipbook_sem_blend_na_linha_do_objeto() {
         let m = com_estilo("realistic", "FlipbookLayout = Grid4x4");
         assert_eq!(m.len(), 1, "{m:?}");
-        assert!(tem(&m, Nivel::Aviso, 4, "estilo realistic: flipbook sem FlipbookBlendFrames = true"));
+        assert!(tem(&m, Level::Warning, 4, "estilo realistic: flipbook sem FlipbookBlendFrames = true"));
         assert!(com_estilo("realistic", "FlipbookLayout = Grid4x4, FlipbookBlendFrames = true").is_empty());
         assert!(com_estilo("realistic", "FlipbookLayout = None").is_empty());
         assert!(com_estilo("realistic", "Rate = 5").is_empty());
@@ -907,15 +907,15 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
     #[test]
     fn estilo_so_avisa_no_proprio_estilo() {
         assert!(com_props("FlipbookBlendFrames = true").is_empty());
-        assert!(com_estilo("livre", "FlipbookBlendFrames = true").is_empty());
-        assert!(com_estilo("livre", "FlipbookLayout = Grid4x4").is_empty());
+        assert!(com_estilo("free", "FlipbookBlendFrames = true").is_empty());
+        assert!(com_estilo("free", "FlipbookLayout = Grid4x4").is_empty());
     }
 
     #[test]
     fn formatar_texto() {
         let msgs = vec![erro(8, "x", Some("y".into())), aviso(9, "z")];
         assert_eq!(
-            formatar("a.glint", &msgs),
+            format("a.glint", &msgs),
             "ERRO  a.glint:8  x\n      Conserto: y\nAVISO a.glint:9  z\n"
         );
     }
@@ -947,54 +947,54 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
 
     #[test]
     fn slash_m1_sem_nada() {
-        assert!(checar(SLASH_M1).is_empty(), "{:?}", checar(SLASH_M1));
+        assert!(check(SLASH_M1).is_empty(), "{:?}", check(SLASH_M1));
     }
 
     #[test]
     fn erros_m1_sintaxe_para_na_linha_15() {
-        let m = checar(ERROS_M1);
+        let m = check(ERROS_M1);
         assert_eq!(m.len(), 1, "{m:?}");
         assert_eq!(m[0].linha, 15);
-        assert_eq!(m[0].nivel, Nivel::Erro);
+        assert_eq!(m[0].level, Level::Error);
     }
 
     #[test]
     fn erros_m1_aponta_cada_tipo() {
-        let m = checar(&sem_linha(ERROS_M1, 15));
-        assert!(tem(&m, Nivel::Erro, 3, "estilo `gothic` não existe"));
-        assert!(conserto_em(&m, 3, "estilo").unwrap().contains("anime, realistic, cartoon, pixel ou livre"));
-        assert!(tem(&m, Nivel::Erro, 12, "cor `blue.5` não existe (paleta blue tem 2 cores)"));
-        assert!(tem(&m, Nivel::Erro, 14, "textura `nothing` não declarada"));
-        assert!(tem(&m, Nivel::Erro, 14, "`smoke` é disparada por emit, mas Rate não é 0"));
+        let m = check(&sem_linha(ERROS_M1, 15));
+        assert!(tem(&m, Level::Error, 3, "estilo `gothic` não existe"));
+        assert!(conserto_em(&m, 3, "estilo").unwrap().contains("anime, realistic, cartoon, pixel ou free"));
+        assert!(tem(&m, Level::Error, 12, "cor `blue.5` não existe (paleta blue tem 2 cores)"));
+        assert!(tem(&m, Level::Error, 14, "textura `nothing` não declarada"));
+        assert!(tem(&m, Level::Error, 14, "`smoke` é disparada por emit, mas Rate não é 0"));
         assert!(conserto_em(&m, 14, "disparada").unwrap().contains("Rate = 0"));
-        assert!(tem(&m, Nivel::Erro, 16, "pai de PointLight"));
-        assert!(tem(&m, Nivel::Erro, 20, "emit só vale para ParticleEmitter"));
-        assert!(tem(&m, Nivel::Erro, 21, "tween core.Transparency → é NumberSequence; o TweenService não anima"));
+        assert!(tem(&m, Level::Error, 16, "pai de PointLight"));
+        assert!(tem(&m, Level::Error, 20, "emit só vale para ParticleEmitter"));
+        assert!(tem(&m, Level::Error, 21, "tween core.Transparency → é NumberSequence; o TweenService não anima"));
         assert!(conserto_em(&m, 21, "não anima").unwrap().contains("anime Brightness"));
-        assert!(tem(&m, Nivel::Erro, 22, "`Wobbly` não é item de EasingStyle"));
-        assert!(tem(&m, Nivel::Erro, 23, "tempo negativo"));
-        assert!(tem(&m, Nivel::Erro, 23, "emit precisa de n >= 1"));
+        assert!(tem(&m, Level::Error, 22, "`Wobbly` não é item de EasingStyle"));
+        assert!(tem(&m, Level::Error, 23, "tempo negativo"));
+        assert!(tem(&m, Level::Error, 23, "emit precisa de n >= 1"));
     }
 
     #[test]
     fn estilos_aceitos() {
-        for estilo in ["anime", "realistic", "cartoon", "pixel", "livre"] {
-            assert!(checar(&format!("effect x\n  style {estilo}")).is_empty(), "{estilo}");
+        for estilo in ["anime", "realistic", "cartoon", "pixel", "free"] {
+            assert!(check(&format!("effect x\n  style {estilo}")).is_empty(), "{estilo}");
         }
-        let m = checar("effect x\n  style gotico");
-        assert!(tem(&m, Nivel::Erro, 2, "estilo `gotico` não existe"));
+        let m = check("effect x\n  style gotico");
+        assert!(tem(&m, Level::Error, 2, "estilo `gotico` não existe"));
     }
 
     /// Efeito com `style estilo` na linha 2, âncora na 3 e um ParticleEmitter `core` na 4 com `props`.
     fn com_core(estilo: &str, props: &str) -> Vec<Msg> {
-        checar(&format!("effect x\n  style {estilo}\nAttachment a on root\nlayer core: ParticleEmitter in a {{ {props} }}"))
+        check(&format!("effect x\n  style {estilo}\nAttachment a on root\nlayer core: ParticleEmitter in a {{ {props} }}"))
     }
 
     #[test]
     fn aviso_estilo_cartoon_size_sem_overshoot_na_linha_da_prop() {
         let m = com_core("cartoon", "Size = [0:1, 1:3]");
         assert_eq!(m.len(), 1, "{m:?}");
-        assert!(tem(&m, Nivel::Aviso, 4, "estilo cartoon: Size do core sem passar do tamanho final"));
+        assert!(tem(&m, Level::Warning, 4, "estilo cartoon: Size do core sem passar do tamanho final"));
         assert!(com_core("cartoon", "Size = [0:1, 0.3:5, 1:3]").is_empty());
         assert!(com_core("cartoon", "Size = 3").is_empty());
         assert!(com_core("cartoon", "Size = [0:2, 1:2]").is_empty());
@@ -1010,112 +1010,112 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
     fn aviso_estilo_pixel_blend_na_linha_da_prop() {
         let m = com_estilo("pixel", "FlipbookBlendFrames = true");
         assert_eq!(m.len(), 1, "{m:?}");
-        assert!(tem(&m, Nivel::Aviso, 4, "estilo pixel: FlipbookBlendFrames = true mistura os quadros"));
+        assert!(tem(&m, Level::Warning, 4, "estilo pixel: FlipbookBlendFrames = true mistura os quadros"));
         assert!(com_estilo("pixel", "FlipbookBlendFrames = false").is_empty());
         assert!(com_estilo("pixel", "FlipbookLayout = Grid4x4").is_empty());
     }
 
     #[test]
     fn point_light_so_com_attachment() {
-        assert!(checar(&com_corpo("PointLight f in a { Brightness = 1 }")).is_empty());
-        let m = checar(&com_corpo("layer c: ParticleEmitter in a { Rate = 0 }\nPointLight f in c"));
-        assert!(tem(&m, Nivel::Erro, 4, "pai de PointLight tem de ser Attachment ou Part declarado: `c`"));
+        assert!(check(&com_corpo("PointLight f in a { Brightness = 1 }")).is_empty());
+        let m = check(&com_corpo("layer c: ParticleEmitter in a { Rate = 0 }\nPointLight f in c"));
+        assert!(tem(&m, Level::Error, 4, "pai de PointLight tem de ser Attachment ou Part declarado: `c`"));
     }
 
     #[test]
     fn paleta_resolve_e_erra() {
         let base = "effect x\npalette blue = #FFFFFF, #7FD4FF\nAttachment a on root\n";
-        assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Color = blue.2 }}")).is_empty());
-        let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Color = [0:blue.1, 1:blue.9] }}"));
-        assert!(tem(&m, Nivel::Erro, 4, "cor `blue.9` não existe"));
-        let m = checar(&com_corpo("layer c: ParticleEmitter in a { Color = foo.1 }"));
-        assert!(tem(&m, Nivel::Erro, 3, "paleta `foo` não declarada"));
+        assert!(check(&format!("{base}layer c: ParticleEmitter in a {{ Color = blue.2 }}")).is_empty());
+        let m = check(&format!("{base}layer c: ParticleEmitter in a {{ Color = [0:blue.1, 1:blue.9] }}"));
+        assert!(tem(&m, Level::Error, 4, "cor `blue.9` não existe"));
+        let m = check(&com_corpo("layer c: ParticleEmitter in a { Color = foo.1 }"));
+        assert!(tem(&m, Level::Error, 3, "paleta `foo` não declarada"));
     }
 
     #[test]
     fn textura_declarada_ok() {
         let base = "effect x\ntexture cut = tex/cut.glint\nAttachment a on root\n";
-        assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = cut }}")).is_empty());
-        let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = outra }}"));
-        assert!(tem(&m, Nivel::Erro, 4, "textura `outra` não declarada"));
+        assert!(check(&format!("{base}layer c: ParticleEmitter in a {{ Texture = cut }}")).is_empty());
+        let m = check(&format!("{base}layer c: ParticleEmitter in a {{ Texture = outra }}"));
+        assert!(tem(&m, Level::Error, 4, "textura `outra` não declarada"));
     }
 
     #[test]
     fn textura_com_camada_so_confere_o_nome() {
         let base = "effect x\ntexture cut = tex/cut.glint\nAttachment a on root\n";
         // A camada `glow` só é conferida no run; aqui vale o nome `cut`.
-        assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = cut.glow }}")).is_empty());
-        let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = nada.glow }}"));
-        assert!(tem(&m, Nivel::Erro, 4, "textura `nada` não declarada"));
-        let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = cut.glow.x }}"));
-        assert!(tem(&m, Nivel::Erro, 4, "Texture"), "{m:?}");
+        assert!(check(&format!("{base}layer c: ParticleEmitter in a {{ Texture = cut.glow }}")).is_empty());
+        let m = check(&format!("{base}layer c: ParticleEmitter in a {{ Texture = nada.glow }}"));
+        assert!(tem(&m, Level::Error, 4, "textura `nada` não declarada"));
+        let m = check(&format!("{base}layer c: ParticleEmitter in a {{ Texture = cut.glow.x }}"));
+        assert!(tem(&m, Level::Error, 4, "Texture"), "{m:?}");
     }
 
     #[test]
     fn rate_ausente_em_disparada() {
-        let m = checar(&com_corpo(
+        let m = check(&com_corpo(
             "layer c: ParticleEmitter in a { Lifetime = 1 }\nper hit {\n  timeline {\n    0 emit c 1\n  }\n}",
         ));
-        assert!(tem(&m, Nivel::Erro, 3, "`c` é disparada por emit, mas Rate não é 0"));
+        assert!(tem(&m, Level::Error, 3, "`c` é disparada por emit, mas Rate não é 0"));
     }
 
     #[test]
     fn set_na_timeline_checa_como_prop() {
         let base = com_corpo("PointLight f in a { Brightness = 0 }\nper hit {\n  timeline {\n");
-        assert!(checar(&format!("{base}    0.1 set f.Brightness = 2\n  }}\n}}")).is_empty());
-        let m = checar(&format!("{base}    0.1 set f.Nada = 2\n    0.2 set g.Brightness = 2\n  }}\n}}"));
-        assert!(tem(&m, Nivel::Erro, 6, "PointLight.Nada não existe"));
-        assert!(tem(&m, Nivel::Erro, 7, "`g` não declarado"));
+        assert!(check(&format!("{base}    0.1 set f.Brightness = 2\n  }}\n}}")).is_empty());
+        let m = check(&format!("{base}    0.1 set f.Nada = 2\n    0.2 set g.Brightness = 2\n  }}\n}}"));
+        assert!(tem(&m, Level::Error, 6, "PointLight.Nada não existe"));
+        assert!(tem(&m, Level::Error, 7, "`g` não declarado"));
     }
 
     #[test]
     fn tween_de_cor_passa_pela_paleta() {
         let base = "effect x\npalette blue = #FFFFFF, #7FD4FF\nAttachment a on root\nPointLight f in a { Color = blue.1 }\nper hit {\n  timeline {\n";
-        assert!(checar(&format!("{base}    0 tween f.Color blue.1 -> blue.2 0.1\n  }}\n}}")).is_empty());
-        let m = checar(&format!("{base}    0 tween f.Color blue.1 -> blue.7 0.1\n  }}\n}}"));
-        assert!(tem(&m, Nivel::Erro, 7, "cor `blue.7` não existe"));
+        assert!(check(&format!("{base}    0 tween f.Color blue.1 -> blue.2 0.1\n  }}\n}}")).is_empty());
+        let m = check(&format!("{base}    0 tween f.Color blue.1 -> blue.7 0.1\n  }}\n}}"));
+        assert!(tem(&m, Level::Error, 7, "cor `blue.7` não existe"));
     }
 
     #[test]
     fn tween_dur_e_estilo_invalidos() {
         let base = com_corpo("PointLight f in a { Brightness = 0 }\nper hit {\n  timeline {\n");
         // Linhas: 1 effect, 2 Attachment, 3 PointLight, 4 per hit, 5 timeline, 6 tween.
-        let m = checar(&format!("{base}    0 tween f.Brightness 0 -> 1 0\n  }}\n}}"));
-        assert!(tem(&m, Nivel::Erro, 6, "duração tem de ser maior que 0"));
-        let m = checar(&format!("{base}    0 tween f.Brightness 0 -> 1 0.1 Quad Sideways\n  }}\n}}"));
-        assert!(tem(&m, Nivel::Erro, 6, "`Sideways` não é item de EasingDirection"));
+        let m = check(&format!("{base}    0 tween f.Brightness 0 -> 1 0\n  }}\n}}"));
+        assert!(tem(&m, Level::Error, 6, "duração tem de ser maior que 0"));
+        let m = check(&format!("{base}    0 tween f.Brightness 0 -> 1 0.1 Quad Sideways\n  }}\n}}"));
+        assert!(tem(&m, Level::Error, 6, "`Sideways` não é item de EasingDirection"));
         assert!(conserto_em(&m, 6, "Sideways").unwrap().contains("InOut"));
     }
 
     #[test]
     fn tweenavel_so_com_props_animaveis() {
         let base = com_corpo("PointLight f in a { Brightness = 0 }\nper hit {\n  timeline {\n");
-        let m = checar(&format!("{base}    0 tween f.Nada 0 -> 1 0.1\n  }}\n}}"));
-        assert!(tem(&m, Nivel::Erro, 6, "PointLight.Nada não existe"));
+        let m = check(&format!("{base}    0 tween f.Nada 0 -> 1 0.1\n  }}\n}}"));
+        assert!(tem(&m, Level::Error, 6, "PointLight.Nada não existe"));
     }
 
     #[test]
     fn tempo_e_emit_em_objeto_nao_emissor() {
-        let m = checar(&com_corpo("PointLight f in a\nper hit {\n  timeline {\n    0 emit f 0\n  }\n}"));
-        assert!(tem(&m, Nivel::Erro, 6, "emit só vale para ParticleEmitter"));
-        assert!(tem(&m, Nivel::Erro, 6, "emit precisa de n >= 1 (veio 0)"));
+        let m = check(&com_corpo("PointLight f in a\nper hit {\n  timeline {\n    0 emit f 0\n  }\n}"));
+        assert!(tem(&m, Level::Error, 6, "emit só vale para ParticleEmitter"));
+        assert!(tem(&m, Level::Error, 6, "emit precisa de n >= 1 (veio 0)"));
     }
 
     const MARCO2: &str = include_str!("../examples/milestone2.glint");
 
     /// Beam `b` na linha 3, em cima do Attachment `a` (linha 2), com `props` extras.
     fn com_beam(props: &str) -> Vec<Msg> {
-        checar(&format!("effect x\nAttachment a on root\nBeam b in a {{ Attachment0 = a, Attachment1 = a, {props} }}"))
+        check(&format!("effect x\nAttachment a on root\nBeam b in a {{ Attachment0 = a, Attachment1 = a, {props} }}"))
     }
 
     /// Trail `t` na linha 3, em cima do Attachment `a` (linha 2), com `props` extras.
     fn com_trail(props: &str) -> Vec<Msg> {
-        checar(&format!("effect x\nAttachment a on root\nTrail t in a {{ Attachment0 = a, Attachment1 = a, {props} }}"))
+        check(&format!("effect x\nAttachment a on root\nTrail t in a {{ Attachment0 = a, Attachment1 = a, {props} }}"))
     }
 
     #[test]
     fn marco2_sem_nada() {
-        assert!(checar(MARCO2).is_empty(), "{:?}", checar(MARCO2));
+        assert!(check(MARCO2).is_empty(), "{:?}", check(MARCO2));
     }
 
     #[test]
@@ -1124,79 +1124,79 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
             Beam b in a { Attachment0 = a, Attachment1 = a }\nTrail t in p { Attachment0 = a, Attachment1 = a }\n\
             Highlight h on target\nSpecialMesh m in p\nDecal d in p\n\
             ColorCorrectionEffect c on camera\nBloomEffect g on camera";
-        let m = checar(fonte);
+        let m = check(fonte);
         assert!(m.is_empty(), "{m:?}");
     }
 
     #[test]
     fn pai_de_cada_classe_do_marco_2() {
-        assert!(checar("effect x\nPart p in a").iter().any(|m| m.linha == 2 && m.texto == "Part não fica `in` a"));
-        let m = checar("effect x\nPart p in a");
+        assert!(check("effect x\nPart p in a").iter().any(|m| m.linha == 2 && m.texto == "Part não fica `in` a"));
+        let m = check("effect x\nPart p in a");
         assert!(conserto_em(&m, 2, "não fica").unwrap().contains("on root"));
-        let m = checar("effect x\nAttachment a on camera");
-        assert!(tem(&m, Nivel::Erro, 2, "Attachment não fica em `camera`"));
-        assert!(checar("effect x\nPart p on root\nAttachment a in p").is_empty());
-        assert!(checar("effect x\nHighlight h on root").is_empty());
-        let m = checar("effect x\nHighlight h on camera");
-        assert!(tem(&m, Nivel::Erro, 2, "Highlight não fica em `camera`"));
-        let m = checar("effect x\nBloomEffect g on root");
-        assert!(tem(&m, Nivel::Erro, 2, "BloomEffect não fica em `root`"));
+        let m = check("effect x\nAttachment a on camera");
+        assert!(tem(&m, Level::Error, 2, "Attachment não fica em `camera`"));
+        assert!(check("effect x\nPart p on root\nAttachment a in p").is_empty());
+        assert!(check("effect x\nHighlight h on root").is_empty());
+        let m = check("effect x\nHighlight h on camera");
+        assert!(tem(&m, Level::Error, 2, "Highlight não fica em `camera`"));
+        let m = check("effect x\nBloomEffect g on root");
+        assert!(tem(&m, Level::Error, 2, "BloomEffect não fica em `root`"));
         assert!(conserto_em(&m, 2, "não fica").unwrap().contains("on camera"));
-        let m = checar("effect x\nColorCorrectionEffect c in a");
-        assert!(tem(&m, Nivel::Erro, 2, "ColorCorrectionEffect não fica `in` a"));
-        let m = checar("effect x\nAttachment a on root\nSpecialMesh m in a");
-        assert!(tem(&m, Nivel::Erro, 3, "pai de SpecialMesh tem de ser Part declarado: `a`"));
+        let m = check("effect x\nColorCorrectionEffect c in a");
+        assert!(tem(&m, Level::Error, 2, "ColorCorrectionEffect não fica `in` a"));
+        let m = check("effect x\nAttachment a on root\nSpecialMesh m in a");
+        assert!(tem(&m, Level::Error, 3, "pai de SpecialMesh tem de ser Part declarado: `a`"));
         assert!(conserto_em(&m, 3, "pai de").unwrap().contains("in Part"));
-        let m = checar("effect x\nBeam b on root");
-        assert!(tem(&m, Nivel::Erro, 2, "Beam não fica em `root`"));
-        let m = checar("effect x\nHighlight h on root at (0, 1, 0)");
-        assert!(tem(&m, Nivel::Erro, 2, "Highlight não usa `at (x, y, z)`"));
+        let m = check("effect x\nBeam b on root");
+        assert!(tem(&m, Level::Error, 2, "Beam não fica em `root`"));
+        let m = check("effect x\nHighlight h on root at (0, 1, 0)");
+        assert!(tem(&m, Level::Error, 2, "Highlight não usa `at (x, y, z)`"));
     }
 
     #[test]
     fn beam_e_trail_precisam_de_attachment0_e_1() {
-        let m = checar("effect x\nAttachment a on root\nBeam b in a { Attachment0 = a }");
-        assert!(tem(&m, Nivel::Erro, 3, "Beam b sem Attachment1"));
+        let m = check("effect x\nAttachment a on root\nBeam b in a { Attachment0 = a }");
+        assert!(tem(&m, Level::Error, 3, "Beam b sem Attachment1"));
         assert!(conserto_em(&m, 3, "sem Attachment1").unwrap().contains("data/doc_m2.md"));
-        let m = checar("effect x\nAttachment a on root\nTrail t in a");
-        assert!(tem(&m, Nivel::Erro, 3, "Trail t sem Attachment0"));
-        assert!(tem(&m, Nivel::Erro, 3, "Trail t sem Attachment1"));
+        let m = check("effect x\nAttachment a on root\nTrail t in a");
+        assert!(tem(&m, Level::Error, 3, "Trail t sem Attachment0"));
+        assert!(tem(&m, Level::Error, 3, "Trail t sem Attachment1"));
     }
 
     #[test]
     fn attachment_de_beam_e_adornee_apontam_para_classe_certa() {
         let base = "effect x\nAttachment a on root\nPart p on root\n";
-        let m = checar(&format!("{base}Beam b in a {{ Attachment0 = a, Attachment1 = p }}"));
-        assert!(tem(&m, Nivel::Erro, 4, "Beam.Attachment1 tem de ser um Attachment declarado: `p` é Part"));
-        let m = checar("effect x\nAttachment a on root\nBeam b in a { Attachment0 = a, Attachment1 = nada }");
-        assert!(tem(&m, Nivel::Erro, 3, "`nada` não declarado"));
-        assert!(checar(&format!("{base}Highlight h on target {{ Adornee = p }}")).is_empty());
-        let m = checar(&format!("{base}Highlight h on target {{ Adornee = a }}"));
-        assert!(tem(&m, Nivel::Erro, 4, "Highlight.Adornee tem de ser um Part declarado: `a` é Attachment"));
+        let m = check(&format!("{base}Beam b in a {{ Attachment0 = a, Attachment1 = p }}"));
+        assert!(tem(&m, Level::Error, 4, "Beam.Attachment1 tem de ser um Attachment declarado: `p` é Part"));
+        let m = check("effect x\nAttachment a on root\nBeam b in a { Attachment0 = a, Attachment1 = nada }");
+        assert!(tem(&m, Level::Error, 3, "`nada` não declarado"));
+        assert!(check(&format!("{base}Highlight h on target {{ Adornee = p }}")).is_empty());
+        let m = check(&format!("{base}Highlight h on target {{ Adornee = a }}"));
+        assert!(tem(&m, Level::Error, 4, "Highlight.Adornee tem de ser um Part declarado: `a` é Attachment"));
     }
 
     #[test]
     fn limites_do_marco_2_com_fonte() {
         let m = com_beam("LightInfluence = 2");
-        assert!(tem(&m, Nivel::Erro, 3, "Beam.LightInfluence = 2 fora de [0, 1]"));
+        assert!(tem(&m, Level::Error, 3, "Beam.LightInfluence = 2 fora de [0, 1]"));
         assert!(conserto_em(&m, 3, "fora de").unwrap().contains("data/doc_m2.md"));
-        assert!(tem(&com_beam("Brightness = 10001"), Nivel::Erro, 3, "Beam.Brightness = 10001 fora de [0, 10000]"));
-        assert!(tem(&com_trail("Lifetime = 0.005"), Nivel::Erro, 3, "Trail.Lifetime = 0.005 fora de [0.01, 20]"));
-        assert!(tem(&com_trail("Lifetime = 25"), Nivel::Erro, 3, "Trail.Lifetime = 25 fora de [0.01, 20]"));
-        assert!(tem(&com_trail("WidthScale = [0:1, 1:2]"), Nivel::Erro, 3, "Trail.WidthScale = 2 fora de [0, 1]"));
-        let m = checar("effect x\nHighlight h on target { FillTransparency = 1.5 }");
-        assert!(tem(&m, Nivel::Erro, 2, "Highlight.FillTransparency = 1.5 fora de [0, 1]"));
-        let m = checar("effect x\nBloomEffect g on camera { Threshold = 2 }");
-        assert!(tem(&m, Nivel::Erro, 2, "BloomEffect.Threshold = 2 fora de [0, 1]"));
-        let m = checar("effect x\nAttachment a on root\nPart p on root\nDecal d in p { Transparency = 2 }");
-        assert!(tem(&m, Nivel::Erro, 4, "Decal.Transparency = 2 fora de [0, 1]"));
+        assert!(tem(&com_beam("Brightness = 10001"), Level::Error, 3, "Beam.Brightness = 10001 fora de [0, 10000]"));
+        assert!(tem(&com_trail("Lifetime = 0.005"), Level::Error, 3, "Trail.Lifetime = 0.005 fora de [0.01, 20]"));
+        assert!(tem(&com_trail("Lifetime = 25"), Level::Error, 3, "Trail.Lifetime = 25 fora de [0.01, 20]"));
+        assert!(tem(&com_trail("WidthScale = [0:1, 1:2]"), Level::Error, 3, "Trail.WidthScale = 2 fora de [0, 1]"));
+        let m = check("effect x\nHighlight h on target { FillTransparency = 1.5 }");
+        assert!(tem(&m, Level::Error, 2, "Highlight.FillTransparency = 1.5 fora de [0, 1]"));
+        let m = check("effect x\nBloomEffect g on camera { Threshold = 2 }");
+        assert!(tem(&m, Level::Error, 2, "BloomEffect.Threshold = 2 fora de [0, 1]"));
+        let m = check("effect x\nAttachment a on root\nPart p on root\nDecal d in p { Transparency = 2 }");
+        assert!(tem(&m, Level::Error, 4, "Decal.Transparency = 2 fora de [0, 1]"));
     }
 
     #[test]
     fn beam_segmentos_menor_que_pontos_menos_um_avisa() {
         let cores = "Color = [0:#FFFFFF, 0.5:#FFFFFF, 1:#FFFFFF]";
         let m = com_beam(&format!("Segments = 1, {cores}"));
-        assert!(tem(&m, Nivel::Aviso, 3, "Beam.Segments = 1 < 2"));
+        assert!(tem(&m, Level::Warning, 3, "Beam.Segments = 1 < 2"));
         assert!(com_beam(&format!("Segments = 2, {cores}")).is_empty());
     }
 
@@ -1206,24 +1206,24 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
             let hs: String = (1..=n).map(|i| format!("Highlight h{i} on target\n")).collect();
             format!("effect x\n{hs}")
         };
-        assert!(checar(&fonte(255)).is_empty());
-        let m = checar(&fonte(256));
-        assert!(tem(&m, Nivel::Erro, 257, "256 Highlight: mais de 255"));
+        assert!(check(&fonte(255)).is_empty());
+        let m = check(&fonte(256));
+        assert!(tem(&m, Level::Error, 257, "256 Highlight: mais de 255"));
     }
 
     #[test]
     fn set_enabled_em_qualquer_classe() {
         let base = "effect x\nAttachment a on root\nBeam b in a { Attachment0 = a, Attachment1 = a }\nHighlight h on target\nper hit {\n  timeline {\n";
-        assert!(checar(&format!("{base}    0 set b.Enabled = false, set h.Enabled = false\n  }}\n}}")).is_empty());
-        let m = checar(&format!("{base}    0 set b.Enabled = 2\n  }}\n}}"));
-        assert!(tem(&m, Nivel::Erro, 7, "Beam.Enabled: expected true or false"));
-        let m = checar(&format!("{base}    0 set a.Enabled = false\n  }}\n}}"));
-        assert!(tem(&m, Nivel::Erro, 7, "Attachment.Enabled não existe"));
+        assert!(check(&format!("{base}    0 set b.Enabled = false, set h.Enabled = false\n  }}\n}}")).is_empty());
+        let m = check(&format!("{base}    0 set b.Enabled = 2\n  }}\n}}"));
+        assert!(tem(&m, Level::Error, 7, "Beam.Enabled: expected true or false"));
+        let m = check(&format!("{base}    0 set a.Enabled = false\n  }}\n}}"));
+        assert!(tem(&m, Level::Error, 7, "Attachment.Enabled não existe"));
     }
 
     #[test]
     fn escopo_diz_marco_2() {
-        let m = checar("effect x\nFire f in a");
-        assert!(tem(&m, Nivel::Erro, 2, "(marco 2: ParticleEmitter, Attachment, PointLight, Beam"));
+        let m = check("effect x\nFire f in a");
+        assert!(tem(&m, Level::Error, 2, "(marco 2: ParticleEmitter, Attachment, PointLight, Beam"));
     }
 }

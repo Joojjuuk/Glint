@@ -41,7 +41,7 @@ pub fn config(args: &[&str]) -> i32 {
             0
         }
         _ => {
-            eprint!("{}", super::USO);
+            eprint!("{}", super::USAGE);
             2
         }
     }
@@ -89,7 +89,7 @@ pub fn executar(args: &[&str]) -> i32 {
         ["principio", id] => com_pasta(|d| achar(d, "principles", id)),
         ["estilo", nome] => com_pasta(|d| achar(d, "styles", nome)),
         _ => {
-            eprint!("{}", super::USO);
+            eprint!("{}", super::USAGE);
             2
         }
     }

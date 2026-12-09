@@ -6,7 +6,7 @@ mod schema;
 mod export;
 mod format;
 mod fingerprint;
-mod importar;
+mod import;
 mod image;
 mod mcp;
 mod preview;
@@ -24,15 +24,15 @@ use std::process::Command;
 
 use schema::Type;
 
-const USO: &str = "uso: glint check <arquivo>
+const USAGE: &str = "uso: glint check <arquivo>
      glint spec [--topic particle|criacao]
      glint run <efeito.glint> [--saida <pasta>] [--dur <s>] [--trilha <t.csv>] [--ref <nome>]
                               [--fundo claro|escuro] [--camera <px,py,pz>:<ax,ay,az>[:fov]]
      glint tex <arquivo.glint> [--saida <pasta>]
      glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]
      glint tex importar <saida.png> --grid <c>x<l> (<quadro.png>... | --preto <p1.png>... --branco <b1.png>...)
-     glint assets ligar <arquivo.glint> <textura[.camada]> <id>
-     glint assets subir <efeito.glint> [--so <textura>] [--seco]
+     glint assets link <arquivo.glint> <textura[.camada]> <id>
+     glint assets upload <efeito.glint> [--only <textura>] [--dry-run]
      glint ref add <nome> <video> [--trecho a-b]
      glint ref list
      glint ref show <nome>
@@ -86,8 +86,8 @@ fn main() {
         ["tex", "validar", resto @ ..] => validar_png(resto),
         ["tex", "importar", resto @ ..] => importar_tex(resto),
         ["tex", resto @ ..] => gerar_tex(resto),
-        ["assets", "ligar", resto @ ..] => ligar_asset(resto),
-        ["assets", "subir", resto @ ..] => assets::subir(resto),
+        ["assets", "link", resto @ ..] => ligar_asset(resto),
+        ["assets", "upload", resto @ ..] => assets::upload(resto),
         ["ref", resto @ ..] => ref_cmd(resto),
         ["export", arq, "--luau", saida] => exportar_luau(arq, saida),
         ["export", arq, "--rbxmx", saida] => exportar_rbxmx(arq, saida),
@@ -96,7 +96,7 @@ fn main() {
         ["run", resto @ ..] => rodar(resto),
         ["mcp"] => mcp::servir(),
         _ => {
-            eprint!("{USO}");
+            eprint!("{USAGE}");
             2
         }
     };
@@ -112,12 +112,12 @@ fn checar_arquivo(caminho: &str) -> i32 {
             return 2;
         }
     };
-    let msgs = check::checar(&fonte);
+    let msgs = check::check(&fonte);
     if msgs.is_empty() {
         return 0;
     }
-    print!("{}", check::formatar(caminho, &msgs));
-    if msgs.iter().any(|m| m.nivel == check::Nivel::Erro) { 1 } else { 0 }
+    print!("{}", check::format(caminho, &msgs));
+    if msgs.iter().any(|m| m.level == check::Level::Error) { 1 } else { 0 }
 }
 
 /// `glint tex <arquivo> [--saida <pasta>]`: lê, desenha, salva uma folha por `out` e valida.
@@ -127,7 +127,7 @@ fn gerar_tex(args: &[&str]) -> i32 {
         [arq] => (*arq, ".glint/tex"),
         [arq, "--saida" | "--out", pasta] => (*arq, *pasta),
         _ => {
-            eprint!("{USO}");
+            eprint!("{USAGE}");
             return 2;
         }
     };
@@ -163,7 +163,7 @@ fn gerar_tex(args: &[&str]) -> i32 {
         }
         let rotulo = png.display().to_string();
         let achados = validate::validate(img, tex.columns, tex.rows, tex.tinted(nome));
-        erro |= imprimir_achados(&rotulo, &achados);
+        erro |= print_findings(&rotulo, &achados);
         let mudanca = validate::shape_change(img, tex.columns, tex.rows);
         println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
     }
@@ -175,11 +175,11 @@ fn gerar_tex(args: &[&str]) -> i32 {
 /// 2 = uso ou arquivo ilegível.
 fn rodar(args: &[&str]) -> i32 {
     let Some((&arquivo, resto)) = args.split_first() else {
-        eprint!("{USO}");
+        eprint!("{USAGE}");
         return 2;
     };
     let Some((saida, dur, trilha_csv, ref_nome, enq)) = opcoes_run(resto) else {
-        eprint!("{USO}");
+        eprint!("{USAGE}");
         return 2;
     };
     // A referência é lida antes da simulação: nome errado falha sem gastar a prévia.
@@ -197,11 +197,11 @@ fn rodar(args: &[&str]) -> i32 {
             return 2;
         }
     };
-    let msgs = check::checar(&fonte);
+    let msgs = check::check(&fonte);
     if !msgs.is_empty() {
-        print!("{}", check::formatar(arquivo, &msgs));
+        print!("{}", check::format(arquivo, &msgs));
     }
-    if msgs.iter().any(|m| m.nivel == check::Nivel::Erro) {
+    if msgs.iter().any(|m| m.level == check::Level::Error) {
         return 1;
     }
     let efeito = match format::parse(&fonte) {
@@ -491,7 +491,7 @@ fn textura_glint(
         })?;
         let rotulo = png.display().to_string();
         let achados = validate::validate(img, tex.columns, tex.rows, tex.tinted(out));
-        erro |= imprimir_achados(&rotulo, &achados);
+        erro |= print_findings(&rotulo, &achados);
         let mudanca = validate::shape_change(img, tex.columns, tex.rows);
         println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
         impressoes.push((fingerprint::texture_key(&format!("{nome}.{out}")), fingerprint::from_texture(img, tex.columns, tex.rows, &origem)));
@@ -523,12 +523,12 @@ fn validar_png(args: &[&str]) -> i32 {
         [arq, "--grid", g] => (*arq, *g, true),
         [arq, "--grid", g, "--sem-tinta"] => (*arq, *g, false),
         _ => {
-            eprint!("{USO}");
+            eprint!("{USAGE}");
             return 2;
         }
     };
     let Some((colunas, linhas)) = grade_de(grade) else {
-        eprint!("{USO}");
+        eprint!("{USAGE}");
         return 2;
     };
     let img = match image::open_png(Path::new(arquivo)) {
@@ -539,7 +539,7 @@ fn validar_png(args: &[&str]) -> i32 {
         }
     };
     let achados = validate::validate(&img, colunas, linhas, tingida);
-    let erro = imprimir_achados(arquivo, &achados);
+    let erro = print_findings(arquivo, &achados);
     let mudanca = validate::shape_change(&img, colunas, linhas);
     println!("folha: {arquivo} · mudança de forma {mudanca:.2}");
     if erro { 1 } else { 0 }
@@ -550,24 +550,24 @@ fn validar_png(args: &[&str]) -> i32 {
 /// 0 = sem Erro, 1 = há Erro na folha, 2 = uso errado ou PNG ilegível.
 fn importar_tex(args: &[&str]) -> i32 {
     let [saida, "--grid", grade, resto @ ..] = args else {
-        eprint!("{USO}");
+        eprint!("{USAGE}");
         return 2;
     };
     let Some((colunas, linhas)) = grade_de(grade) else {
-        eprint!("{USO}");
+        eprint!("{USAGE}");
         return 2;
     };
     let (simples, pretos, brancos): (&[&str], &[&str], &[&str]) = match resto {
         ["--preto", resto @ ..] => match resto.iter().position(|a| *a == "--branco") {
             Some(i) if i > 0 && i + 1 < resto.len() => (&[], &resto[..i], &resto[i + 1..]),
             _ => {
-                eprint!("{USO}");
+                eprint!("{USAGE}");
                 return 2;
             }
         },
         [_, ..] if resto.iter().all(|a| !a.starts_with("--")) => (resto, &[], &[]),
         _ => {
-            eprint!("{USO}");
+            eprint!("{USAGE}");
             return 2;
         }
     };
@@ -625,11 +625,11 @@ fn carregar(caminhos: &[&str]) -> Result<Vec<image::Image>, String> {
     caminhos.iter().map(|c| image::open_png(Path::new(c))).collect()
 }
 
-/// `glint assets ligar <efeito.glint> <textura[.camada]> <id>`: grava o id em `assets.txt` ao lado do .glint.
+/// `glint assets link <efeito.glint> <textura[.camada]> <id>`: grava o id em `assets.txt` ao lado do .glint.
 /// 0 = ligado, 1 = textura não declarada ou .glint com erro, 2 = uso, id inválido ou arquivo ilegível.
 fn ligar_asset(args: &[&str]) -> i32 {
     let &[arquivo, textura, id] = args else {
-        eprint!("{USO}");
+        eprint!("{USAGE}");
         return 2;
     };
     let fonte = match std::fs::read_to_string(arquivo) {
@@ -654,14 +654,14 @@ fn ligar_asset(args: &[&str]) -> i32 {
         return 1;
     }
     let pasta = Path::new(arquivo).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let normal = match assets::normalizar_id(id) {
+    let normal = match assets::normalize_id(id) {
         Ok(n) => n,
         Err(e) => {
             eprintln!("glint: {e}");
             return 2;
         }
     };
-    if let Err(e) = assets::ligar(pasta, textura, id) {
+    if let Err(e) = assets::link(pasta, textura, id) {
         eprintln!("glint: {e}");
         return 2;
     }
@@ -677,14 +677,14 @@ fn ref_cmd(args: &[&str]) -> i32 {
         ["add", nome, video, "--trecho", t] => match trecho_de(t) {
             Some(trecho) => ref_add(nome, video, Some(trecho)),
             None => {
-                eprint!("{USO}");
+                eprint!("{USAGE}");
                 2
             }
         },
         ["list"] => ref_list(),
         ["show", nome] => ref_show(nome),
         _ => {
-            eprint!("{USO}");
+            eprint!("{USAGE}");
             2
         }
     }
@@ -848,7 +848,7 @@ fn importar_rbxmx(arquivo: &str, saida: Option<&str>) -> i32 {
         }
     };
     let nome = Path::new(arquivo).file_stem().and_then(|s| s.to_str()).unwrap_or("efeito");
-    let (texto, avisos) = match importar::glint(&dom, nome) {
+    let (texto, avisos) = match import::glint(&dom, nome) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("glint: {arquivo} recusado: {e}");
@@ -889,11 +889,11 @@ fn gravar_export(
             return 2;
         }
     };
-    let msgs = check::checar(&fonte);
+    let msgs = check::check(&fonte);
     if !msgs.is_empty() {
-        print!("{}", check::formatar(arquivo, &msgs));
+        print!("{}", check::format(arquivo, &msgs));
     }
-    if msgs.iter().any(|m| m.nivel == check::Nivel::Erro) {
+    if msgs.iter().any(|m| m.level == check::Level::Error) {
         return 1;
     }
     // Sem Erro do check, o formato lê: check já devolve os erros de sintaxe como Erro.
@@ -901,7 +901,7 @@ fn gravar_export(
         return 1;
     };
     let pasta = Path::new(arquivo).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let ids = assets::ler(pasta);
+    let ids = assets::read(pasta);
     let bytes = match gerar(&efeito, &ids, arquivo) {
         Ok(t) => t,
         Err(erros) => {
@@ -927,7 +927,7 @@ fn grade_de(s: &str) -> Option<(u32, u32)> {
 }
 
 /// Imprime os achados de uma folha. Devolve true se algum é Erro.
-fn imprimir_achados(png: &str, achados: &[validate::Finding]) -> bool {
+fn print_findings(png: &str, achados: &[validate::Finding]) -> bool {
     let mut erro = false;
     for a in achados {
         let grav = match a.severity {
