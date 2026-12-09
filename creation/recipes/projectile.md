@@ -1,12 +1,12 @@
-# receita: projectile
-fonte: composição própria a partir dos princípios (sub-effects, dominant-color) · confiança: hipótese (sem medição em vídeo ainda)
-intenção: um tiro que sai da mão, cruza o espaço e acaba em impacto no alvo.
-camadas:
-- core: uma partícula brilhante (textura brilho_estrela) que voa para a frente (EmissionDirection Front, Speed 40, Drag 0, SpreadAngle 0); Lifetime = distância / Speed.
-- rastro: Trail numa Part que voa junto (prévia de Trail chega na m2-06). Partículas emitidas juntas NÃO formam rastro: andam todas juntas.
-- muzzle: estouro pequeno na mão em t = 0.
-- impacto: receita impacto no alvo em t = distância / Speed.
-linha do tempo: core e muzzle em 0; impacto em distância / Speed.
-variações: Drag maior para tiro que perde força.
-armadilhas: Speed e Lifetime sem bater com a distância (o tiro some antes ou passa do alvo); rastro feito com partículas soltas no mesmo instante.
-partida: recipes/projectile_anime.glint.
+# recipe: projectile
+source: own composition from the principles (sub-effects, dominant-color) · confidence: hypothesis (no video measurement yet)
+intent: a shot leaves the hand, crosses the space, and ends in an impact on the target.
+layers:
+- core: a bright particle (texture star_glint) flying forward (EmissionDirection Front, Speed 40, Drag 0, SpreadAngle 0); Lifetime = distance / Speed.
+- trail: Trail on a Part that flies along with it (Trail preview arrives in m2-06). Particles emitted together do NOT form a trail: they all move together.
+- muzzle: small burst at the hand at t = 0.
+- impact: impact recipe on the target at t = distance / Speed.
+timeline: core and muzzle at 0; impact at distance / Speed.
+variations: higher Drag for a shot that loses force.
+pitfalls: Speed and Lifetime that do not match the distance (the shot vanishes before the target or passes it); a trail made of loose particles emitted at the same instant.
+starting point: recipes/projectile_anime.glint.

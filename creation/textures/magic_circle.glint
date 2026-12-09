@@ -1,7 +1,7 @@
-tex circulo_magico 256 grid 4x4 style anime
+tex magic_circle 256 grid 4x4 style anime
   life 0..1
-  shape anel_ext = ring(r = 0.4, width = 0.03) | sweep(0deg -> 360deg)
-  shape anel_int = ring(r = 0.32, width = 0.015) | sweep(0deg -> 360deg)
-  shape estrela = star(points = 6, r_out = 0.3, r_in = 0.14, sharp = 3) | sweep(0deg -> 360deg)
-  shape raios = rays(count = 12, r_in = 0.34, r_out = 0.4, width = 0.02) | sweep(0deg -> 360deg)
-  out body = max(max(anel_ext, raios), max(anel_int, estrela))
+  shape ring_out = ring(r = 0.4, width = 0.03) | sweep(0deg -> 360deg)
+  shape ring_in = ring(r = 0.32, width = 0.015) | sweep(0deg -> 360deg)
+  shape star_shape = star(points = 6, r_out = 0.3, r_in = 0.14, sharp = 3) | sweep(0deg -> 360deg)
+  shape spokes = rays(count = 12, r_in = 0.34, r_out = 0.4, width = 0.02) | sweep(0deg -> 360deg)
+  out body = max(max(ring_out, spokes), max(ring_in, star_shape))

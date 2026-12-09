@@ -1,14 +1,14 @@
-# receita: explosion
-fonte: composição própria a partir dos princípios (peak-in-first-quarter, hard-cut-flash, sub-effects) · confiança: hipótese
-intenção: estouro grande com bola de fogo, onda e fumaça que fica.
-camadas:
-- flash: estouro (textura estouro) enorme e curto (0.1 a 0.15 s), branco.
-- core: bola (textura nuvem) laranja que cresce rápido e escurece (ColorSequence de amarelo a vermelho escuro), Lifetime 0.4 a 0.6.
-- ring: onda de choque deitada no chão (ver receita shockwave).
-- debris: fagulhas e pedaços (faisca) com Speed 30 a 60, Acceleration (0, -40, 0), Drag 2.
-- smoke: fumaça cinza que sobe devagar e fica 1 a 2 s.
-- light: PointLight forte que cai em 0,3 s.
-linha do tempo: flash, core, ring, debris e light em 0; smoke em 0.05.
-variações: explosão mágica (troque fumaça por brilhos e o laranja pela cor do poder); explosão no ar (sem ring).
-armadilhas: fumaça LightEmission 1 vira bola branca; pedaços sem Acceleration flutuam; flash longo cansa o olho.
-partida: recipes/explosion_realistic.glint.
+# recipe: explosion
+source: own composition from the principles (peak-in-first-quarter, hard-cut-flash, sub-effects) · confidence: hypothesis
+intent: a big burst with a fireball, a shockwave, and smoke that lingers.
+layers:
+- flash: huge, very short burst (texture burst) (0.1 to 0.15 s), white.
+- core: orange ball (texture cloud) that grows fast and darkens (ColorSequence from yellow to dark red), Lifetime 0.4 to 0.6.
+- ring: shockwave lying on the ground (see the shockwave recipe).
+- debris: sparks and chunks (texture spark) with Speed 30 to 60, Acceleration (0, -40, 0), Drag 2.
+- smoke: gray smoke that rises slowly and lasts 1 to 2 s.
+- light: strong PointLight that fades in 0.3 s.
+timeline: flash, core, ring, debris, and light at 0; smoke at 0.05.
+variations: magic explosion (swap the smoke for sparkles and the orange for the power's color); air explosion (no ring).
+pitfalls: smoke with LightEmission 1 turns into a white ball; chunks without Acceleration float; a long flash tires the eye.
+starting point: recipes/explosion_realistic.glint.

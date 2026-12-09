@@ -689,7 +689,7 @@ mod testes {
 
     #[test]
     fn color_correction_saturacao_menos_um_deixa_cinza() {
-        let s = quadros("effect t\nColorCorrectionEffect cor on camera { Saturation = -1 }\n");
+        let s = quadros("effect t\nColorCorrectionEffect color on camera { Saturation = -1 }\n");
         for q in &s.quadros {
             for p in q.rgba.chunks(4) {
                 assert!(p[0] == p[1] && p[1] == p[2], "pixel colorido {p:?}");

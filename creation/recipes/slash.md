@@ -1,13 +1,13 @@
-# receita: slash
-fonte: vídeo 3 do estudo (slash em camadas, valores reais) · confiança: comunidade
-intenção: um corte rápido em arco, lido em menos de 0,3 s.
-camadas:
-- core: o corte (textura de arco em flipbook OneShot), RotSpeed alto com Lifetime curto, Speed 0.001 para ficar parado, Orientation VelocityPerpendicular.
-- shadow (anime) / smoke (realistic): anime = cópia preta do core, LightEmission 0, um pouco maior, ZOffset negativo; realistic = fumaça cinza que fica (Lifetime 0.8 a 1.4).
-- wind: arcos finos maiores e mais transparentes atrás do corte.
-- sparks: fagulhas para a frente, Speed 25 a 45, Drag 4 a 5.
-- flash: PointLight que sobe em 0,04 s e cai em 0,2 s.
-linha do tempo: tudo em t = 0 por golpe (per hit).
-variações: mude o sweep da textura (meia lua x lua cheia); troque sparks por estrelas (brilho_estrela); dois cortes cruzados com Rotation diferente.
-armadilhas: Rate diferente de 0 em camada disparada por emit; tween em Transparency (não anima); textura encostando na borda do quadro.
-partida: recipes/slash_anime.glint e recipes/slash_realistic.glint.
+# recipe: slash
+source: study video 3 (layered slash, real values) · confidence: community
+intent: a quick arc cut, read in under 0.3 s.
+layers:
+- core: the cut (arc texture in flipbook OneShot), high RotSpeed with a short Lifetime, Speed 0.001 to stay still, Orientation VelocityPerpendicular.
+- shadow (anime) / smoke (realistic): anime = black copy of the core, LightEmission 0, a bit larger, negative ZOffset; realistic = gray smoke that lingers (Lifetime 0.8 to 1.4).
+- wind: thin arcs, larger and more transparent, behind the cut.
+- sparks: sparks forward, Speed 25 to 45, Drag 4 to 5.
+- flash: PointLight that rises in 0.04 s and falls in 0.2 s.
+timeline: everything at t = 0 per hit (per hit).
+variations: change the sweep of the texture (half moon vs full moon); swap the sparks for stars (star_glint); two crossed cuts with different Rotation.
+pitfalls: a Rate other than 0 on a layer fired by emit; a tween on Transparency (it does not animate); a texture touching the edge of the frame.
+starting point: recipes/slash_anime.glint and recipes/slash_realistic.glint.

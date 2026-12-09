@@ -994,12 +994,12 @@ mod rotulado {
     fn casos_parados() -> Vec<(String, Vec<Vec<bool>>)> {
         use Parado::*;
         let fontes = [
-            ("corte", CORTE, "arco", [Translacao, Escala]),
-            ("vento", VENTO, "fio", [Rotacao, Fade]),
-            ("brilho_estrela", BRILHO_ESTRELA, "estrela", [Escala, Rotacao]),
-            ("fumaca", FUMACA, "nuvem", [Translacao, Fade]),
-            ("corte_realista", CORTE_REALISTA, "arco", [Rotacao, Translacao]),
-            ("estouro", ESTOURO, "raio", [Escala, Fade]),
+            ("cut", CORTE, "bow", [Translacao, Escala]),
+            ("wind", VENTO, "thread", [Rotacao, Fade]),
+            ("star_glint", BRILHO_ESTRELA, "star_shape", [Escala, Rotacao]),
+            ("smoke", FUMACA, "puff", [Translacao, Fade]),
+            ("cut_realistic", CORTE_REALISTA, "bow", [Rotacao, Translacao]),
+            ("burst", ESTOURO, "ray", [Escala, Fade]),
         ];
         let mut casos = Vec::new();
         for (nome, fonte, shape, trs) in fontes {
@@ -1038,15 +1038,15 @@ mod rotulado {
         saida
     }
 
-    /// Só shapes que mudam de forma por rip/holes/sweep/grow. `circulo_magico` e `brilho_estrela`
+    /// Só shapes que mudam de forma por rip/holes/sweep/grow. `magic_circle` e `star_glint`
     /// ficam de fora: só giram e escalam, e a métrica ignora isso de propósito.
     const ANIMADOS: [(&str, &str, &str); 6] = [
-        ("anel", ANEL, "onda"),
-        ("corte", CORTE, "arco"),
-        ("corte_realista", CORTE_REALISTA, "arco"),
-        ("estouro", ESTOURO, "raio"),
-        ("fumaca", FUMACA, "nuvem"),
-        ("vento", VENTO, "fio"),
+        ("ring", ANEL, "wave"),
+        ("cut", CORTE, "bow"),
+        ("cut_realistic", CORTE_REALISTA, "bow"),
+        ("burst", ESTOURO, "ray"),
+        ("smoke", FUMACA, "puff"),
+        ("wind", VENTO, "thread"),
     ];
 
     /// 6 shapes + as mesmas 6 com seed + 100 = 12 casos.

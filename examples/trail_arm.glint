@@ -1,5 +1,5 @@
-# braço com rastro: a trilha move a âncora hand (PLANO §7)
-effect braco_rastro
-Attachment ponta on hand at (0, 2, 0)
+# arm with trail: the trail moves the hand anchor (PLAN §7)
+effect arm_trail
+Attachment tip on hand at (0, 2, 0)
 Attachment base on hand
-Trail rastro in ponta { Attachment0 = ponta, Attachment1 = base, Lifetime = 0.6, MinLength = 0.01, Color = #7FD4FF }
+Trail trail in tip { Attachment0 = tip, Attachment1 = base, Lifetime = 0.6, MinLength = 0.01, Color = #7FD4FF }

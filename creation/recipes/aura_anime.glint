@@ -1,26 +1,26 @@
-# aura contínua (liga e desliga por set)
-effect aura_roxa
+# continuous aura (turns on and off with set)
+effect aura_purple
   style anime
-  palette roxo = #FFFFFF, #C9A6FF, #7A3CFF
+  palette purple = #FFFFFF, #C9A6FF, #7A3CFF
 
-texture chama = ../textures/cloud.glint
+texture flame = ../textures/cloud.glint
 texture spec  = ../textures/star_glint.glint
 
-Attachment pes on root at (0, -2.5, 0)
+Attachment feet on root at (0, -2.5, 0)
 
-layer core: ParticleEmitter in pes {
-  Texture = chama, FlipbookLayout = Grid4x4, FlipbookMode = OneShot
+layer core: ParticleEmitter in feet {
+  Texture = flame, FlipbookLayout = Grid4x4, FlipbookMode = OneShot
   Rate = 30, Enabled = false, EmissionDirection = Top, SpreadAngle = (25, 25)
   Speed = 2..4, Lifetime = 0.5..0.9, LockedToPart = true
   Size = [0:1.6, 1:0.4], Transparency = [0:0.3, 0.7:0.5, 1:1]
-  Color = roxo.2, LightEmission = 0.6, LightInfluence = 0
+  Color = purple.2, LightEmission = 0.6, LightInfluence = 0
 }
-layer sparks: ParticleEmitter in pes {
+layer sparks: ParticleEmitter in feet {
   Texture = spec, FlipbookLayout = Grid2x2, Rate = 8, Enabled = false, EmissionDirection = Top, SpreadAngle = (40, 40)
   Speed = 4..8, Acceleration = (0, 4, 0), Lifetime = 0.6..1
-  Size = [0:0.25, 1:0], Color = roxo.1, LightEmission = 1, LightInfluence = 0
+  Size = [0:0.25, 1:0], Color = purple.1, LightEmission = 1, LightInfluence = 0
 }
-PointLight glow in pes { Brightness = 1.5, Range = 8, Color = roxo.3 }
+PointLight glow in feet { Brightness = 1.5, Range = 8, Color = purple.3 }
 
 per hit {
   timeline {

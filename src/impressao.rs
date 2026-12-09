@@ -571,25 +571,25 @@ mod testes {
     #[test]
     fn unicidade_ignora_a_propria_chave_e_avisa_outra() {
         let a = efeito('1', [10, 20, 30], 0.5);
-        let acervo = vec![("slash_azul".to_string(), a.clone())];
-        assert!(unicidade("slash_azul", &a, &acervo).is_empty());
+        let acervo = vec![("slash_blue".to_string(), a.clone())];
+        assert!(unicidade("slash_blue", &a, &acervo).is_empty());
         let avisos = unicidade("slash_copia", &a, &acervo);
-        assert_eq!(avisos, ["AVISO unicidade: parece 100% com \"slash_azul\" do mesmo projeto"]);
+        assert_eq!(avisos, ["AVISO unicidade: parece 100% com \"slash_blue\" do mesmo projeto"]);
     }
 
     #[test]
     fn textura_do_mesmo_arquivo_e_reuso_e_nao_avisa() {
         let t = textura("C:/tex/star_glint.glint", 0.3);
-        let acervo = vec![(chave_textura("corte.body"), t.clone())];
-        assert!(unicidade(&chave_textura("vento.body"), &t, &acervo).is_empty());
+        let acervo = vec![(chave_textura("cut.body"), t.clone())];
+        assert!(unicidade(&chave_textura("wind.body"), &t, &acervo).is_empty());
     }
 
     #[test]
     fn textura_identica_de_arquivo_diferente_avisa() {
         // Conteúdo igual, arquivo de origem diferente: não é reuso, então passa do limite.
-        let acervo = vec![(chave_textura("corte.body"), textura("C:/a/cut.glint", 0.3))];
-        let avisos = unicidade(&chave_textura("vento.body"), &textura("C:/b/wind.glint", 0.3), &acervo);
-        assert_eq!(avisos, ["AVISO unicidade: parece 100% com \"corte.body\" do mesmo projeto"]);
+        let acervo = vec![(chave_textura("cut.body"), textura("C:/a/cut.glint", 0.3))];
+        let avisos = unicidade(&chave_textura("wind.body"), &textura("C:/b/wind.glint", 0.3), &acervo);
+        assert_eq!(avisos, ["AVISO unicidade: parece 100% com \"cut.body\" do mesmo projeto"]);
     }
 
     #[test]
@@ -597,8 +597,8 @@ mod testes {
         let pasta = std::env::temp_dir().join(format!("glint-impressao-{}", std::process::id()));
         let caminho = pasta.join("impressoes.json");
         let acervo = vec![
-            ("slash_azul".to_string(), efeito('1', [7, 8, 9], 0.25)),
-            (chave_textura("corte.body"), Entrada { forma: Some(0.41), origem: Some("C:\\tex\\cut.glint".into()), ..efeito('0', [0, 0, 0], 0.0) }),
+            ("slash_blue".to_string(), efeito('1', [7, 8, 9], 0.25)),
+            (chave_textura("cut.body"), Entrada { forma: Some(0.41), origem: Some("C:\\tex\\cut.glint".into()), ..efeito('0', [0, 0, 0], 0.0) }),
         ];
         gravar_acervo(&caminho, &acervo).unwrap();
         assert_eq!(ler_acervo(&caminho).unwrap(), acervo);

@@ -76,8 +76,8 @@ fn luau_exportado_roda_no_lune_e_dispara_emits_por_marca() {
 
 #[test]
 fn marco2_exportado_roda_no_lune_e_destroi_tudo() {
-    let fonte = fs::read_to_string(raiz().join("examples/milestone2.glint")).expect("sem marco2");
-    let (codigo, saida, erros_lune) = exporta_e_roda(&fonte, "marco2");
+    let fonte = fs::read_to_string(raiz().join("examples/milestone2.glint")).expect("sem milestone2");
+    let (codigo, saida, erros_lune) = exporta_e_roda(&fonte, "milestone2");
 
     assert_eq!(codigo, Some(0), "lune saiu com erro:\n{erros_lune}\n{saida}");
     assert!(erros_lune.trim().is_empty(), "lune escreveu em stderr:\n{erros_lune}");

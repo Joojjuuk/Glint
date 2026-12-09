@@ -121,7 +121,7 @@ fn config_criacao_off_desliga_receitas_e_avisos_de_estilo() {
     let o = glint_em(&dir, &["criacao", "receita", "slash"]);
     assert_eq!(codigo(&o), 0);
     assert!(stdout(&o).contains("Criação desligada (glint config criacao on para ligar)"), "{}", stdout(&o));
-    assert!(!stdout(&o).contains("# receita: slash"));
+    assert!(!stdout(&o).contains("# recipe: slash"));
 
     // Argumentos inválidos também saem 0 com a Criação desligada.
     for args in [&["criacao", "foo"][..], &["criacao", "receita"], &["criacao"]] {
@@ -151,7 +151,7 @@ fn config_criacao_off_desliga_receitas_e_avisos_de_estilo() {
 
     let o = glint_em(&dir, &["criacao", "receita", "slash"]);
     assert_eq!(codigo(&o), 0);
-    assert!(stdout(&o).contains("# receita: slash"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("# recipe: slash"), "{}", stdout(&o));
 
     // Ligada, a saída é a desligada mais o aviso de estilo; os demais achados são iguais nos dois modos.
     let on = glint_em(&dir, &["check", texto(&fonte)]);
@@ -195,16 +195,16 @@ fn tex_gera_folha_por_out_e_valida() {
 
 #[test]
 fn tex_circulo_magico_sai_0_e_passa_no_validador() {
-    let dir = pasta_temp("tex-circulo-magico");
+    let dir = pasta_temp("tex-magic-circle");
     let saida = dir.join("saida");
     let fonte = Path::new(env!("CARGO_MANIFEST_DIR")).join("creation/textures/magic_circle.glint");
     let o = glint(&["tex", texto(&fonte), "--saida", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     assert!(stdout(&o).contains("mudança de forma"), "{}", stdout(&o));
     // Uma única saída, com o círculo inteiro (anéis, estrela e raios combinados com max).
-    assert!(saida.join("circulo_magico_body.png").exists());
-    assert!(!saida.join("circulo_magico_externo.png").exists());
-    assert!(!saida.join("circulo_magico_interno.png").exists());
+    assert!(saida.join("magic_circle_body.png").exists());
+    assert!(!saida.join("magic_circle_externo.png").exists());
+    assert!(!saida.join("magic_circle_interno.png").exists());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -294,16 +294,16 @@ fn tex_validar_achado_de_quadro_nao_repete_o_numero() {
 fn assets_ligar_recusa_textura_nao_declarada() {
     let dir = pasta_temp("assets-nao-declarada");
     let fonte = dir.join("efeito.glint");
-    std::fs::write(&fonte, "effect teste\ntexture corte = tex/cut.glint\n").unwrap();
+    std::fs::write(&fonte, "effect teste\ntexture cut = tex/cut.glint\n").unwrap();
 
-    let o = glint(&["assets", "ligar", texto(&fonte), "fogo.glow", "123"]);
+    let o = glint(&["assets", "ligar", texto(&fonte), "fire.glow", "123"]);
     assert_eq!(codigo(&o), 1, "{}", stdout(&o));
-    assert!(stdout(&o).contains("fogo"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("fire"), "{}", stdout(&o));
     assert!(!dir.join("assets.txt").exists());
 
-    let o = glint(&["assets", "ligar", texto(&fonte), "corte.glow", "123"]);
+    let o = glint(&["assets", "ligar", texto(&fonte), "cut.glow", "123"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    assert_eq!(stdout(&o).trim(), "ligado: corte.glow = rbxassetid://123");
+    assert_eq!(stdout(&o).trim(), "ligado: cut.glow = rbxassetid://123");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -312,11 +312,11 @@ fn assets_ligar_recusa_textura_nao_declarada() {
 fn assets_ligar_nao_sobrescreve_assets_nao_utf8() {
     let dir = pasta_temp("assets-latin1");
     let fonte = dir.join("efeito.glint");
-    std::fs::write(&fonte, "effect teste\ntexture corte = tex/cut.glint\n").unwrap();
-    let original: &[u8] = b"# ids da a\xe7\xe3o\ncorte.glow = rbxassetid://9\nvento = rbxassetid://5\n";
+    std::fs::write(&fonte, "effect teste\ntexture cut = tex/cut.glint\n").unwrap();
+    let original: &[u8] = b"# ids da a\xe7\xe3o\ncut.glow = rbxassetid://9\nwind = rbxassetid://5\n";
     std::fs::write(dir.join("assets.txt"), original).unwrap();
 
-    let o = glint(&["assets", "ligar", texto(&fonte), "corte.glow", "123"]);
+    let o = glint(&["assets", "ligar", texto(&fonte), "cut.glow", "123"]);
     assert_ne!(codigo(&o), 0, "{}", stdout(&o));
     assert_eq!(std::fs::read(dir.join("assets.txt")).unwrap(), original);
 
@@ -327,10 +327,10 @@ fn assets_ligar_nao_sobrescreve_assets_nao_utf8() {
 fn assets_ligar_recusa_chave_com_lixo_na_camada() {
     let dir = pasta_temp("assets-chave-ruim");
     let fonte = dir.join("efeito.glint");
-    std::fs::write(&fonte, "effect teste\ntexture corte = tex/cut.glint\n").unwrap();
+    std::fs::write(&fonte, "effect teste\ntexture cut = tex/cut.glint\n").unwrap();
 
-    // a textura base (`corte`) é válida, mas a camada não pode carregar `=`, espaço ou quebra de linha
-    for ruim in ["corte.a=b", "corte.x y", "corte.x\ny"] {
+    // a textura base (`cut`) é válida, mas a camada não pode carregar `=`, espaço ou quebra de linha
+    for ruim in ["cut.a=b", "cut.x y", "cut.x\ny"] {
         let o = glint(&["assets", "ligar", texto(&fonte), ruim, "5"]);
         assert_eq!(codigo(&o), 2, "{ruim:?}: {}", stdout(&o));
         assert!(!dir.join("assets.txt").exists(), "gravou com {ruim:?}");
@@ -441,7 +441,7 @@ fn run_fundo_escuro_e_camera_sai_0() {
 
 #[test]
 fn run_camera_mal_formada_ou_fundo_invalido_sai_2() {
-    for args in [["--camera", "1,2"], ["--camera", "1,2,3:0,0,0:abc"], ["--camera", "1,2,3:0,0,0:60:9"], ["--camera", "1,1,1:1,1,1"], ["--fundo", "azul"]] {
+    for args in [["--camera", "1,2"], ["--camera", "1,2,3:0,0,0:abc"], ["--camera", "1,2,3:0,0,0:60:9"], ["--camera", "1,1,1:1,1,1"], ["--fundo", "blue"]] {
         let o = glint(&["run", "examples/slash.glint", args[0], args[1]]);
         assert_eq!(codigo(&o), 2, "{args:?}: {}", stdout(&o));
     }
@@ -469,7 +469,7 @@ fn copia_do_slash(dir: &Path, nome: &str) -> PathBuf {
     let tex = texto_barra(&do_repo("examples/tex"));
     let fonte = std::fs::read_to_string(do_repo("examples/slash.glint"))
         .unwrap()
-        .replace("effect slash_azul", &format!("effect {nome}"))
+        .replace("effect slash_blue", &format!("effect {nome}"))
         .replace("= tex/", &format!("= {tex}/"));
     let caminho = dir.join(format!("{nome}.glint"));
     std::fs::write(&caminho, fonte).unwrap();
@@ -486,14 +486,14 @@ fn run_grava_impressao_e_avisa_copia_antes_do_resumo() {
     let o = glint_em(&dir, &["run", texto(&do_repo("examples/slash.glint")), "--saida", "s1"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     let acervo = std::fs::read_to_string(dir.join(".glint").join("impressoes.json")).expect("grava impressoes.json");
-    assert!(acervo.contains("\"slash_azul\": {\"silhueta\": \""), "{acervo}");
+    assert!(acervo.contains("\"slash_blue\": {\"silhueta\": \""), "{acervo}");
 
     // Mesmo efeito, outro nome: a impressão é idêntica, então 100%.
     let copia = copia_do_slash(&dir, "slash_copia");
     let o = glint_em(&dir, &["run", texto(&copia), "--saida", "s2"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     let s = stdout(&o);
-    let aviso = "AVISO unicidade: parece 100% com \"slash_azul\" do mesmo projeto";
+    let aviso = "AVISO unicidade: parece 100% com \"slash_blue\" do mesmo projeto";
     assert!(s.contains(aviso), "{s}");
     assert!(s.find(aviso) < s.find("---"), "aviso depois do resumo:\n{s}");
 
@@ -534,7 +534,7 @@ fn criacao_receita_com_estilo_imprime_partida() {
     assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
     assert!(s.contains("partida"), "{s}");
-    assert!(s.contains("effect slash_azul"), "{s}");
+    assert!(s.contains("effect slash_blue"), "{s}");
 }
 
 #[test]
@@ -717,7 +717,7 @@ fn tex_importar_quadros_a_mais_sai_2() {
 /// Slash numa pasta temporária, com as três texturas ligadas a ids (`assets ligar`), como o --luau.
 fn slash_com_ids(dir: &Path) -> PathBuf {
     let caminho = copia_do_slash(dir, "slash_rbx");
-    for (tex, id) in [("corte", "1001"), ("vento", "1002"), ("spec", "1003")] {
+    for (tex, id) in [("cut", "1001"), ("wind", "1002"), ("spec", "1003")] {
         let o = glint(&["assets", "ligar", texto(&caminho), tex, id]);
         assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     }
@@ -760,7 +760,7 @@ fn export_rbxmx_slash_volta_com_emissor_luz_e_modulo() {
 
     let flash = acha(&dom, "PointLight", "flash");
     assert_eq!(prop(flash, "Range"), Some(&Variant::Float32(10.0)));
-    // Color3 (azul.2 = #7FD4FF) e Enum lidos de volta com o tipo do banco.
+    // Color3 (blue.2 = #7FD4FF) e Enum lidos de volta com o tipo do banco.
     let Some(Variant::Color3(cor)) = prop(flash, "Color") else {
         panic!("Color do flash não é Color3: {:?}", prop(flash, "Color"));
     };
@@ -773,8 +773,8 @@ fn export_rbxmx_slash_volta_com_emissor_luz_e_modulo() {
         .expect("item do banco");
     assert_eq!(prop(core, "Orientation"), Some(&Variant::Enum(rbx_dom_weak::types::Enum::from_u32(orient))));
 
-    // Attachment `centro` grava CFrame com o `at (0, 1.5, -3)`: Position não sobrevive ao .rbxmx.
-    let centro = acha(&dom, "Attachment", "centro");
+    // Attachment `center` grava CFrame com o `at (0, 1.5, -3)`: Position não sobrevive ao .rbxmx.
+    let centro = acha(&dom, "Attachment", "center");
     let Some(Variant::CFrame(cf)) = prop(centro, "CFrame") else {
         panic!("CFrame do centro não é CFrame: {:?}", prop(centro, "CFrame"));
     };
@@ -796,30 +796,30 @@ fn export_rbxmx_slash_volta_com_emissor_luz_e_modulo() {
 
 #[test]
 fn export_rbxmx_marco2_beam_aponta_para_o_attachment_mao() {
-    let dir = pasta_temp("rbxmx-marco2");
-    let saida = dir.join("marco2.rbxmx");
+    let dir = pasta_temp("rbxmx-milestone2");
+    let saida = dir.join("milestone2.rbxmx");
     let o = glint(&["export", texto(&do_repo("examples/milestone2.glint")), "--rbxmx", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
 
     let dom = le_rbxmx(&saida);
-    let feixe = acha(&dom, "Beam", "feixe");
+    let feixe = acha(&dom, "Beam", "beam");
     let Some(Variant::Ref(a0)) = prop(feixe, "Attachment0") else {
-        panic!("Attachment0 do feixe não é Ref: {:?}", prop(feixe, "Attachment0"));
+        panic!("Attachment0 do beam não é Ref: {:?}", prop(feixe, "Attachment0"));
     };
     let alvo = dom.get_by_ref(*a0).expect("a Ref aponta para uma instância do arquivo");
-    assert_eq!((alvo.class.as_str(), alvo.name.as_str()), ("Attachment", "mao"));
+    assert_eq!((alvo.class.as_str(), alvo.name.as_str()), ("Attachment", "hand"));
 
     // ColorSequence [0:#FFFFFF, 1:#7FD4FF] lida de volta: dois pontos, o último com o azul certo.
     let Some(Variant::ColorSequence(cs)) = prop(feixe, "Color") else {
-        panic!("Color do feixe não é ColorSequence: {:?}", prop(feixe, "Color"));
+        panic!("Color do beam não é ColorSequence: {:?}", prop(feixe, "Color"));
     };
     assert_eq!(cs.keypoints.len(), 2);
     let fim = cs.keypoints[1].color;
     assert!((cs.keypoints[1].time - 1.0).abs() < 1e-6, "{:?}", cs.keypoints[1].time);
     assert!((fim.r - 127.0 / 255.0).abs() < 1e-3 && (fim.g - 212.0 / 255.0).abs() < 1e-3, "{fim:?}");
 
-    // Part `centro` no `at (0, 1.5, -3)` como CFrame, como o Attachment.
-    let centro = acha(&dom, "Part", "centro");
+    // Part `center` no `at (0, 1.5, -3)` como CFrame, como o Attachment.
+    let centro = acha(&dom, "Part", "center");
     let Some(Variant::CFrame(cf)) = prop(centro, "CFrame") else {
         panic!("CFrame da Part não é CFrame: {:?}", prop(centro, "CFrame"));
     };
@@ -827,7 +827,7 @@ fn export_rbxmx_marco2_beam_aponta_para_o_attachment_mao() {
 
     // Efeito de tela fica na pasta Camera, dentro de Modelo.
     acha(&dom, "Folder", "Camera");
-    acha(&dom, "ColorCorrectionEffect", "cor");
+    acha(&dom, "ColorCorrectionEffect", "color");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -838,7 +838,7 @@ fn export_rbxmx_textura_sem_id_sai_1_e_nao_grava() {
     let saida = dir.join("sem_id.rbxmx");
     let o = glint(&["export", texto(&glint_arq), "--rbxmx", texto(&saida)]);
     assert_eq!(codigo(&o), 1, "{}", stdout(&o));
-    assert!(stdout(&o).contains("textura `corte` sem id: rode glint assets ligar"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("textura `cut` sem id: rode glint assets ligar"), "{}", stdout(&o));
     assert!(!saida.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -850,11 +850,11 @@ fn linha_de<'a>(fonte: &'a str, prefixo: &str) -> &'a str {
 
 #[test]
 fn import_marco2_volta_com_check_limpo_e_props_fora_do_padrao() {
-    let dir = pasta_temp("import-marco2");
-    let rbxmx = dir.join("marco2.rbxmx");
+    let dir = pasta_temp("import-milestone2");
+    let rbxmx = dir.join("milestone2.rbxmx");
     let o = glint(&["export", texto(&do_repo("examples/milestone2.glint")), "--rbxmx", texto(&rbxmx)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    let saida = dir.join("marco2_volta.glint");
+    let saida = dir.join("milestone2_volta.glint");
     let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let aviso = String::from_utf8_lossy(&o.stderr);
@@ -868,28 +868,28 @@ fn import_marco2_volta_com_check_limpo_e_props_fora_do_padrao() {
     assert!(!stdout(&c).contains("ERRO"), "{}", stdout(&c));
 
     let fonte = std::fs::read_to_string(&saida).unwrap();
-    assert!(fonte.starts_with("effect marco2\nstyle livre\n"), "{fonte}");
+    assert!(fonte.starts_with("effect milestone2\nstyle livre\n"), "{fonte}");
     assert!(fonte.contains("# linha do tempo: veja o ModuleScript Efeito (não importada)"), "{fonte}");
     assert!(!fonte.contains("Ancora_"), "{fonte}");
     // Âncoras vêm das Parts Ancora_ (hand, weapon.tip, root) ou viram world, com a posição.
-    assert!(linha_de(&fonte, "Attachment mao").starts_with("Attachment mao on hand at (0, 0, 0)"), "{fonte}");
-    assert!(linha_de(&fonte, "Attachment ponta").starts_with("Attachment ponta on weapon.tip at"), "{fonte}");
-    assert!(linha_de(&fonte, "Part centro").starts_with("Part centro on world at (0, 1.5, -3)"), "{fonte}");
+    assert!(linha_de(&fonte, "Attachment hand").starts_with("Attachment hand on hand at (0, 0, 0)"), "{fonte}");
+    assert!(linha_de(&fonte, "Attachment tip").starts_with("Attachment tip on weapon.tip at"), "{fonte}");
+    assert!(linha_de(&fonte, "Part center").starts_with("Part center on world at (0, 1.5, -3)"), "{fonte}");
     // Props fora do padrão voltam; as iguais ao padrão do banco (Segments, Scale, Size do Bloom...) não.
-    let beam = linha_de(&fonte, "Beam feixe in mao");
-    for trecho in ["Width0 = 0.2", "Color = [0:#FFFFFF, 1:#7FD4FF]", "Transparency = [0:0, 1:0.5]", "Attachment1 = ponta"] {
+    let beam = linha_de(&fonte, "Beam beam in hand");
+    for trecho in ["Width0 = 0.2", "Color = [0:#FFFFFF, 1:#7FD4FF]", "Transparency = [0:0, 1:0.5]", "Attachment1 = tip"] {
         assert!(beam.contains(trecho), "{beam}");
     }
     assert!(!beam.contains("Segments") && !beam.contains("LightInfluence"), "{beam}");
-    assert_eq!(linha_de(&fonte, "Highlight destaque"), "Highlight destaque on target", "{fonte}");
-    let cor = linha_de(&fonte, "ColorCorrectionEffect cor on camera");
+    assert_eq!(linha_de(&fonte, "Highlight focus"), "Highlight focus on target", "{fonte}");
+    let cor = linha_de(&fonte, "ColorCorrectionEffect color on camera");
     for trecho in ["Brightness = 0.05", "Contrast = 0.1", "Saturation = 0.1"] {
         assert!(cor.contains(trecho), "{cor}");
     }
-    let bloom = linha_de(&fonte, "BloomEffect brilho on camera");
+    let bloom = linha_de(&fonte, "BloomEffect glow on camera");
     assert!(bloom.contains("Intensity = 0.5") && bloom.contains("Threshold = 0.9"), "{bloom}");
-    assert!(linha_de(&fonte, "SpecialMesh esfera in centro").contains("MeshType = Sphere"), "{fonte}");
-    assert!(linha_de(&fonte, "Decal marca in centro").contains("Texture = rbxassetid://1"), "{fonte}");
+    assert!(linha_de(&fonte, "SpecialMesh sphere in center").contains("MeshType = Sphere"), "{fonte}");
+    assert!(linha_de(&fonte, "Decal mark in center").contains("Texture = rbxassetid://1"), "{fonte}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -924,13 +924,13 @@ fn import_classe_desconhecida_vira_comentario_e_aviso() {
 #[test]
 fn import_nome_com_espaco_recusa_sem_gravar() {
     let dir = pasta_temp("import-nome-invalido");
-    let rbxmx = dir.join("marco2.rbxmx");
+    let rbxmx = dir.join("milestone2.rbxmx");
     let o = glint(&["export", texto(&do_repo("examples/milestone2.glint")), "--rbxmx", texto(&rbxmx)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    // Renomeia a Attachment `mao` para `mao cheia` no modelo.
+    // Renomeia a Attachment `hand` para `hand full` no modelo.
     let mut dom = rbx_xml::from_reader_default(std::fs::File::open(&rbxmx).unwrap()).unwrap();
-    let mao = dom.descendants().find(|i| i.name == "mao").unwrap().referent();
-    dom.get_by_ref_mut(mao).unwrap().name = "mao cheia".to_string();
+    let mao = dom.descendants().find(|i| i.name == "hand").unwrap().referent();
+    dom.get_by_ref_mut(mao).unwrap().name = "hand full".to_string();
     let mut f = std::fs::File::create(&rbxmx).unwrap();
     rbx_xml::to_writer_default(&mut f, &dom, dom.root().children()).unwrap();
     drop(f);
@@ -939,7 +939,7 @@ fn import_nome_com_espaco_recusa_sem_gravar() {
     let o = glint(&["import", texto(&rbxmx), "-o", texto(&saida)]);
     assert_eq!(codigo(&o), 1, "{}", stdout(&o));
     let erro = String::from_utf8_lossy(&o.stderr);
-    assert!(erro.contains("Attachment `mao cheia` não é identificador"), "{erro}");
+    assert!(erro.contains("Attachment `hand full` não é identificador"), "{erro}");
     assert!(!saida.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -953,9 +953,9 @@ fn import_particula_em_ancora_ganha_attachment_de_apoio() {
     let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
     let ancora = dom.insert(pasta, InstanceBuilder::new("Part").with_name("Ancora_root"));
     // Emissor direto na Part de âncora ganha um Attachment de apoio no mesmo lugar (aviso avisa).
-    dom.insert(ancora, InstanceBuilder::new("ParticleEmitter").with_name("fumaca"));
-    let ponta = dom.insert(ancora, InstanceBuilder::new("Attachment").with_name("ponta"));
-    dom.insert(ponta, InstanceBuilder::new("ParticleEmitter").with_name("brilho"));
+    dom.insert(ancora, InstanceBuilder::new("ParticleEmitter").with_name("smoke"));
+    let ponta = dom.insert(ancora, InstanceBuilder::new("Attachment").with_name("tip"));
+    dom.insert(ponta, InstanceBuilder::new("ParticleEmitter").with_name("glow"));
     let mut f = std::fs::File::create(&rbxmx).unwrap();
     rbx_xml::to_writer_default(&mut f, &dom, &[pasta]).unwrap();
     drop(f);
@@ -965,15 +965,15 @@ fn import_particula_em_ancora_ganha_attachment_de_apoio() {
     assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let aviso = String::from_utf8_lossy(&o.stderr);
     assert!(
-        aviso.contains("ParticleEmitter fumaca: pai Ancora_root não é Attachment; Attachment fumaca_ponto criado para ele"),
+        aviso.contains("ParticleEmitter smoke: pai Ancora_root não é Attachment; Attachment smoke_ponto criado para ele"),
         "{aviso}"
     );
 
     let fonte = std::fs::read_to_string(&saida).unwrap();
-    assert_eq!(linha_de(&fonte, "Attachment fumaca_ponto"), "Attachment fumaca_ponto on root at (0, 0, 0)", "{fonte}");
-    assert_eq!(linha_de(&fonte, "layer fumaca:"), "layer fumaca: ParticleEmitter in fumaca_ponto", "{fonte}");
-    assert!(linha_de(&fonte, "Attachment ponta").starts_with("Attachment ponta on root at"), "{fonte}");
-    assert!(linha_de(&fonte, "layer brilho:").starts_with("layer brilho: ParticleEmitter in ponta"), "{fonte}");
+    assert_eq!(linha_de(&fonte, "Attachment smoke_ponto"), "Attachment smoke_ponto on root at (0, 0, 0)", "{fonte}");
+    assert_eq!(linha_de(&fonte, "layer smoke:"), "layer smoke: ParticleEmitter in smoke_ponto", "{fonte}");
+    assert!(linha_de(&fonte, "Attachment tip").starts_with("Attachment tip on root at"), "{fonte}");
+    assert!(linha_de(&fonte, "layer glow:").starts_with("layer glow: ParticleEmitter in tip"), "{fonte}");
 
     let c = glint(&["check", texto(&saida)]);
     assert_eq!(codigo(&c), 0, "{}", stdout(&c));
@@ -1006,15 +1006,15 @@ fn import_filho_de_objeto_ignorado_tambem_fica_de_fora() {
     let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name("x"));
     // Model não é Folder: a Part sai, e o SpecialMesh dentro dela não pode apontar para a Part.
     let modelo = dom.insert(pasta, InstanceBuilder::new("Model").with_name("Modelo"));
-    let centro = dom.insert(modelo, InstanceBuilder::new("Part").with_name("centro"));
-    dom.insert(centro, InstanceBuilder::new("SpecialMesh").with_name("esfera"));
+    let centro = dom.insert(modelo, InstanceBuilder::new("Part").with_name("center"));
+    dom.insert(centro, InstanceBuilder::new("SpecialMesh").with_name("sphere"));
     let rbxmx = grava_rbxmx(&dir, &dom, &[pasta]);
 
     let saida = dir.join("x.glint");
     let fonte = importa_limpo(&rbxmx, &saida);
-    assert!(fonte.contains("# ignorado: Part centro\n"), "{fonte}");
-    assert!(fonte.contains("# ignorado: SpecialMesh esfera\n"), "{fonte}");
-    assert!(!fonte.contains("in centro"), "{fonte}");
+    assert!(fonte.contains("# ignorado: Part center\n"), "{fonte}");
+    assert!(fonte.contains("# ignorado: SpecialMesh sphere\n"), "{fonte}");
+    assert!(!fonte.contains("in center"), "{fonte}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1087,18 +1087,18 @@ fn import_beam_com_attachment_que_ficou_de_fora_recusa() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Projeto mínimo de subir: um efeito com a textura `corte` (uma folha, `body`) numa pasta própria.
+/// Projeto mínimo de subir: um efeito com a textura `cut` (uma folha, `body`) numa pasta própria.
 fn projeto_subir(nome: &str) -> PathBuf {
     let dir = pasta_temp(nome);
     std::fs::create_dir_all(dir.join("tex")).unwrap();
     std::fs::write(
         dir.join("tex").join("cut.glint"),
-        "tex corte 128 grid 2x2\nshape a = arc(r = 0.3, width = 0.08 -> 0.02, taper = both) | sweep(angle = 0 -> 90)\nout body = a\n",
+        "tex cut 128 grid 2x2\nshape a = arc(r = 0.3, width = 0.08 -> 0.02, taper = both) | sweep(angle = 0 -> 90)\nout body = a\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("efeito.glint"),
-        "effect teste\ntexture corte = tex/cut.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = corte }\n",
+        "effect teste\ntexture cut = tex/cut.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = cut }\n",
     )
     .unwrap();
     dir
@@ -1173,9 +1173,9 @@ fn assets_subir_envia_espera_e_liga_o_id() {
         &[("API_para_assets", "teste"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &base)],
     );
     assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
-    assert!(stdout(&o).contains("corte: rbxassetid://987 (moderação: Approved)"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("cut: rbxassetid://987 (moderação: Approved)"), "{}", stdout(&o));
     let ids = std::fs::read_to_string(dir.join("assets.txt")).unwrap();
-    assert!(ids.contains("corte = rbxassetid://987"), "{ids}");
+    assert!(ids.contains("cut = rbxassetid://987"), "{ids}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1190,7 +1190,7 @@ fn assets_subir_seco_nao_usa_a_rede_nem_mostra_a_chave() {
     );
     assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
-    assert!(s.contains("subiria:") && s.contains("como `teste_corte_body` (chave corte)"), "{s}");
+    assert!(s.contains("subiria:") && s.contains("como `teste_cut_body` (chave cut)"), "{s}");
     let todo = format!("{s}{}", String::from_utf8_lossy(&o.stderr));
     assert!(!todo.contains("segredo-xq7"), "{todo}");
     assert!(!dir.join("assets.txt").exists());
@@ -1214,12 +1214,12 @@ fn assets_subir_folha_com_erro_nao_sobe() {
     // Raio 0.5 encosta na borda de cada quadro: Erro de margem na folha (a textura lê normal).
     std::fs::write(
         dir.join("tex").join("cut.glint"),
-        "tex corte 128 grid 2x2\nshape a = arc(r = 0.5, width = 0.3 -> 0.3, taper = both) | sweep(angle = 0 -> 90)\nout body = a\n",
+        "tex cut 128 grid 2x2\nshape a = arc(r = 0.5, width = 0.3 -> 0.3, taper = both) | sweep(angle = 0 -> 90)\nout body = a\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("efeito.glint"),
-        "effect teste\ntexture corte = tex/cut.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = corte }\n",
+        "effect teste\ntexture cut = tex/cut.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = cut }\n",
     )
     .unwrap();
     // Porta que acabou de fechar: se o filtro deixasse a folha subir, o curl falharia.
@@ -1234,7 +1234,7 @@ fn assets_subir_folha_com_erro_nao_sobe() {
     );
     assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
-    assert!(s.contains("NÃO SUBIU  corte"), "{s}");
+    assert!(s.contains("NÃO SUBIU  cut"), "{s}");
     assert!(!s.contains("rbxassetid"), "{s}");
     assert!(!dir.join("assets.txt").exists());
     let _ = std::fs::remove_dir_all(&dir);
@@ -1405,21 +1405,21 @@ fn assets_subir_camada_inexistente_nao_envia_e_sai_1() {
 
 #[test]
 fn arco_com_layer_replicada_passa_em_check_e_run() {
-    let dir = pasta_temp("arco-fogo");
-    let caminho = dir.join("fogo_arco.glint");
+    let dir = pasta_temp("arco-fire");
+    let caminho = dir.join("fire_arco.glint");
     std::fs::write(
         &caminho,
-        "effect fogo_arco
+        "effect fire_arco
 Attachment tubo[4] on root along arc(c = (0, 1, -3), r = 2, from = -90, to = 90, plane = XY)
 
-layer fogo: ParticleEmitter in tubo[*] {
+layer fire: ParticleEmitter in tubo[*] {
   Rate = 0, Speed = 0.001, Lifetime = 0.25..0.3
   Size = [0:6, 1:8.5], Transparency = [0:0, 0.7:0, 1:1]
   Color = #FFFFFF, LightEmission = 1, LightInfluence = 0, Brightness = 6
 }
 
 timeline {
-  0.00  emit fogo 2 sweep 0.02
+  0.00  emit fire 2 sweep 0.02
 }
 ",
     )

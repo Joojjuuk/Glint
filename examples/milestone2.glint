@@ -1,13 +1,13 @@
-# Marco 2: Beam entre dois attachments, Trail, Highlight, Part com SpecialMesh e Decal, e efeitos de tela.
-effect marco2
+# Milestone 2: Beam between two attachments, Trail, Highlight, Part with SpecialMesh and Decal, and screen effects.
+effect milestone2
 
-Attachment mao on hand
-Attachment ponta on weapon.tip
-Part centro on root at (0, 1.5, -3) { Size = (2, 0.2, 2), Anchored = true, CanCollide = false, Transparency = 0.5 }
-SpecialMesh esfera in centro { MeshType = Sphere, Scale = (1, 1, 1) }
-Decal marca in centro { Texture = rbxassetid://1, Face = Top, Transparency = 0.2 }
-Beam feixe in mao { Attachment0 = mao, Attachment1 = ponta, Segments = 10, Color = [0:#FFFFFF, 1:#7FD4FF], Transparency = [0:0, 1:0.5], Width0 = 0.2, Width1 = 0.2, LightInfluence = 0 }
-Trail rastro in ponta { Attachment0 = mao, Attachment1 = ponta, Lifetime = 0.3, WidthScale = [0:1, 1:0], Color = #7FD4FF }
-Highlight destaque on target { FillTransparency = 0.5, OutlineTransparency = 0, DepthMode = AlwaysOnTop }
-ColorCorrectionEffect cor on camera { Brightness = 0.05, Contrast = 0.1, Saturation = 0.1 }
-BloomEffect brilho on camera { Intensity = 0.5, Size = 24, Threshold = 0.9 }
+Attachment hand on hand
+Attachment tip on weapon.tip
+Part center on root at (0, 1.5, -3) { Size = (2, 0.2, 2), Anchored = true, CanCollide = false, Transparency = 0.5 }
+SpecialMesh sphere in center { MeshType = Sphere, Scale = (1, 1, 1) }
+Decal mark in center { Texture = rbxassetid://1, Face = Top, Transparency = 0.2 }
+Beam beam in hand { Attachment0 = hand, Attachment1 = tip, Segments = 10, Color = [0:#FFFFFF, 1:#7FD4FF], Transparency = [0:0, 1:0.5], Width0 = 0.2, Width1 = 0.2, LightInfluence = 0 }
+Trail trail in tip { Attachment0 = hand, Attachment1 = tip, Lifetime = 0.3, WidthScale = [0:1, 1:0], Color = #7FD4FF }
+Highlight focus on target { FillTransparency = 0.5, OutlineTransparency = 0, DepthMode = AlwaysOnTop }
+ColorCorrectionEffect color on camera { Brightness = 0.05, Contrast = 0.1, Saturation = 0.1 }
+BloomEffect glow on camera { Intensity = 0.5, Size = 24, Threshold = 0.9 }

@@ -1,10 +1,10 @@
-# slash do PLANO §2 (exemplo 1), reduzido ao marco 0: só ParticleEmitter e Attachment
-effect slash_azul
+# slash from PLAN §2 (example 1), reduced to milestone 0: only ParticleEmitter and Attachment
+effect slash_blue
 
-Attachment centro on root at (0, 1.5, -3)
-Attachment frente on root at (0, 1.5, -5)
+Attachment center on root at (0, 1.5, -3)
+Attachment front on root at (0, 1.5, -5)
 
-layer core: ParticleEmitter in centro {
+layer core: ParticleEmitter in center {
   Texture = rbxassetid://0, FlipbookLayout = Grid4x4, FlipbookMode = OneShot
   Rate = 0, Speed = 0.001, Lifetime = 0.25..0.3
   Orientation = VelocityPerpendicular
@@ -13,19 +13,19 @@ layer core: ParticleEmitter in centro {
   Transparency = [0:0, 0.7:0, 1:1]
   Color = #FFFFFF, LightEmission = 1, LightInfluence = 0, Brightness = 6
 }
-layer shadow: ParticleEmitter in centro {
+layer shadow: ParticleEmitter in center {
   Texture = rbxassetid://0, FlipbookLayout = Grid4x4, FlipbookMode = OneShot
   Rate = 0, Speed = 0.001, Lifetime = 0.25..0.3
   Orientation = VelocityPerpendicular, RotSpeed = 350..400
   Size = [0:6.3, 1:8.8], Transparency = [0:0, 0.7:0, 1:1]
   Color = #000000, LightEmission = 0, LightInfluence = 0, Brightness = 0, ZOffset = -0.2
 }
-layer wind: ParticleEmitter in centro {
+layer wind: ParticleEmitter in center {
   Texture = rbxassetid://0, Rate = 0, Speed = 0.001, Lifetime = 0.2..0.6
   Orientation = VelocityPerpendicular, Rotation = -360..360, RotSpeed = -250..-100
   Size = [0:9, 1:11], Transparency = [0:0.6, 1:1], Color = #FFFFFF, LightEmission = 1, LightInfluence = 0
 }
-layer sparks: ParticleEmitter in frente {
+layer sparks: ParticleEmitter in front {
   Texture = rbxassetid://0, Rate = 0, EmissionDirection = Front, Orientation = VelocityParallel
   Speed = 25..45, SpreadAngle = (15, 120), Drag = 4.5, Lifetime = 0.3..0.8
   Size = [0:0, 0.15:0.6, 1:0], Color = #7FD4FF, LightEmission = 1, LightInfluence = 0

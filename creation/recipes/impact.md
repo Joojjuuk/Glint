@@ -1,12 +1,12 @@
-# receita: impact
-fonte: composição própria a partir dos princípios (peak-in-first-quarter, hard-cut-flash, sub-effects) · confiança: hipótese (sem medição em vídeo ainda; marco 3 confere)
-intenção: o golpe chegou; leitura em 0,1 s e some até 0,5 s.
-camadas:
-- core: estouro estrelado na face do alvo voltada para quem ataca (dentro da Part ele some atrás dela), (textura estouro, flipbook OneShot) no alvo, parado (Speed 0.001), Lifetime curto 0.18 a 0.22, Size cresce rápido no primeiro quarto.
-- shadow (anime) / smoke (realistic): anime = cópia preta do core um pouco maior com ZOffset negativo; realistic = fumaça (textura fumaca) que fica 0.6 a 1.0 s.
-- sparks: fagulhas em todas as direções (SpreadAngle 180), Speed 30 a 60, Drag 5, Lifetime 0.2 a 0.5.
-- flash: PointLight que sobe em 0,03 s e cai em 0,15 s.
-linha do tempo: tudo em t = 0 por golpe.
-variações: troque o estouro por anel pequeno para impacto "limpo"; aumente sparks para golpe pesado; tire o flash para golpes fracos em sequência.
-armadilhas: Size grande demais cobre o alvo e esconde a leitura; Lifetime do core acima de 0,3 s deixa o golpe mole.
-partida: recipes/impact_anime.glint.
+# recipe: impact
+source: own composition from the principles (peak-in-first-quarter, hard-cut-flash, sub-effects) · confidence: hypothesis (no video measurement yet; milestone 3 checks it)
+intent: the blow landed; it reads in 0.1 s and is gone by 0.5 s.
+layers:
+- core: star-shaped burst on the target's face toward the attacker (inside the Part it would vanish behind it) (texture burst, flipbook OneShot) on the target, still (Speed 0.001), short Lifetime 0.18 to 0.22, Size grows fast in the first quarter.
+- shadow (anime) / smoke (realistic): anime = black copy of the core, a bit larger, with negative ZOffset; realistic = smoke (texture smoke) that lingers 0.6 to 1.0 s.
+- sparks: sparks in every direction (SpreadAngle 180), Speed 30 to 60, Drag 5, Lifetime 0.2 to 0.5.
+- flash: PointLight that rises in 0.03 s and falls in 0.15 s.
+timeline: everything at t = 0 per hit.
+variations: swap the burst for a small ring for a "clean" impact; increase the sparks for a heavy hit; drop the flash for weak hits in a sequence.
+pitfalls: a Size that is too big covers the target and hides the read; a core Lifetime above 0.3 s makes the blow feel soft.
+starting point: recipes/impact_anime.glint.

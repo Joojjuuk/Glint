@@ -1,21 +1,21 @@
-effect golpe_decisivo
+effect decisive_hit
   style anime
 
-texture linhas = ../textures/speed_lines.glint
+texture lines = ../textures/speed_lines.glint
 
-Attachment alvo on target at (0, 1.5, 1.5)
+Attachment target on target at (0, 1.5, 1.5)
 
-layer lines: ParticleEmitter in alvo {
-  Texture = linhas, FlipbookLayout = Grid4x4, FlipbookMode = OneShot, Rate = 0, Speed = 0.001
+layer lines: ParticleEmitter in target {
+  Texture = lines, FlipbookLayout = Grid4x4, FlipbookMode = OneShot, Rate = 0, Speed = 0.001
   Lifetime = 0.25, Size = [0:6, 1:7], Transparency = [0:0, 0.7:0, 1:1]
   Color = #FFFFFF, LightEmission = 1, LightInfluence = 0
 }
 ColorCorrectionEffect frame on camera { Enabled = true, Saturation = 0, Contrast = 0 }
-Highlight silhueta on target { FillColor = #000000, FillTransparency = 1, OutlineTransparency = 1 }
+Highlight silhouette on target { FillColor = #000000, FillTransparency = 1, OutlineTransparency = 1 }
 
 per hit {
   timeline {
-    0.00  emit lines 1, set frame.Saturation = -1, set frame.Contrast = 1, set silhueta.FillTransparency = 0
-    0.08  set frame.Saturation = 0, set frame.Contrast = 0, set silhueta.FillTransparency = 1
+    0.00  emit lines 1, set frame.Saturation = -1, set frame.Contrast = 1, set silhouette.FillTransparency = 0
+    0.08  set frame.Saturation = 0, set frame.Contrast = 0, set silhouette.FillTransparency = 1
   }
 }

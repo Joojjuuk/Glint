@@ -88,7 +88,7 @@ fn run_com_ref_compara_e_grava_lado_a_lado() {
     assert!(texto.contains("eventos"), "sem a linha de eventos: {texto}");
     assert!(texto.contains("ΔE"), "sem a linha de ΔE: {texto}");
 
-    let png = saida.join("slash_azul_vs_flash.png");
+    let png = saida.join("slash_blue_vs_flash.png");
     assert!(png.exists(), "lado a lado não gravado em {}", png.display());
     let _ = std::fs::remove_dir_all(&dir);
 }

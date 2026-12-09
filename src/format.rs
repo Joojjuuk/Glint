@@ -910,7 +910,7 @@ mod tests {
     #[test]
     fn example_structure() {
         let e = parse(EXAMPLE).expect("valid example");
-        assert_eq!(e.name, "slash_azul");
+        assert_eq!(e.name, "slash_blue");
         assert_eq!(e.objects.len(), 6);
         let attachments = e.objects.iter().filter(|o| o.class_name == "Attachment").count();
         let layers = e.objects.iter().filter(|o| o.role.is_some()).count();
@@ -921,7 +921,7 @@ mod tests {
     #[test]
     fn example_center_and_core() {
         let e = parse(EXAMPLE).unwrap();
-        let center = e.objects.iter().find(|o| o.name == "centro").unwrap();
+        let center = e.objects.iter().find(|o| o.name == "center").unwrap();
         assert_eq!(
             center.parent,
             Parent::Anchor { name: "root".into(), pos: Some("(0, 1.5, -3)".into()), rot: None }
@@ -929,7 +929,7 @@ mod tests {
         let core = e.objects.iter().find(|o| o.name == "core").unwrap();
         assert_eq!(core.role.as_deref(), Some("core"));
         assert_eq!(core.class_name, "ParticleEmitter");
-        assert_eq!(core.parent, Parent::Object("centro".into()));
+        assert_eq!(core.parent, Parent::Object("center".into()));
     }
 
     #[test]
@@ -1013,12 +1013,12 @@ mod tests {
         let e = parse(SLASH).expect("valid slash");
         assert_eq!(e.style, Some(("anime".into(), 3)));
         assert_eq!(e.palettes.len(), 1);
-        assert_eq!(e.palettes[0].name, "azul");
+        assert_eq!(e.palettes[0].name, "blue");
         assert_eq!(e.palettes[0].colors, ["#FFFFFF", "#7FD4FF", "#1E6BFF"]);
         assert_eq!(e.textures.len(), 3);
         assert_eq!(
             e.textures[0],
-            TextureDecl { line: 6, name: "corte".into(), path: "tex/cut.glint".into() }
+            TextureDecl { line: 6, name: "cut".into(), path: "tex/cut.glint".into() }
         );
         assert!(e.per_hit);
     }
@@ -1028,11 +1028,11 @@ mod tests {
         let e = parse(SLASH).unwrap();
         let s = object(&e, "shadow");
         assert_eq!(s.class_name, "ParticleEmitter");
-        assert_eq!(s.parent, Parent::Object("centro".into()));
+        assert_eq!(s.parent, Parent::Object("center".into()));
         assert_eq!(s.role.as_deref(), Some("shadow"));
         assert_eq!(s.variant_of.as_deref(), Some("core"));
         assert_eq!(prop(s, "Color").value, "#000000");
-        assert_eq!(prop(s, "Texture").value, "corte");
+        assert_eq!(prop(s, "Texture").value, "cut");
         assert_eq!(prop(s, "Size").value, "[0:6.3, 1:8.8]");
         assert_eq!(prop(s, "ZOffset").value, "-0.2");
         assert_eq!(object(&e, "core").variant_of, None);
@@ -1043,7 +1043,7 @@ mod tests {
         let e = parse(SLASH).unwrap();
         let f = object(&e, "flash");
         assert_eq!(f.class_name, "PointLight");
-        assert_eq!(f.parent, Parent::Object("centro".into()));
+        assert_eq!(f.parent, Parent::Object("center".into()));
     }
 
     #[test]

@@ -1,10 +1,10 @@
-# um erro de cada tipo do marco 0 (o check tem de apontar todos)
-effect com_erros
+# one error of each kind from milestone 0 (the check must point out all of them)
+effect with_errors
 
-Attachment centro on root at (0, 1.5, -3)
-Attachment solto on mao
+Attachment center on root at (0, 1.5, -3)
+Attachment loose on palm
 
-layer core: ParticleEmitter in centro {
+layer core: ParticleEmitter in center {
   SpreadAngel = (15, 120)
   VelocitySpread = 30
   FlipbookLayout = Grid5x5
@@ -13,5 +13,5 @@ layer core: ParticleEmitter in centro {
   Rate = 500
   Lifetime = 0.5..0.2
 }
-layer orfa: ParticleEmitter in nada { Rate = 0 }
-Fire fogo in centro { }
+layer orphan: ParticleEmitter in nothing { Rate = 0 }
+Fire fire in center { }

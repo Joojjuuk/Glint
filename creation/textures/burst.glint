@@ -1,5 +1,5 @@
-tex estouro 512 grid 4x4 style anime
-  shape raio = star(points = 8, r_out = 0.2 -> 0.42, r_in = 0.05 -> 0.02, sharp = 4, rot = 0deg -> 12deg)
+tex burst 512 grid 4x4 style anime
+  shape ray = star(points = 8, r_out = 0.2 -> 0.42, r_in = 0.05 -> 0.02, sharp = 4, rot = 0deg -> 12deg)
              | holes(from = 0.5, amount = 0 -> 0.9, scale = 5, seed = 13)
-  out body = raio
-  out glow = blur(raio, 8px) * 0.7
+  out body = ray
+  out glow = blur(ray, 8px) * 0.7

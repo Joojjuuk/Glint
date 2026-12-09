@@ -697,7 +697,7 @@ mod testes {
     #[test]
     fn erros_m0_aponta_cada_tipo() {
         let m = checar(ERROS);
-        assert!(tem(&m, Nivel::Erro, 5, "âncora `mao` não existe"));
+        assert!(tem(&m, Nivel::Erro, 5, "âncora `palm` não existe"));
         assert!(conserto_em(&m, 8, "não existe").unwrap().contains("SpreadAngle"));
         assert!(tem(&m, Nivel::Erro, 9, "está obsoleta"));
         assert!(conserto_em(&m, 9, "obsoleta").unwrap().contains("SpreadAngle"));
@@ -706,7 +706,7 @@ mod testes {
         assert!(tem(&m, Nivel::Erro, 12, "first time"));
         assert!(tem(&m, Nivel::Erro, 13, "Rate = 500 fora de"));
         assert!(tem(&m, Nivel::Erro, 14, "minimum greater than maximum"));
-        assert!(tem(&m, Nivel::Erro, 16, "`nada`"));
+        assert!(tem(&m, Nivel::Erro, 16, "`nothing`"));
         assert!(tem(&m, Nivel::Erro, 17, "fora do escopo"));
     }
 
@@ -741,8 +741,8 @@ mod testes {
 
     #[test]
     fn ancora_inexistente_lista_as_certas() {
-        let m = checar("effect x\nAttachment a on mao");
-        assert!(tem(&m, Nivel::Erro, 2, "âncora `mao` não existe"));
+        let m = checar("effect x\nAttachment a on palm");
+        assert!(tem(&m, Nivel::Erro, 2, "âncora `palm` não existe"));
         assert!(conserto_em(&m, 2, "âncora").unwrap().contains("root"));
     }
 
@@ -961,11 +961,11 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
     #[test]
     fn erros_m1_aponta_cada_tipo() {
         let m = checar(&sem_linha(ERROS_M1, 15));
-        assert!(tem(&m, Nivel::Erro, 3, "estilo `gotico` não existe"));
+        assert!(tem(&m, Nivel::Erro, 3, "estilo `gothic` não existe"));
         assert!(conserto_em(&m, 3, "estilo").unwrap().contains("anime, realistic, cartoon, pixel ou livre"));
-        assert!(tem(&m, Nivel::Erro, 12, "cor `azul.5` não existe (paleta azul tem 2 cores)"));
-        assert!(tem(&m, Nivel::Erro, 14, "textura `nada` não declarada"));
-        assert!(tem(&m, Nivel::Erro, 14, "`fumaca` é disparada por emit, mas Rate não é 0"));
+        assert!(tem(&m, Nivel::Erro, 12, "cor `blue.5` não existe (paleta blue tem 2 cores)"));
+        assert!(tem(&m, Nivel::Erro, 14, "textura `nothing` não declarada"));
+        assert!(tem(&m, Nivel::Erro, 14, "`smoke` é disparada por emit, mas Rate não é 0"));
         assert!(conserto_em(&m, 14, "disparada").unwrap().contains("Rate = 0"));
         assert!(tem(&m, Nivel::Erro, 16, "pai de PointLight"));
         assert!(tem(&m, Nivel::Erro, 20, "emit só vale para ParticleEmitter"));
@@ -1024,30 +1024,30 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
 
     #[test]
     fn paleta_resolve_e_erra() {
-        let base = "effect x\npalette azul = #FFFFFF, #7FD4FF\nAttachment a on root\n";
-        assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Color = azul.2 }}")).is_empty());
-        let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Color = [0:azul.1, 1:azul.9] }}"));
-        assert!(tem(&m, Nivel::Erro, 4, "cor `azul.9` não existe"));
+        let base = "effect x\npalette blue = #FFFFFF, #7FD4FF\nAttachment a on root\n";
+        assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Color = blue.2 }}")).is_empty());
+        let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Color = [0:blue.1, 1:blue.9] }}"));
+        assert!(tem(&m, Nivel::Erro, 4, "cor `blue.9` não existe"));
         let m = checar(&com_corpo("layer c: ParticleEmitter in a { Color = foo.1 }"));
         assert!(tem(&m, Nivel::Erro, 3, "paleta `foo` não declarada"));
     }
 
     #[test]
     fn textura_declarada_ok() {
-        let base = "effect x\ntexture corte = tex/cut.glint\nAttachment a on root\n";
-        assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = corte }}")).is_empty());
+        let base = "effect x\ntexture cut = tex/cut.glint\nAttachment a on root\n";
+        assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = cut }}")).is_empty());
         let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = outra }}"));
         assert!(tem(&m, Nivel::Erro, 4, "textura `outra` não declarada"));
     }
 
     #[test]
     fn textura_com_camada_so_confere_o_nome() {
-        let base = "effect x\ntexture corte = tex/cut.glint\nAttachment a on root\n";
-        // A camada `glow` só é conferida no run; aqui vale o nome `corte`.
-        assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = corte.glow }}")).is_empty());
+        let base = "effect x\ntexture cut = tex/cut.glint\nAttachment a on root\n";
+        // A camada `glow` só é conferida no run; aqui vale o nome `cut`.
+        assert!(checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = cut.glow }}")).is_empty());
         let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = nada.glow }}"));
         assert!(tem(&m, Nivel::Erro, 4, "textura `nada` não declarada"));
-        let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = corte.glow.x }}"));
+        let m = checar(&format!("{base}layer c: ParticleEmitter in a {{ Texture = cut.glow.x }}"));
         assert!(tem(&m, Nivel::Erro, 4, "Texture"), "{m:?}");
     }
 
@@ -1070,10 +1070,10 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
 
     #[test]
     fn tween_de_cor_passa_pela_paleta() {
-        let base = "effect x\npalette azul = #FFFFFF, #7FD4FF\nAttachment a on root\nPointLight f in a { Color = azul.1 }\nper hit {\n  timeline {\n";
-        assert!(checar(&format!("{base}    0 tween f.Color azul.1 -> azul.2 0.1\n  }}\n}}")).is_empty());
-        let m = checar(&format!("{base}    0 tween f.Color azul.1 -> azul.7 0.1\n  }}\n}}"));
-        assert!(tem(&m, Nivel::Erro, 7, "cor `azul.7` não existe"));
+        let base = "effect x\npalette blue = #FFFFFF, #7FD4FF\nAttachment a on root\nPointLight f in a { Color = blue.1 }\nper hit {\n  timeline {\n";
+        assert!(checar(&format!("{base}    0 tween f.Color blue.1 -> blue.2 0.1\n  }}\n}}")).is_empty());
+        let m = checar(&format!("{base}    0 tween f.Color blue.1 -> blue.7 0.1\n  }}\n}}"));
+        assert!(tem(&m, Nivel::Erro, 7, "cor `blue.7` não existe"));
     }
 
     #[test]

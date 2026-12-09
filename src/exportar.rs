@@ -674,7 +674,7 @@ mod testes {
     #[test]
     fn pointlight_herda_props_de_light() {
         // Brightness, Color, Enabled e Shadows vêm de Light, não de PointLight.
-        let fonte = "effect x\npalette azul = #FFFFFF, #7FD4FF, #1E6BFF\nAttachment centro on root\nPointLight flash in centro { Brightness = 0, Range = 10, Color = azul.2 }";
+        let fonte = "effect x\npalette blue = #FFFFFF, #7FD4FF, #1E6BFF\nAttachment center on root\nPointLight flash in center { Brightness = 0, Range = 10, Color = blue.2 }";
         let l = luau_de(fonte);
         assert!(l.contains("o.Brightness = 0\n"), "{l}");
         assert!(l.contains("o.Color = Color3.fromRGB(127, 212, 255)\n"), "{l}");
@@ -771,10 +771,10 @@ mod testes {
         assert!(l.contains("o.Parent = ctx[\"hand\"]\n"), "{l}");
         assert!(l.contains("o.Parent = ctx[\"weapon.tip\"]\n"), "{l}");
         // SpecialMesh e Decal ficam na Part; Beam e Trail apontam para os Attachments criados.
-        assert!(l.contains("o.Parent = O[\"centro\"]\n"), "{l}");
-        assert!(l.contains("o.Attachment0 = O[\"mao\"]\n"), "{l}");
-        assert!(l.contains("o.Attachment1 = O[\"ponta\"]\n"), "{l}");
-        assert!(l.contains("o.Parent = O[\"ponta\"]\n"), "{l}");
+        assert!(l.contains("o.Parent = O[\"center\"]\n"), "{l}");
+        assert!(l.contains("o.Attachment0 = O[\"hand\"]\n"), "{l}");
+        assert!(l.contains("o.Attachment1 = O[\"tip\"]\n"), "{l}");
+        assert!(l.contains("o.Parent = O[\"tip\"]\n"), "{l}");
         // Highlight aponta Adornee e Parent para o alvo; efeitos de tela vão para a câmera.
         assert!(l.contains("o.Adornee = ctx[\"target\"]\n    o.Parent = ctx[\"target\"]\n"), "{l}");
         assert!(l.contains("-- efeito de tela: só existe no cliente\n    o.Parent = workspace.CurrentCamera\n"), "{l}");
@@ -805,6 +805,6 @@ mod testes {
     fn textura_sem_id_recusa() {
         let e = format::parse(SLASH).unwrap();
         let erros = gerar(&e, &HashMap::new(), "slash.glint").unwrap_err();
-        assert!(erros.iter().any(|(_, m)| m == "textura `corte` sem id: rode glint assets ligar"), "{erros:?}");
+        assert!(erros.iter().any(|(_, m)| m == "textura `cut` sem id: rode glint assets ligar"), "{erros:?}");
     }
 }

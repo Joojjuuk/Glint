@@ -431,44 +431,44 @@ mod tests {
     #[test]
     fn ligar_cria_troca_e_preserva() {
         let dir = pasta("ligar");
-        ligar(&dir, "corte", "111").unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join(ARQUIVO)).unwrap(), "corte = rbxassetid://111\n");
+        ligar(&dir, "cut", "111").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(ARQUIVO)).unwrap(), "cut = rbxassetid://111\n");
 
         std::fs::write(
             dir.join(ARQUIVO),
-            "# meus ids\n\nvento = rbxassetid://5\ncorte.glow = rbxassetid://9\n",
+            "# meus ids\n\nwind = rbxassetid://5\ncut.glow = rbxassetid://9\n",
         )
         .unwrap();
-        ligar(&dir, "corte.glow", "rbxassetid://222").unwrap();
-        ligar(&dir, "fogo", "333").unwrap();
+        ligar(&dir, "cut.glow", "rbxassetid://222").unwrap();
+        ligar(&dir, "fire", "333").unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join(ARQUIVO)).unwrap(),
-            "# meus ids\n\nvento = rbxassetid://5\ncorte.glow = rbxassetid://222\nfogo = rbxassetid://333\n"
+            "# meus ids\n\nwind = rbxassetid://5\ncut.glow = rbxassetid://222\nfire = rbxassetid://333\n"
         );
 
         let m = ler(&dir);
-        assert_eq!(m.get("vento").map(String::as_str), Some("rbxassetid://5"));
-        assert_eq!(m.get("corte.glow").map(String::as_str), Some("rbxassetid://222"));
+        assert_eq!(m.get("wind").map(String::as_str), Some("rbxassetid://5"));
+        assert_eq!(m.get("cut.glow").map(String::as_str), Some("rbxassetid://222"));
         assert_eq!(m.len(), 3);
     }
 
     #[test]
     fn ligar_id_invalido_da_erro_e_nao_escreve() {
         let dir = pasta("ligar-invalido");
-        assert!(ligar(&dir, "corte", "abc").is_err());
-        assert!(ligar(&dir, "corte", "rbxassetid://").is_err());
-        assert!(ligar(&dir, "corte", "12 3").is_err());
+        assert!(ligar(&dir, "cut", "abc").is_err());
+        assert!(ligar(&dir, "cut", "rbxassetid://").is_err());
+        assert!(ligar(&dir, "cut", "12 3").is_err());
         assert!(!dir.join(ARQUIVO).exists());
     }
 
     #[test]
     fn ligar_chave_invalida_da_erro_e_nao_escreve() {
         let dir = pasta("ligar-chave");
-        for chave in ["corte.a=b", "corte.x\ny", "corte.x y", "corte.", ".glow", "a.b.c", "", "corte=1"] {
+        for chave in ["cut.a=b", "cut.x\ny", "cut.x y", "cut.", ".glow", "a.b.c", "", "cut=1"] {
             assert!(ligar(&dir, chave, "123").is_err(), "aceitou `{chave:?}`");
         }
         assert!(!dir.join(ARQUIVO).exists());
-        assert!(ligar(&dir, "corte_2.glow_fraco", "123").is_ok());
+        assert!(ligar(&dir, "cut_2.glow_fraco", "123").is_ok());
     }
 
     #[test]
@@ -480,52 +480,52 @@ mod tests {
 
     #[test]
     fn id_de_so_chave_exata() {
-        let m = mapa(&[("corte.glow", "rbxassetid://1"), ("corte", "rbxassetid://2"), ("vento", "rbxassetid://3")]);
-        assert_eq!(id_de(&m, "corte.glow").as_deref(), Some("rbxassetid://1"));
-        assert_eq!(id_de(&m, "corte").as_deref(), Some("rbxassetid://2"));
-        assert_eq!(id_de(&m, "vento").as_deref(), Some("rbxassetid://3"));
+        let m = mapa(&[("cut.glow", "rbxassetid://1"), ("cut", "rbxassetid://2"), ("wind", "rbxassetid://3")]);
+        assert_eq!(id_de(&m, "cut.glow").as_deref(), Some("rbxassetid://1"));
+        assert_eq!(id_de(&m, "cut").as_deref(), Some("rbxassetid://2"));
+        assert_eq!(id_de(&m, "wind").as_deref(), Some("rbxassetid://3"));
         // camada sem id não cai no nome base
-        assert_eq!(id_de(&m, "corte.fumaca"), None);
-        assert_eq!(id_de(&m, "fogo"), None);
-        assert_eq!(id_de(&m, "fogo.luz"), None);
+        assert_eq!(id_de(&m, "cut.smoke"), None);
+        assert_eq!(id_de(&m, "fire"), None);
+        assert_eq!(id_de(&m, "fire.luz"), None);
     }
 
     #[test]
     fn ligar_nao_utf8_da_erro_e_preserva_arquivo() {
         let dir = pasta("ligar-latin1");
-        let original: &[u8] = b"# ids da a\xe7\xe3o\ncorte.glow = rbxassetid://9\nvento = rbxassetid://5\n";
+        let original: &[u8] = b"# ids da a\xe7\xe3o\ncut.glow = rbxassetid://9\nwind = rbxassetid://5\n";
         std::fs::write(dir.join(ARQUIVO), original).unwrap();
-        assert!(ligar(&dir, "corte.glow", "123").is_err());
+        assert!(ligar(&dir, "cut.glow", "123").is_err());
         assert_eq!(std::fs::read(dir.join(ARQUIVO)).unwrap(), original);
     }
 
     #[test]
     fn ler_nao_utf8_devolve_vazio_sem_panico() {
         let dir = pasta("ler-latin1");
-        std::fs::write(dir.join(ARQUIVO), b"vento = rbxassetid://5\xe7\n").unwrap();
+        std::fs::write(dir.join(ARQUIVO), b"wind = rbxassetid://5\xe7\n").unwrap();
         assert!(ler(&dir).is_empty());
     }
 
     #[test]
     fn ligar_preserva_crlf() {
         let dir = pasta("ligar-crlf");
-        std::fs::write(dir.join(ARQUIVO), "# x\r\nvento = rbxassetid://5\r\n").unwrap();
-        ligar(&dir, "fogo", "1").unwrap();
-        ligar(&dir, "vento", "7").unwrap();
+        std::fs::write(dir.join(ARQUIVO), "# x\r\nwind = rbxassetid://5\r\n").unwrap();
+        ligar(&dir, "fire", "1").unwrap();
+        ligar(&dir, "wind", "7").unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join(ARQUIVO)).unwrap(),
-            "# x\r\nvento = rbxassetid://7\r\nfogo = rbxassetid://1\r\n"
+            "# x\r\nwind = rbxassetid://7\r\nfire = rbxassetid://1\r\n"
         );
     }
 
     #[test]
     fn ligar_sem_quebra_no_fim_acrescenta_quebra() {
         let dir = pasta("ligar-sem-fim");
-        std::fs::write(dir.join(ARQUIVO), "vento = rbxassetid://5").unwrap();
-        ligar(&dir, "fogo", "1").unwrap();
+        std::fs::write(dir.join(ARQUIVO), "wind = rbxassetid://5").unwrap();
+        ligar(&dir, "fire", "1").unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join(ARQUIVO)).unwrap(),
-            "vento = rbxassetid://5\nfogo = rbxassetid://1\n"
+            "wind = rbxassetid://5\nfire = rbxassetid://1\n"
         );
     }
 }

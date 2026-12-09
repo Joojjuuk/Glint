@@ -1,7 +1,7 @@
-tex anel 1024 grid 4x4 style anime
-  shape onda = ring(r = 0.12 -> 0.4, width = 0.12 -> 0.02)
+tex ring 1024 grid 4x4 style anime
+  shape wave = ring(r = 0.12 -> 0.4, width = 0.12 -> 0.02)
              | rip(amount = 0.3, scale = 8, seed = 21)
              | holes(from = 0.4, amount = 0 -> 0.8, scale = 6, seed = 9)
              | posterize(levels = 3)
-  out body = onda
-  out glow = blur(onda, 8px) * 0.6
+  out body = wave
+  out glow = blur(wave, 8px) * 0.6

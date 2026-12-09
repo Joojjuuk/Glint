@@ -1,35 +1,35 @@
-# slash realistic: mesma estrutura do anime; muda estilo, paleta, texturas e shadow vira smoke
-effect slash_aco
+# slash realistic: same structure as the anime; changes style, palette, textures, and the shadow becomes smoke
+effect slash_steel
   style realistic
-  palette aco = #FFFFFF, #CFD8E6, #6D7A8C, #FFC98A
+  palette steel = #FFFFFF, #CFD8E6, #6D7A8C, #FFC98A
 
-texture corte = ../textures/cut_realistic.glint
-texture fumaca = ../textures/smoke.glint
+texture cut = ../textures/cut_realistic.glint
+texture smoke = ../textures/smoke.glint
 texture spec  = ../textures/star_glint.glint
 
-Attachment centro on root at (0, 1.5, -3)
-Attachment frente on root at (0, 1.5, -5)
+Attachment center on root at (0, 1.5, -3)
+Attachment front on root at (0, 1.5, -5)
 
-layer core: ParticleEmitter in centro {
-  Texture = corte, FlipbookLayout = Grid4x4, FlipbookMode = OneShot, FlipbookBlendFrames = true
+layer core: ParticleEmitter in center {
+  Texture = cut, FlipbookLayout = Grid4x4, FlipbookMode = OneShot, FlipbookBlendFrames = true
   Rate = 0, Speed = 0.001, Lifetime = 0.3..0.35
   Orientation = VelocityPerpendicular, Rotation = 0, RotSpeed = 250..300
   Size = [0:6.5, 0.4:8, 1:8.3], Transparency = [0:0.1, 0.5:0.2, 1:1]
   Color = [0:#FFFFFF, 1:#CFD8E6], LightEmission = 0.6, LightInfluence = 0.2, Brightness = 2
 }
-layer smoke: ParticleEmitter in centro {
-  Texture = fumaca, FlipbookLayout = Grid4x4, FlipbookMode = OneShot, FlipbookBlendFrames = true
+layer smoke: ParticleEmitter in center {
+  Texture = smoke, FlipbookLayout = Grid4x4, FlipbookMode = OneShot, FlipbookBlendFrames = true
   Rate = 0, Speed = 1..2, SpreadAngle = (60, 60), Drag = 2, Lifetime = 0.8..1.4
   Rotation = -180..180, RotSpeed = -30..30, Acceleration = (0, 1.5, 0)
   Size = [0:3, 1:7~1], Transparency = [0:1, 0.15:0.55, 1:1]
-  Color = aco.3, LightEmission = 0, LightInfluence = 1
+  Color = steel.3, LightEmission = 0, LightInfluence = 1
 }
-layer sparks: ParticleEmitter in frente {
+layer sparks: ParticleEmitter in front {
   Texture = spec, Rate = 0, EmissionDirection = Front, Orientation = VelocityParallel
   Speed = 18..30, SpreadAngle = (25, 90), Drag = 3, Lifetime = 0.25..0.5, Acceleration = (0, -20, 0)
-  Size = [0:0.3, 1:0], Color = aco.4, LightEmission = 1, LightInfluence = 0, Brightness = 3
+  Size = [0:0.3, 1:0], Color = steel.4, LightEmission = 1, LightInfluence = 0, Brightness = 3
 }
-PointLight flash in centro { Brightness = 0, Range = 12, Color = aco.4 }
+PointLight flash in center { Brightness = 0, Range = 12, Color = steel.4 }
 
 per hit {
   timeline {

@@ -1,11 +1,11 @@
-# receita: shockwave
-fonte: composição própria a partir dos princípios (leading-edge, peak-in-first-quarter) · confiança: hipótese (orientação deitada vem da doc de ParticleOrientation: VelocityPerpendicular fica perpendicular ao movimento; resultado visual a conferir no Studio)
-intenção: anel que corre pelo chão a partir do personagem; mostra alcance.
-camadas:
-- core: anel (textura anel) deitado no chão: EmissionDirection Top com Speed 0.001 e Orientation VelocityPerpendicular; Size vai de pequeno a grande em 0,35 s; borda some por último.
-- dust (realistic) / ring2 (anime): anime = segundo anel mais fino, atrasado 0,06 s e maior; realistic = fumaça baixa que se espalha (Speed 8 a 14, SpreadAngle (180, 5), Drag 3).
-- flash: PointLight curta no centro.
-linha do tempo: core em 0; segundo anel em 0,06.
-variações: anel em pé (Orientation FacingCamera) vira explosão de energia; anel vertical na mão vira carga.
-armadilhas: anel encostado no chão some por z-fighting (suba 0,1 a 0,2); Size final grande demais passa a borda do alcance real.
-partida: recipes/shockwave_anime.glint.
+# recipe: shockwave
+source: own composition from the principles (leading-edge, peak-in-first-quarter) · confidence: hypothesis (the lying orientation comes from the ParticleOrientation doc: VelocityPerpendicular stays perpendicular to the motion; the visual result is to be checked in Studio)
+intent: a ring that runs across the ground from the character; shows the reach.
+layers:
+- core: ring (texture ring) lying on the ground: EmissionDirection Top with Speed 0.001 and Orientation VelocityPerpendicular; Size goes from small to large in 0.35 s; the edge fades last.
+- dust (realistic) / ring2 (anime): anime = a second, thinner ring, delayed 0.06 s and larger; realistic = low smoke that spreads out (Speed 8 to 14, SpreadAngle (180, 5), Drag 3).
+- flash: short PointLight at the center.
+timeline: core at 0; second ring at 0.06.
+variations: a standing ring (Orientation FacingCamera) becomes an energy explosion; a vertical ring at the hand becomes a charge.
+pitfalls: a ring touching the ground vanishes from z-fighting (raise it 0.1 to 0.2); a final Size that is too big goes past the edge of the real reach.
+starting point: recipes/shockwave_anime.glint.

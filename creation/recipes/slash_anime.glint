@@ -1,36 +1,36 @@
-# slash em camadas (PLANO §2, exemplo 1)
-effect slash_azul
-  style anime                        # estilo: muda padrões e regras
-  palette azul = #FFFFFF, #7FD4FF, #1E6BFF
+# layered slash (PLAN §2, example 1)
+effect slash_blue
+  style anime                        # style: changes patterns and rules
+  palette blue = #FFFFFF, #7FD4FF, #1E6BFF
 
-texture corte = ../textures/cut.glint
-texture vento = ../textures/wind.glint
+texture cut = ../textures/cut.glint
+texture wind = ../textures/wind.glint
 texture spec  = ../textures/star_glint.glint
 
-Attachment centro on root at (0, 1.5, -3)
-Attachment frente on root at (0, 1.5, -5)
+Attachment center on root at (0, 1.5, -3)
+Attachment front on root at (0, 1.5, -5)
 
-layer core: ParticleEmitter in centro {
-  Texture = corte, FlipbookLayout = Grid4x4, FlipbookMode = OneShot
+layer core: ParticleEmitter in center {
+  Texture = cut, FlipbookLayout = Grid4x4, FlipbookMode = OneShot
   Rate = 0, Speed = 0.001, Lifetime = 0.25..0.3
   Orientation = VelocityPerpendicular
   Rotation = 0, RotSpeed = 350..400
   Size = [0:6, 0.3:8 , 1:8.5]
   Transparency = [0:0, 0.7:0, 1:1]
-  Color = azul.1, LightEmission = 1, LightInfluence = 0, Brightness = 6
+  Color = blue.1, LightEmission = 1, LightInfluence = 0, Brightness = 6
 }
 layer shadow: variant core { Color = #000000, LightEmission = 0, Brightness = 0, Size = [0:6.3, 1:8.8], ZOffset = -0.2 }
-layer wind:   ParticleEmitter in centro {
-  Texture = vento, Rate = 0, Speed = 0.001, Lifetime = 0.2..0.6
+layer wind:   ParticleEmitter in center {
+  Texture = wind, Rate = 0, Speed = 0.001, Lifetime = 0.2..0.6
   Orientation = VelocityPerpendicular, Rotation = -360..360, RotSpeed = -250..-100
   Size = [0:9, 1:11], Transparency = [0:0.6, 1:1], Color = #FFFFFF, LightEmission = 1, LightInfluence = 0
 }
-layer sparks: ParticleEmitter in frente {
+layer sparks: ParticleEmitter in front {
   Texture = spec, Rate = 0, EmissionDirection = Front, Orientation = VelocityParallel
   Speed = 25..45, SpreadAngle = (15, 120), Drag = 4.5, Lifetime = 0.3..0.8
-  Size = [0:0, 0.15:0.6, 1:0], Color = azul.2, LightEmission = 1, LightInfluence = 0
+  Size = [0:0, 0.15:0.6, 1:0], Color = blue.2, LightEmission = 1, LightInfluence = 0
 }
-PointLight flash in centro { Brightness = 0, Range = 10, Color = azul.2 }
+PointLight flash in center { Brightness = 0, Range = 10, Color = blue.2 }
 
 per hit {
   timeline {

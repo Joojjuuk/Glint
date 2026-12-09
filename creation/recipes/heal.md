@@ -1,11 +1,11 @@
-# receita: heal
-fonte: composição própria a partir dos princípios (dominant-color, sub-effects) · confiança: hipótese
-intenção: recuperar vida: sobe, é suave e verde (ou dourado), lê "bom" sem violência.
-camadas:
-- core: cruzes/brilhos (textura cruz_cura) que sobem devagar em volta do corpo (Speed 2 a 4, SpreadAngle largo, Lifetime 0.8 a 1.2), crescem e somem.
-- ring: anel deitado no chão sob os pés, que abre devagar (0.6 s).
-- glow: Highlight no personagem com FillTransparency 0.7 → 1 e PointLight suave.
-linha do tempo: ring e glow em 0; core em 0 e 0.15 (duas levas).
-variações: cura em área (ring maior, core espalhado); dourado para buff, verde para cura.
-armadilhas: tempo curto demais parece golpe; Highlight sem tween de FillTransparency fica ligado.
-partida: recipes/heal_cartoon.glint.
+# recipe: heal
+source: own composition from the principles (dominant-color, sub-effects) · confidence: hypothesis
+intent: restore life: it rises, is soft, and green (or gold), and reads as "good" without violence.
+layers:
+- core: crosses/sparkles (texture heal_cross) rising slowly around the body (Speed 2 to 4, wide SpreadAngle, Lifetime 0.8 to 1.2), growing and fading out.
+- ring: ring lying on the ground under the feet, opening slowly (0.6 s).
+- glow: Highlight on the character with FillTransparency 0.7 → 1 and a soft PointLight.
+timeline: ring and glow at 0; core at 0 and 0.15 (two waves).
+variations: area heal (bigger ring, spread-out core); gold for a buff, green for a heal.
+pitfalls: a time that is too short looks like a hit; a Highlight without a FillTransparency tween stays on.
+starting point: recipes/heal_cartoon.glint.

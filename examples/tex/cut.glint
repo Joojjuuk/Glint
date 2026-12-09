@@ -1,10 +1,10 @@
-tex corte 1024 grid 4x4 style anime
-  shape arco = arc(r = 0.32, sweep = 200deg, width = 0.10 -> 0.03, taper = both, start = 90deg)
+tex cut 1024 grid 4x4 style anime
+  shape bow = arc(r = 0.32, sweep = 200deg, width = 0.10 -> 0.03, taper = both, start = 90deg)
              | rip(amount = 0.4, scale = 6, seed = 4)
              | holes(from = 0.5, amount = 0 -> 0.9, scale = 7, seed = 2)
              | sweep(angle = 0deg -> 50deg)
              | grow(scale = 0.85 -> 1.05)
              | posterize(levels = 3)
-  out body = arco
-  out rim  = outline(arco, 3px)
-  out glow = blur(arco, 10px) * 0.6
+  out body = bow
+  out rim  = outline(bow, 3px)
+  out glow = blur(bow, 10px) * 0.6
