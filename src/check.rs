@@ -47,7 +47,7 @@ fn aviso(linha: usize, texto: &str) -> Msg {
 /// Verifica a fonte de um .glint, com os avisos de estilo se a Criação estiver ligada.
 /// Vazio = nada a corrigir; ordenado por linha.
 pub fn check(fonte: &str) -> Vec<Msg> {
-    check_with(fonte, crate::criacao::ligada())
+    check_with(fonte, crate::creation::enabled())
 }
 
 /// Como `check`, com a Criação ligada ou não (os avisos de estilo só valem ligada).

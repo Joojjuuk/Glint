@@ -111,28 +111,28 @@ fn config_criacao_off_desliga_receitas_e_avisos_de_estilo() {
 
     let o = glint_em(&dir, &["config"]);
     assert_eq!(codigo(&o), 0);
-    assert!(stdout(&o).contains("criacao = on"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("creation = on"), "{}", stdout(&o));
     let check_sem_config = glint_em(&dir, &["check", texto(&fonte)]);
 
-    let o = glint_em(&dir, &["config", "criacao", "off"]);
+    let o = glint_em(&dir, &["config", "creation", "off"]);
     assert_eq!(codigo(&o), 0);
-    assert_eq!(std::fs::read_to_string(dir.join(".glint/config")).unwrap(), "criacao = off\n");
+    assert_eq!(std::fs::read_to_string(dir.join(".glint/config")).unwrap(), "creation = off\n");
 
-    let o = glint_em(&dir, &["criacao", "receita", "slash"]);
+    let o = glint_em(&dir, &["create", "recipe", "slash"]);
     assert_eq!(codigo(&o), 0);
-    assert!(stdout(&o).contains("Criação desligada (glint config criacao on para ligar)"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("Creation disabled (glint config creation on to enable)"), "{}", stdout(&o));
     assert!(!stdout(&o).contains("# recipe: slash"));
 
     // Argumentos inválidos também saem 0 com a Criação desligada.
-    for args in [&["criacao", "foo"][..], &["criacao", "receita"], &["criacao"]] {
+    for args in [&["create", "foo"][..], &["create", "recipe"], &["create"]] {
         let o = glint_em(&dir, args);
         assert_eq!(codigo(&o), 0, "{args:?}");
-        assert!(stdout(&o).contains("Criação desligada (glint config criacao on para ligar)"), "{}", stdout(&o));
+        assert!(stdout(&o).contains("Creation disabled (glint config creation on to enable)"), "{}", stdout(&o));
     }
 
-    let o = glint_em(&dir, &["spec", "--topic", "criacao"]);
+    let o = glint_em(&dir, &["spec", "--topic", "creation"]);
     assert_eq!(codigo(&o), 0);
-    assert!(stdout(&o).contains("Criação desligada (glint config criacao on para ligar)"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("Creation disabled (glint config creation on to enable)"), "{}", stdout(&o));
 
     let off = glint_em(&dir, &["check", texto(&fonte)]);
     assert_eq!(codigo(&off), 1, "{}", stdout(&off));
@@ -143,13 +143,13 @@ fn config_criacao_off_desliga_receitas_e_avisos_de_estilo() {
     assert!(saida_off.contains("Zzz"), "{saida_off}");
     assert!(saida_off.contains("Lifetime 0 não emite nada"), "{saida_off}");
 
-    let o = glint_em(&dir, &["config", "criacao", "on"]);
+    let o = glint_em(&dir, &["config", "creation", "on"]);
     assert_eq!(codigo(&o), 0);
 
-    let o = glint_em(&dir, &["criacao", "foo"]);
+    let o = glint_em(&dir, &["create", "foo"]);
     assert_eq!(codigo(&o), 2);
 
-    let o = glint_em(&dir, &["criacao", "receita", "slash"]);
+    let o = glint_em(&dir, &["create", "recipe", "slash"]);
     assert_eq!(codigo(&o), 0);
     assert!(stdout(&o).contains("# recipe: slash"), "{}", stdout(&o));
 
@@ -448,11 +448,11 @@ fn run_camera_mal_formada_ou_fundo_invalido_sai_2() {
 }
 
 /// Roda o glint com `dir` como pasta atual (é ali que nasce `.glint/`, o acervo de impressões).
-/// A Criação é a do repositório (GLINT_CRIACAO), para o `.glint/config` de `dir` decidir sozinho.
+/// A Criação é a do repositório (GLINT_CREATION), para o `.glint/config` de `dir` decidir sozinho.
 fn glint_em(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_glint"))
         .current_dir(dir)
-        .env("GLINT_CRIACAO", Path::new(env!("CARGO_MANIFEST_DIR")).join("creation"))
+        .env("GLINT_CREATION",Path::new(env!("CARGO_MANIFEST_DIR")).join("creation"))
         .args(args)
         .output()
         .expect("não consegui rodar o glint")
@@ -530,16 +530,16 @@ fn custo_avisa_luzes_demais_sem_bloquear() {
 
 #[test]
 fn criacao_receita_com_estilo_imprime_partida() {
-    let o = glint(&["criacao", "receita", "slash", "--style", "anime"]);
+    let o = glint(&["create", "recipe", "slash", "--style", "anime"]);
     assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
-    assert!(s.contains("partida"), "{s}");
+    assert!(s.contains("starter"), "{s}");
     assert!(s.contains("effect slash_blue"), "{s}");
 }
 
 #[test]
 fn criacao_receita_estilo_inexistente_lista_os_que_existem() {
-    let o = glint(&["criacao", "receita", "slash", "--style", "pixel"]);
+    let o = glint(&["create", "recipe", "slash", "--style", "pixel"]);
     assert_eq!(codigo(&o), 1);
     let e = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(e.contains("anime") && e.contains("realistic"), "{e}");
@@ -547,7 +547,7 @@ fn criacao_receita_estilo_inexistente_lista_os_que_existem() {
 
 #[test]
 fn criacao_spec_topico_lista_principios_e_receitas() {
-    let o = glint(&["spec", "--topic", "criacao"]);
+    let o = glint(&["spec", "--topic", "creation"]);
     assert_eq!(codigo(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
     assert!(s.contains("peak-in-first-quarter"), "{s}");
@@ -557,13 +557,13 @@ fn criacao_spec_topico_lista_principios_e_receitas() {
 #[test]
 fn criacao_pasta_inexistente_sai_1() {
     let o = Command::new(env!("CARGO_BIN_EXE_glint"))
-        .args(["criacao", "principio", "peak-in-first-quarter"])
-        .env("GLINT_CRIACAO", "pasta_que_nao_existe_glint")
+        .args(["create", "principle", "peak-in-first-quarter"])
+        .env("GLINT_CREATION", "pasta_que_nao_existe_glint")
         .output()
         .expect("não consegui rodar o glint");
     assert_eq!(codigo(&o), 1);
     let e = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(e.contains("Criação desligada ou não encontrada"), "{e}");
+    assert!(e.contains("Creation disabled or not found"), "{e}");
 }
 
 fn gravar_rgba(caminho: &Path, w: u32, h: u32, rgba: &[u8]) {

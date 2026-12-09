@@ -1,6 +1,6 @@
 mod assets;
 mod check;
-mod criacao;
+mod creation;
 mod drawing;
 mod schema;
 mod export;
@@ -25,7 +25,7 @@ use std::process::Command;
 use schema::Type;
 
 const USAGE: &str = "uso: glint check <arquivo>
-     glint spec [--topic particle|criacao]
+     glint spec [--topic particle|creation]
      glint run <efeito.glint> [--saida <pasta>] [--dur <s>] [--trilha <t.csv>] [--ref <nome>]
                               [--fundo claro|escuro] [--camera <px,py,pz>:<ax,ay,az>[:fov]]
      glint tex <arquivo.glint> [--saida <pasta>]
@@ -40,11 +40,11 @@ const USAGE: &str = "uso: glint check <arquivo>
      glint export <efeito.glint> --rbxmx <saida.rbxmx>
      glint import <modelo.rbxmx> [-o <saida.glint>]
      glint mcp                        (servidor MCP por stdio)
-     glint criacao receita <tipo> [--style <estilo>]
-     glint criacao principio <id>
-     glint criacao estilo <nome>
-     glint config [criacao on|off]
-  (a pasta da Criação é GLINT_CRIACAO, se definida, senão creation/)
+     glint create recipe <type> [--style <style>]
+     glint create principle <id>
+     glint create style <name>
+     glint config [creation on|off]
+  (the creation folder is GLINT_CREATION, if set, else creation/)
 ";
 
 /// Texturas prontas por chave: `nome` (primeiro out ou o PNG), `nome.out` ou o `nome` de um PNG.
@@ -80,9 +80,9 @@ fn main() {
             print!("{}", spec_particle());
             0
         }
-        ["spec", "--topic", "criacao"] => criacao::spec(),
-        ["criacao", resto @ ..] => criacao::executar(resto),
-        ["config", resto @ ..] => criacao::config(resto),
+        ["spec", "--topic", "creation"] => creation::spec(),
+        ["create", resto @ ..] => creation::execute(resto),
+        ["config", resto @ ..] => creation::config(resto),
         ["tex", "validar", resto @ ..] => validar_png(resto),
         ["tex", "importar", resto @ ..] => importar_tex(resto),
         ["tex", resto @ ..] => gerar_tex(resto),
@@ -94,7 +94,7 @@ fn main() {
         ["import", arq] => importar_rbxmx(arq, None),
         ["import", arq, "-o", saida] => importar_rbxmx(arq, Some(saida)),
         ["run", resto @ ..] => rodar(resto),
-        ["mcp"] => mcp::servir(),
+        ["mcp"] => mcp::serve(),
         _ => {
             eprint!("{USAGE}");
             2

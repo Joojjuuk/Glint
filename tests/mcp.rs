@@ -44,7 +44,7 @@ fn mcp_lista_cinco_ferramentas_e_chama_spec() {
     .unwrap();
     let chamada = ler_resposta(&mut saida);
     assert!(chamada.contains(r#""id":3"#), "tools/call sem resposta: {chamada}");
-    assert!(chamada.contains("saida: 0"), "spec particle não devolveu saida: 0: {chamada}");
+    assert!(chamada.contains("exit: 0"), "spec particle não devolveu exit: 0: {chamada}");
     assert!(chamada.contains("FlipbookSizeX"), "spec particle sem FlipbookSizeX: {chamada}");
 
     drop(entrada);
