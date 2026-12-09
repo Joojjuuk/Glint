@@ -12,6 +12,7 @@ rbx_reflection_database = "=3.0.1"
 rbx_dom_weak = "4"
 rbx_xml = "3.0.1"
 serde_json = "1.0.157"
+sculta-core = { git = "https://github.com/wrong-nebula/sculta", rev = "ef4024e5ae314b951fd5aa147f6e85c9084e0f64" }
 
 [profile.dev]
 opt-level = 1
