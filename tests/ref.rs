@@ -31,11 +31,11 @@ fn ref_add_marca_so_o_intervalo_da_caixa() {
     let texto = std::fs::read_to_string(&json_path).expect("JSON da referência não foi gravado");
     let v: serde_json::Value = serde_json::from_str(&texto).unwrap();
 
-    let com_efeito: Vec<f64> = v["quadros"]
+    let com_efeito: Vec<f64> = v["frames"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|q| q["cobertura"].as_f64().unwrap() > 0.01)
+        .filter(|q| q["coverage"].as_f64().unwrap() > 0.01)
         .map(|q| q["t"].as_f64().unwrap())
         .collect();
     assert!(com_efeito.len() >= 5, "só {} quadros com efeito: {com_efeito:?}", com_efeito.len());
@@ -85,7 +85,7 @@ fn run_com_ref_compara_e_grava_lado_a_lado() {
         .expect("não consegui rodar o glint");
     let texto = String::from_utf8_lossy(&run.stdout).into_owned();
     assert_eq!(run.status.code(), Some(0), "run --ref: stdout {texto} stderr {}", String::from_utf8_lossy(&run.stderr));
-    assert!(texto.contains("eventos"), "sem a linha de eventos: {texto}");
+    assert!(texto.contains("number of events"), "sem a linha de eventos: {texto}");
     assert!(texto.contains("ΔE"), "sem a linha de ΔE: {texto}");
 
     let png = saida.join("slash_blue_vs_flash.png");

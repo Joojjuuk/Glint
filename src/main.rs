@@ -10,11 +10,7 @@ mod importar;
 mod image;
 mod mcp;
 mod preview;
-mod referencia;
-// Temporary bridge until referencia.rs is translated (F07): remove it when that file becomes reference.rs.
-mod reference {
-    pub use crate::referencia::{QuadroRef as RefFrame, quadro_ref as ref_frame};
-}
+mod reference;
 mod render;
 mod sim;
 mod texture;
@@ -353,7 +349,7 @@ fn rodar(args: &[&str]) -> i32 {
 
 /// Lê `.glint/refs/<nome>.json` e decodifica de novo o vídeo: o JSON só tem as medidas, não os pixels.
 /// Devolve os quadros medidos e os RGB, na mesma ordem.
-fn carregar_ref(nome: &str) -> Result<(Vec<referencia::QuadroRef>, Vec<Vec<u8>>), String> {
+fn carregar_ref(nome: &str) -> Result<(Vec<reference::RefFrame>, Vec<Vec<u8>>), String> {
     if !nome_ref_valido(nome) {
         return Err(format!("nome de referência inválido `{nome}`"));
     }
@@ -362,8 +358,8 @@ fn carregar_ref(nome: &str) -> Result<(Vec<referencia::QuadroRef>, Vec<Vec<u8>>)
         return Err(format!("referência `{nome}` não existe (crie com `glint ref add {nome} <vídeo>`)"));
     }
     let texto = std::fs::read_to_string(&caminho).map_err(|e| format!("não consegui ler {}: {e}", caminho.display()))?;
-    let (_, _, quadros) = referencia::ler_json(&texto).map_err(|e| format!("{}: {e}", caminho.display()))?;
-    let (video, trecho) = referencia::origem(&texto)?;
+    let (_, _, quadros) = reference::read_json(&texto).map_err(|e| format!("{}: {e}", caminho.display()))?;
+    let (video, trecho) = reference::origin(&texto)?;
     let rgb = decodificar(&video, trecho)?;
     Ok((quadros, rgb))
 }
@@ -374,7 +370,7 @@ fn comparar_ref(
     nome: &str,
     efeito: &str,
     s: &preview::PreviewOutput,
-    quadros_ref: &[referencia::QuadroRef],
+    quadros_ref: &[reference::RefFrame],
     rgb_ref: &[Vec<u8>],
     pasta: &Path,
 ) -> Result<(), String> {
@@ -383,29 +379,29 @@ fn comparar_ref(
     }
     let fps = 30.0;
     let medidos = preview::measure(s, fps);
-    let (ev_ref, ev_previa) = (referencia::eventos_de(quadros_ref, referencia::FPS), referencia::eventos_de(&medidos, fps));
+    let (ev_ref, ev_previa) = (reference::events_of(quadros_ref, reference::FPS), reference::events_of(&medidos, fps));
     // Prévia atrasada por `desloc`: o pico dela cai no do primeiro evento da referência.
     let desloc = match (ev_ref.first(), ev_previa.first()) {
         (Some(a), Some(b)) => {
-            let (pr, pp) = (referencia::virgula(a.pico, 2), referencia::virgula(b.pico, 2));
+            let (pr, pp) = (reference::decimal_comma(a.peak, 2), reference::decimal_comma(b.peak, 2));
             println!("alinhamento: pico da referência {pr} s · pico da prévia {pp} s");
-            a.pico - b.pico
+            a.peak - b.peak
         }
         _ => {
             println!("alinhamento: sem evento em uma das duas; prévia sem deslocamento");
             0.0
         }
     };
-    print!("{}", referencia::formatar(&referencia::comparar(quadros_ref, &medidos, referencia::FPS)));
+    print!("{}", reference::format_table(&reference::compare(quadros_ref, &medidos, reference::FPS)));
 
     let n = quadros_ref.len().min(rgb_ref.len());
-    let quadros: Vec<(f64, &[u8])> = referencia::instantes(&ev_ref, n, referencia::FPS)
+    let quadros: Vec<(f64, &[u8])> = reference::instants(&ev_ref, n, reference::FPS)
         .into_iter()
         // `t` do JSON é o tempo no vídeo; eventos e prévia contam do início do trecho.
         .map(|i| (quadros_ref[i].t - quadros_ref[0].t, rgb_ref[i].as_slice()))
         .collect();
     let caminho = pasta.join(format!("{efeito}_vs_{nome}.png"));
-    image::save_png(&referencia::lado_a_lado(&quadros, s, desloc), &caminho)?;
+    image::save_png(&reference::side_by_side(&quadros, s, desloc), &caminho)?;
     println!("lado a lado: {}", caminho.display());
     Ok(())
 }
@@ -722,27 +718,27 @@ fn ref_add(nome: &str, video: &str, trecho: Option<(f64, f64)>) -> i32 {
             return 1;
         }
     };
-    let (w, h) = (referencia::W, referencia::H);
-    let mut medidos = referencia::medir(&quadros, w, h, referencia::FPS);
+    let (w, h) = (reference::W, reference::H);
+    let mut medidos = reference::measure(&quadros, w, h, reference::FPS);
     if let Some((a, _)) = trecho {
         for q in &mut medidos {
             q.t += a;
         }
     }
-    let json = referencia::gerar_json(nome, video, trecho, referencia::FPS, &medidos);
+    let json = reference::generate_json(nome, video, trecho, reference::FPS, &medidos);
     let gravado = std::fs::create_dir_all(".glint/refs")
         .and_then(|_| std::fs::write(caminho_ref(nome, ".json"), json));
     if let Err(e) = gravado {
         eprintln!("glint: não consegui gravar a referência {nome}: {e}");
         return 2;
     }
-    let masc = referencia::mascaras(&quadros, w, h);
-    let folha = referencia::folha(&quadros, &masc, w, h);
+    let masc = reference::masks(&quadros, w, h);
+    let folha = reference::sheet(&quadros, &masc, w, h);
     if let Err(e) = image::save_png(&folha, &caminho_ref(nome, "_folha.png")) {
         eprintln!("glint: {e}");
         return 2;
     }
-    println!("{}", referencia::resumo(nome, &medidos));
+    println!("{}", reference::summary(nome, &medidos));
     0
 }
 
@@ -780,9 +776,9 @@ fn ref_show(nome: &str) -> i32 {
             return 2;
         }
     };
-    match referencia::ler_json(&texto) {
+    match reference::read_json(&texto) {
         Ok((lido, _fps, quadros)) => {
-            println!("{}", referencia::resumo(&lido, &quadros));
+            println!("{}", reference::summary(&lido, &quadros));
             0
         }
         Err(e) => {
@@ -800,7 +796,7 @@ fn decodificar(video: &str, trecho: Option<(f64, f64)>) -> Result<Vec<Vec<u8>>, 
         let (a, b) = (a.to_string(), b.to_string());
         cmd.args(["-ss", a.as_str(), "-to", b.as_str()]);
     }
-    cmd.args(["-i", video, "-vf", referencia::FILTRO, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+    cmd.args(["-i", video, "-vf", reference::FILTER, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
     let saida = cmd.output().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => {
             "ffmpeg não encontrado no PATH; o Glint usa o ffmpeg só para ler vídeo de referência".to_string()
@@ -811,7 +807,7 @@ fn decodificar(video: &str, trecho: Option<(f64, f64)>) -> Result<Vec<Vec<u8>>, 
         let erro = String::from_utf8_lossy(&saida.stderr);
         return Err(format!("ffmpeg falhou ao ler {video}: {}", erro.trim()));
     }
-    let tamanho = referencia::W * referencia::H * 3;
+    let tamanho = reference::W * reference::H * 3;
     if saida.stdout.len() % tamanho != 0 {
         return Err(format!("ffmpeg devolveu {} bytes, que não são quadros inteiros", saida.stdout.len()));
     }
