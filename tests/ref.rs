@@ -43,7 +43,7 @@ fn ref_add_marca_so_o_intervalo_da_caixa() {
         assert!((0.75..=1.15).contains(t), "efeito fora do intervalo da caixa em t={t}");
     }
 
-    assert!(dir.join(".glint").join("refs").join("caixa_folha.png").exists());
+    assert!(dir.join(".glint").join("refs").join("caixa_sheet.png").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -79,7 +79,7 @@ fn run_com_ref_compara_e_grava_lado_a_lado() {
         .current_dir(&dir)
         .args(["run"])
         .arg(&efeito)
-        .args(["--ref", "flash", "--saida"])
+        .args(["--ref", "flash", "--out"])
         .arg(&saida)
         .output()
         .expect("não consegui rodar o glint");
@@ -107,6 +107,6 @@ fn run_com_ref_inexistente_sai_1() {
         .output()
         .expect("não consegui rodar o glint");
     assert_eq!(run.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&run.stderr).contains("não existe"));
+    assert!(String::from_utf8_lossy(&run.stderr).contains("does not exist"));
     let _ = std::fs::remove_dir_all(&dir);
 }

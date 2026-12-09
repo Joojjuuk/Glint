@@ -24,56 +24,56 @@ use std::process::Command;
 
 use schema::Type;
 
-const USAGE: &str = "uso: glint check <arquivo>
-     glint spec [--topic particle|creation]
-     glint run <efeito.glint> [--saida <pasta>] [--dur <s>] [--trilha <t.csv>] [--ref <nome>]
-                              [--fundo claro|escuro] [--camera <px,py,pz>:<ax,ay,az>[:fov]]
-     glint tex <arquivo.glint> [--saida <pasta>]
-     glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]
-     glint tex importar <saida.png> --grid <c>x<l> (<quadro.png>... | --preto <p1.png>... --branco <b1.png>...)
-     glint assets link <arquivo.glint> <textura[.camada]> <id>
-     glint assets upload <efeito.glint> [--only <textura>] [--dry-run]
-     glint ref add <nome> <video> [--trecho a-b]
-     glint ref list
-     glint ref show <nome>
-     glint export <efeito.glint> --luau <saida.luau>
-     glint export <efeito.glint> --rbxmx <saida.rbxmx>
-     glint import <modelo.rbxmx> [-o <saida.glint>]
-     glint mcp                        (servidor MCP por stdio)
-     glint create recipe <type> [--style <style>]
-     glint create principle <id>
-     glint create style <name>
-     glint config [creation on|off]
+const USAGE: &str = "usage: glint check <file>
+       glint spec [--topic particle|creation]
+       glint run <effect.glint> [--out <folder>] [--dur <s>] [--track <t.csv>] [--ref <name>]
+                                [--background light|dark] [--camera <px,py,pz>:<ax,ay,az>[:fov]]
+       glint tex <file.glint> [--out <folder>]
+       glint tex validate <file.png> --grid <c>x<r> [--no-tint]
+       glint tex import <out.png> --grid <c>x<r> (<frame.png>... | --black <black.png>... --white <white.png>...)
+       glint assets link <file.glint> <texture[.layer]> <id>
+       glint assets upload <effect.glint> [--only <texture>] [--dry-run]
+       glint ref add <name> <video> [--range a-b]
+       glint ref list
+       glint ref show <name>
+       glint export <effect.glint> --luau <out.luau>
+       glint export <effect.glint> --rbxmx <out.rbxmx>
+       glint import <model.rbxmx> [-o <out.glint>]
+       glint mcp                        (MCP server over stdio)
+       glint create recipe <type> [--style <style>]
+       glint create principle <id>
+       glint create style <name>
+       glint config [creation on|off]
   (the creation folder is GLINT_CREATION, if set, else creation/)
 ";
 
-/// Texturas prontas por chave: `nome` (primeiro out ou o PNG), `nome.out` ou o `nome` de um PNG.
-type Mapa = HashMap<String, image::Image>;
+/// Textures ready by key: `name` (first out or the PNG), `name.out` or the `name` of a PNG.
+type Map = HashMap<String, image::Image>;
 
-const SPEC_FORMATO: &str = "\
-Formato (marco 0):
-  effect <nome>
-  Attachment <nome> on <ancora> [at (x,y,z)] [{ Prop = valor, ... }]
-  layer <papel>: ParticleEmitter in <attachment> { Prop = valor, ... }
-  <Classe> <nome> in <pai> { ... }
-Âncoras: root, hand, weapon.base, weapon.tip, target, world
-Tipos:
+const SPEC_FORMAT: &str = "\
+Format (milestone 0):
+  effect <name>
+  Attachment <name> on <anchor> [at (x,y,z)] [{ Prop = value, ... }]
+  layer <role>: ParticleEmitter in <attachment> { Prop = value, ... }
+  <Class> <name> in <parent> { ... }
+Anchors: root, hand, weapon.base, weapon.tip, target, world
+Types:
   NumberRange     0.3..0.4
   NumberSequence  [0:3, 0.4:6~1, 1:7]   (~ = envelope)
   ColorSequence   [0:#FFFFFF, 1:#B48CFF]
   Color3          #B48CFF
   Vector3         (0, 2.5, -4.5)
-  Enum            pelo nome do item (ex.: Grid4x4)
-Sequências: 2 a 20 pontos; começa em 0; termina em 1.
+  Enum            by item name (e.g. Grid4x4)
+Sequences: 2 to 20 points; starts at 0; ends at 1.
 ";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let partes: Vec<&str> = args.iter().map(String::as_str).collect();
-    let codigo = match partes.as_slice() {
-        ["check", arquivo] => checar_arquivo(arquivo),
+    let parts: Vec<&str> = args.iter().map(String::as_str).collect();
+    let code = match parts.as_slice() {
+        ["check", file] => check_file(file),
         ["spec"] => {
-            print!("{}{SPEC_FORMATO}", cabecalho());
+            print!("{}{SPEC_FORMAT}", header());
             0
         }
         ["spec", "--topic", "particle"] => {
@@ -81,265 +81,265 @@ fn main() {
             0
         }
         ["spec", "--topic", "creation"] => creation::spec(),
-        ["create", resto @ ..] => creation::execute(resto),
-        ["config", resto @ ..] => creation::config(resto),
-        ["tex", "validar", resto @ ..] => validar_png(resto),
-        ["tex", "importar", resto @ ..] => importar_tex(resto),
-        ["tex", resto @ ..] => gerar_tex(resto),
-        ["assets", "link", resto @ ..] => ligar_asset(resto),
-        ["assets", "upload", resto @ ..] => assets::upload(resto),
-        ["ref", resto @ ..] => ref_cmd(resto),
-        ["export", arq, "--luau", saida] => exportar_luau(arq, saida),
-        ["export", arq, "--rbxmx", saida] => exportar_rbxmx(arq, saida),
-        ["import", arq] => importar_rbxmx(arq, None),
-        ["import", arq, "-o", saida] => importar_rbxmx(arq, Some(saida)),
-        ["run", resto @ ..] => rodar(resto),
+        ["create", rest @ ..] => creation::execute(rest),
+        ["config", rest @ ..] => creation::config(rest),
+        ["tex", "validate", rest @ ..] => validate_png(rest),
+        ["tex", "import", rest @ ..] => import_tex(rest),
+        ["tex", rest @ ..] => generate_tex(rest),
+        ["assets", "link", rest @ ..] => link_asset(rest),
+        ["assets", "upload", rest @ ..] => assets::upload(rest),
+        ["ref", rest @ ..] => ref_cmd(rest),
+        ["export", file, "--luau", out] => export_luau(file, out),
+        ["export", file, "--rbxmx", out] => export_rbxmx(file, out),
+        ["import", file] => import_rbxmx(file, None),
+        ["import", file, "-o", out] => import_rbxmx(file, Some(out)),
+        ["run", rest @ ..] => run(rest),
         ["mcp"] => mcp::serve(),
         _ => {
             eprint!("{USAGE}");
             2
         }
     };
-    std::process::exit(codigo);
+    std::process::exit(code);
 }
 
-/// Imprime os apontamentos do arquivo. 0 = limpo ou só avisos, 1 = há erro, 2 = ilegível.
-fn checar_arquivo(caminho: &str) -> i32 {
-    let fonte = match std::fs::read_to_string(caminho) {
+/// Prints the findings of the file. 0 = clean or warnings only, 1 = has error, 2 = unreadable.
+fn check_file(path: &str) -> i32 {
+    let source = match std::fs::read_to_string(path) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("glint: não consegui ler {caminho}: {e}");
+            eprintln!("glint: could not read {path}: {e}");
             return 2;
         }
     };
-    let msgs = check::check(&fonte);
+    let msgs = check::check(&source);
     if msgs.is_empty() {
         return 0;
     }
-    print!("{}", check::format(caminho, &msgs));
+    print!("{}", check::format(path, &msgs));
     if msgs.iter().any(|m| m.level == check::Level::Error) { 1 } else { 0 }
 }
 
-/// `glint tex <arquivo> [--saida <pasta>]`: lê, desenha, salva uma folha por `out` e valida.
-/// 0 = sem Erro, 1 = erro no arquivo ou em alguma folha, 2 = uso ou arquivo ilegível.
-fn gerar_tex(args: &[&str]) -> i32 {
-    let (arquivo, saida) = match args {
-        [arq] => (*arq, ".glint/tex"),
-        [arq, "--saida" | "--out", pasta] => (*arq, *pasta),
+/// `glint tex <file.glint> [--out <folder>]`: reads, draws, saves one sheet per `out` and validates.
+/// 0 = no Error, 1 = error in the file or in some sheet, 2 = usage or unreadable file.
+fn generate_tex(args: &[&str]) -> i32 {
+    let (file, out) = match args {
+        [f] => (*f, ".glint/tex"),
+        [f, "--out", folder] => (*f, *folder),
         _ => {
             eprint!("{USAGE}");
             return 2;
         }
     };
-    let fonte = match std::fs::read_to_string(arquivo) {
+    let source = match std::fs::read_to_string(file) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("glint: não consegui ler {arquivo}: {e}");
+            eprintln!("glint: could not read {file}: {e}");
             return 2;
         }
     };
-    let tex = match texture::parse(&fonte) {
+    let tex = match texture::parse(&source) {
         Ok(t) => t,
-        Err(erros) => {
-            for (linha, msg) in erros {
-                println!("ERRO  {arquivo}:{linha}  {msg}");
+        Err(errs) => {
+            for (line, msg) in errs {
+                println!("ERROR  {file}:{line}  {msg}");
             }
             return 1;
         }
     };
-    let folhas = match drawing::draw(&tex) {
+    let sheets = match drawing::draw(&tex) {
         Ok(f) => f,
         Err(msg) => {
-            println!("ERRO  {arquivo}  {msg}");
+            println!("ERROR  {file}  {msg}");
             return 1;
         }
     };
-    let mut erro = false;
-    for (nome, img) in &folhas {
-        let png = Path::new(saida).join(format!("{}_{nome}.png", tex.name));
+    let mut error = false;
+    for (name, img) in &sheets {
+        let png = Path::new(out).join(format!("{}_{name}.png", tex.name));
         if let Err(e) = image::save_png(img, &png) {
             eprintln!("glint: {e}");
             return 2;
         }
-        let rotulo = png.display().to_string();
-        let achados = validate::validate(img, tex.columns, tex.rows, tex.tinted(nome));
-        erro |= print_findings(&rotulo, &achados);
-        let mudanca = validate::shape_change(img, tex.columns, tex.rows);
-        println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
+        let label = png.display().to_string();
+        let findings = validate::validate(img, tex.columns, tex.rows, tex.tinted(name));
+        error |= print_findings(&label, &findings);
+        let change = validate::shape_change(img, tex.columns, tex.rows);
+        println!("sheet: {label} · shape change {change:.2}");
     }
-    if erro { 1 } else { 0 }
+    if error { 1 } else { 0 }
 }
 
-/// `glint run <efeito.glint> [--saida <pasta>] [--dur <s>] [--ref <nome>]`: check, texturas, prévia e números.
-/// 0 = ok, 1 = Erro no efeito, numa textura ou numa folha, ou referência inexistente,
-/// 2 = uso ou arquivo ilegível.
-fn rodar(args: &[&str]) -> i32 {
-    let Some((&arquivo, resto)) = args.split_first() else {
+/// `glint run <effect.glint> [--out <folder>] [--dur <s>] [--ref <name>]`: check, textures, preview and numbers.
+/// 0 = ok, 1 = Error in the effect, in a texture or in a sheet, or missing reference,
+/// 2 = usage or unreadable file.
+fn run(args: &[&str]) -> i32 {
+    let Some((&file, rest)) = args.split_first() else {
         eprint!("{USAGE}");
         return 2;
     };
-    let Some((saida, dur, trilha_csv, ref_nome, enq)) = opcoes_run(resto) else {
+    let Some((out, dur, track_csv, ref_name, framing)) = run_options(rest) else {
         eprint!("{USAGE}");
         return 2;
     };
-    // A referência é lida antes da simulação: nome errado falha sem gastar a prévia.
-    let ref_carregada = match ref_nome.map(carregar_ref).transpose() {
+    // The reference is read before the simulation: a wrong name fails without spending the preview.
+    let ref_loaded = match ref_name.map(load_ref).transpose() {
         Ok(r) => r,
         Err(e) => {
             eprintln!("glint: {e}");
             return 1;
         }
     };
-    let fonte = match std::fs::read_to_string(arquivo) {
+    let source = match std::fs::read_to_string(file) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("glint: não consegui ler {arquivo}: {e}");
+            eprintln!("glint: could not read {file}: {e}");
             return 2;
         }
     };
-    let msgs = check::check(&fonte);
+    let msgs = check::check(&source);
     if !msgs.is_empty() {
-        print!("{}", check::format(arquivo, &msgs));
+        print!("{}", check::format(file, &msgs));
     }
     if msgs.iter().any(|m| m.level == check::Level::Error) {
         return 1;
     }
-    let efeito = match format::parse(&fonte) {
+    let effect = match format::parse(&source) {
         Ok(e) => e,
-        Err(erros) => {
-            for e in erros {
-                println!("ERRO  {arquivo}:{}  {}", e.line, e.msg);
+        Err(errs) => {
+            for e in errs {
+                println!("ERROR  {file}:{}  {}", e.line, e.msg);
             }
             return 1;
         }
     };
 
-    let pasta = saida.map(PathBuf::from).unwrap_or_else(|| Path::new(".glint").join(&efeito.name));
-    let base = Path::new(arquivo).parent().unwrap_or(Path::new(""));
-    let mut mapa: Mapa = HashMap::new();
-    let mut impressoes_tex = Vec::new();
-    let mut erro = false;
-    for t in &efeito.textures {
-        let caminho = base.join(&t.path);
-        if !caminho.exists() {
-            println!("ERRO  {arquivo}:{}  textura `{}`: arquivo {} não existe", t.line, t.name, caminho.display());
+    let folder = out.map(PathBuf::from).unwrap_or_else(|| Path::new(".glint").join(&effect.name));
+    let base = Path::new(file).parent().unwrap_or(Path::new(""));
+    let mut map: Map = HashMap::new();
+    let mut fingerprints_tex = Vec::new();
+    let mut error = false;
+    for t in &effect.textures {
+        let path = base.join(&t.path);
+        if !path.exists() {
+            println!("ERROR  {file}:{}  texture `{}`: file {} does not exist", t.line, t.name, path.display());
             return 1;
         }
         if t.path.ends_with(".glint") {
-            match textura_glint(&caminho, &t.name, &pasta, &mut mapa, &mut impressoes_tex) {
-                Ok(achou) => erro |= achou,
-                Err(codigo) => return codigo,
+            match texture_glint(&path, &t.name, &folder, &mut map, &mut fingerprints_tex) {
+                Ok(found) => error |= found,
+                Err(code) => return code,
             }
         } else if t.path.ends_with(".png") {
-            match image::open_png(&caminho) {
+            match image::open_png(&path) {
                 Ok(img) => {
-                    mapa.insert(t.name.clone(), img);
+                    map.insert(t.name.clone(), img);
                 }
                 Err(e) => {
-                    println!("ERRO  {arquivo}:{}  textura `{}`: {e}", t.line, t.name);
+                    println!("ERROR  {file}:{}  texture `{}`: {e}", t.line, t.name);
                     return 1;
                 }
             }
         } else {
-            println!("ERRO  {arquivo}:{}  textura `{}`: use .glint ou .png", t.line, t.name);
+            println!("ERROR  {file}:{}  texture `{}`: use .glint or .png", t.line, t.name);
             return 1;
         }
     }
-    if erro {
+    if error {
         return 1;
     }
 
-    // A sim só lê `Texture` como nome declarado ou texto entre aspas. Aqui cada referência
-    // vira texto entre aspas com a chave do mapa (`corte` ou `corte.glow`).
-    let mut ef = efeito.clone();
-    for o in ef.objects.iter_mut().filter(|o| o.class_name == "ParticleEmitter") {
+    // The sim only reads `Texture` as a declared name or quoted text. Here each reference becomes
+    // quoted text with the map key (`cut` or `cut.glow`).
+    let mut fx = effect.clone();
+    for o in fx.objects.iter_mut().filter(|o| o.class_name == "ParticleEmitter") {
         for p in o.props.iter_mut().filter(|p| p.name == "Texture") {
-            let chave = p.value.trim().to_string();
-            let nome = chave.split('.').next().unwrap_or("");
-            if !efeito.textures.iter().any(|t| t.name == nome) {
+            let key = p.value.trim().to_string();
+            let name = key.split('.').next().unwrap_or("");
+            if !effect.textures.iter().any(|t| t.name == name) {
                 continue;
             }
-            if !mapa.contains_key(&chave) {
-                let camada = chave.split_once('.').map_or("", |(_, c)| c);
-                println!("ERRO  {arquivo}:{}  textura `{chave}`: camada `{camada}` não existe em `{nome}`", p.line);
+            if !map.contains_key(&key) {
+                let layer = key.split_once('.').map_or("", |(_, c)| c);
+                println!("ERROR  {file}:{}  texture `{key}`: layer `{layer}` does not exist in `{name}`", p.line);
                 return 1;
             }
-            p.value = format!("\"{chave}\"");
+            p.value = format!("\"{key}\"");
         }
     }
 
-    // A trilha entra na linha do tempo antes de calcular a duração padrão, para cobrir o fim dela.
-    if let Some(caminho) = trilha_csv {
-        let fonte_trilha = match std::fs::read_to_string(caminho) {
+    // The track enters the timeline before the default duration is computed, so it covers its end.
+    if let Some(path) = track_csv {
+        let source_track = match std::fs::read_to_string(path) {
             Ok(f) => f,
             Err(e) => {
-                println!("ERRO  {caminho}  não consegui ler a trilha: {e}");
+                println!("ERROR  {path}  could not read the track: {e}");
                 return 1;
             }
         };
-        match track::parse(&fonte_trilha) {
-            Ok(movs) => sim::with_track(&mut ef, &movs),
-            Err((linha, msg)) => {
-                let onde = if linha == 0 { caminho.to_string() } else { format!("{caminho}:{linha}") };
-                println!("ERRO  {onde}  {msg}");
+        match track::parse(&source_track) {
+            Ok(moves) => sim::with_track(&mut fx, &moves),
+            Err((line, msg)) => {
+                let place = if line == 0 { path.to_string() } else { format!("{path}:{line}") };
+                println!("ERROR  {place}  {msg}");
                 return 1;
             }
         }
     }
 
     let dur = dur.unwrap_or_else(|| {
-        if ef.timeline.is_empty() {
+        if fx.timeline.is_empty() {
             return 1.0;
         }
-        let ultimo = ef.timeline.iter().map(|e| e.t).fold(f64::MIN, f64::max);
-        if !ultimo.is_finite() {
+        let last = fx.timeline.iter().map(|e| e.t).fold(f64::MIN, f64::max);
+        if !last.is_finite() {
             return 1.0;
         }
-        (ultimo + 0.8).max(1.0)
+        (last + 0.8).max(1.0)
     });
-    // ponytail: teto fixo de 30 s (900 quadros de 640x360); efeito de VFX passa longe disso.
+    // ponytail: fixed 30 s cap (900 frames of 640x360); VFX effects stay far below it.
     if dur > 30.0 {
-        eprintln!("ERRO  duração da prévia {dur:.1} s passa do teto de 30 s");
+        eprintln!("ERROR  preview duration {dur:.1} s exceeds the 30 s cap");
         return 1;
     }
-    let s = preview::simulate(&ef, &mapa, dur, 30.0, 640, 360, enq);
+    let s = preview::simulate(&fx, &map, dur, 30.0, 640, 360, framing);
 
-    // Folha: até 24 quadros, igualmente espaçados. Densa: todos os quadros dos primeiros 0.3 s.
+    // Sheet: up to 24 frames, evenly spaced. Dense: all frames of the first 0.3 s.
     let n = s.frames.len();
-    let folha_idx: Vec<usize> =
+    let sheet_idx: Vec<usize> =
         if n <= 24 { (0..n).collect() } else { (0..24).map(|k| k * (n - 1) / 23).collect() };
-    let densa_idx: Vec<usize> = (0..n).filter(|&i| s.times[i] < 0.3 - 1e-9).collect();
-    let arq_folha = pasta.join("sheet.png");
-    let arq_densa = pasta.join("dense.png");
-    let arq_gif = pasta.join("preview.gif");
-    let gravar = || -> Result<(), String> {
-        image::save_png(&preview::sheet(&sub(&s, &folha_idx), 6, 0.5), &arq_folha)?;
-        image::save_png(&preview::sheet(&sub(&s, &densa_idx), 5, 0.5), &arq_densa)?;
-        preview::gif(&s, &arq_gif, 30.0)
+    let dense_idx: Vec<usize> = (0..n).filter(|&i| s.times[i] < 0.3 - 1e-9).collect();
+    let sheet_file = folder.join("sheet.png");
+    let dense_file = folder.join("dense.png");
+    let gif_file = folder.join("preview.gif");
+    let save = || -> Result<(), String> {
+        image::save_png(&preview::sheet(&sub(&s, &sheet_idx), 6, 0.5), &sheet_file)?;
+        image::save_png(&preview::sheet(&sub(&s, &dense_idx), 5, 0.5), &dense_file)?;
+        preview::gif(&s, &gif_file, 30.0)
     };
-    if let Err(e) = gravar() {
+    if let Err(e) = save() {
         eprintln!("glint: {e}");
         return 2;
     }
 
-    let nova = fingerprint::from_effect(&s);
-    let avisos = match fingerprint::register(Path::new(fingerprint::FILE), &efeito.name, nova, impressoes_tex) {
-        Ok(a) => a,
+    let current = fingerprint::from_effect(&s);
+    let warnings = match fingerprint::register(Path::new(fingerprint::FILE), &effect.name, current, fingerprints_tex) {
+        Ok(w) => w,
         Err(e) => {
             eprintln!("glint: {e}");
             return 2;
         }
     };
-    let pico_vivas = s.live.iter().copied().max().unwrap_or(0);
-    for aviso in avisos.iter().chain(&fingerprint::cost(&ef, pico_vivas)) {
-        println!("{aviso}");
+    let peak_live = s.live.iter().copied().max().unwrap_or(0);
+    for warning in warnings.iter().chain(&fingerprint::cost(&fx, peak_live)) {
+        println!("{warning}");
     }
     println!("---");
-    println!("prévia: {} · {} · {}", arq_folha.display(), arq_densa.display(), arq_gif.display());
-    println!("efeito: {}", preview::numbers(&s));
-    if let Some((quadros_ref, rgb_ref)) = &ref_carregada {
-        let nome = ref_nome.unwrap_or_default();
-        if let Err(e) = comparar_ref(nome, &efeito.name, &s, quadros_ref, rgb_ref, &pasta) {
+    println!("preview: {} · {} · {}", sheet_file.display(), dense_file.display(), gif_file.display());
+    println!("effect: {}", preview::numbers(&s));
+    if let Some((ref_frames, ref_rgb)) = &ref_loaded {
+        let name = ref_name.unwrap_or_default();
+        if let Err(e) = compare_ref(name, &effect.name, &s, ref_frames, ref_rgb, &folder) {
             eprintln!("glint: {e}");
             return 2;
         }
@@ -347,163 +347,162 @@ fn rodar(args: &[&str]) -> i32 {
     0
 }
 
-/// Lê `.glint/refs/<nome>.json` e decodifica de novo o vídeo: o JSON só tem as medidas, não os pixels.
-/// Devolve os quadros medidos e os RGB, na mesma ordem.
-fn carregar_ref(nome: &str) -> Result<(Vec<reference::RefFrame>, Vec<Vec<u8>>), String> {
-    if !nome_ref_valido(nome) {
-        return Err(format!("nome de referência inválido `{nome}`"));
+/// Reads `.glint/refs/<name>.json` and decodes the video again: the JSON only has the measurements, not the pixels.
+/// Returns the measured frames and the RGB, in the same order.
+fn load_ref(name: &str) -> Result<(Vec<reference::RefFrame>, Vec<Vec<u8>>), String> {
+    if !ref_name_valid(name) {
+        return Err(format!("invalid reference name `{name}`"));
     }
-    let caminho = caminho_ref(nome, ".json");
-    if !caminho.exists() {
-        return Err(format!("referência `{nome}` não existe (crie com `glint ref add {nome} <vídeo>`)"));
+    let path = ref_path(name, ".json");
+    if !path.exists() {
+        return Err(format!("reference `{name}` does not exist (create it with `glint ref add {name} <video>`)"));
     }
-    let texto = std::fs::read_to_string(&caminho).map_err(|e| format!("não consegui ler {}: {e}", caminho.display()))?;
-    let (_, _, quadros) = reference::read_json(&texto).map_err(|e| format!("{}: {e}", caminho.display()))?;
-    let (video, trecho) = reference::origin(&texto)?;
-    let rgb = decodificar(&video, trecho)?;
-    Ok((quadros, rgb))
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let (_, _, frames) = reference::read_json(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (video, range) = reference::origin(&text)?;
+    let rgb = decode(&video, range)?;
+    Ok((frames, rgb))
 }
 
-/// `--ref`: mede a prévia com as métricas da referência, alinha pelo primeiro pico, imprime a tabela
-/// e grava `<pasta>/<efeito>_vs_<nome>.png` (referência em cima, prévia embaixo).
-fn comparar_ref(
-    nome: &str,
-    efeito: &str,
+/// `--ref`: measures the preview with the reference's metrics, aligns by the first peak, prints the table
+/// and writes `<folder>/<effect>_vs_<name>.png` (reference on top, preview below).
+fn compare_ref(
+    name: &str,
+    effect: &str,
     s: &preview::PreviewOutput,
-    quadros_ref: &[reference::RefFrame],
-    rgb_ref: &[Vec<u8>],
-    pasta: &Path,
+    ref_frames: &[reference::RefFrame],
+    ref_rgb: &[Vec<u8>],
+    folder: &Path,
 ) -> Result<(), String> {
     if s.frames.is_empty() {
-        return Err("sem quadros na prévia para comparar".into());
+        return Err("no frames in the preview to compare".into());
     }
     let fps = 30.0;
-    let medidos = preview::measure(s, fps);
-    let (ev_ref, ev_previa) = (reference::events_of(quadros_ref, reference::FPS), reference::events_of(&medidos, fps));
-    // Prévia atrasada por `desloc`: o pico dela cai no do primeiro evento da referência.
-    let desloc = match (ev_ref.first(), ev_previa.first()) {
+    let measured = preview::measure(s, fps);
+    let (ev_ref, ev_preview) = (reference::events_of(ref_frames, reference::FPS), reference::events_of(&measured, fps));
+    // Preview delayed by `offset`: its peak falls on the peak of the reference's first event.
+    let offset = match (ev_ref.first(), ev_preview.first()) {
         (Some(a), Some(b)) => {
             let (pr, pp) = (reference::decimal_comma(a.peak, 2), reference::decimal_comma(b.peak, 2));
-            println!("alinhamento: pico da referência {pr} s · pico da prévia {pp} s");
+            println!("alignment: reference peak {pr} s · preview peak {pp} s");
             a.peak - b.peak
         }
         _ => {
-            println!("alinhamento: sem evento em uma das duas; prévia sem deslocamento");
+            println!("alignment: no event in one of the two; preview without offset");
             0.0
         }
     };
-    print!("{}", reference::format_table(&reference::compare(quadros_ref, &medidos, reference::FPS)));
+    print!("{}", reference::format_table(&reference::compare(ref_frames, &measured, reference::FPS)));
 
-    let n = quadros_ref.len().min(rgb_ref.len());
-    let quadros: Vec<(f64, &[u8])> = reference::instants(&ev_ref, n, reference::FPS)
+    let n = ref_frames.len().min(ref_rgb.len());
+    let frames: Vec<(f64, &[u8])> = reference::instants(&ev_ref, n, reference::FPS)
         .into_iter()
-        // `t` do JSON é o tempo no vídeo; eventos e prévia contam do início do trecho.
-        .map(|i| (quadros_ref[i].t - quadros_ref[0].t, rgb_ref[i].as_slice()))
+        // `t` in the JSON is the time in the video; events and preview count from the start of the range.
+        .map(|i| (ref_frames[i].t - ref_frames[0].t, ref_rgb[i].as_slice()))
         .collect();
-    let caminho = pasta.join(format!("{efeito}_vs_{nome}.png"));
-    image::save_png(&reference::side_by_side(&quadros, s, desloc), &caminho)?;
-    println!("lado a lado: {}", caminho.display());
+    let path = folder.join(format!("{effect}_vs_{name}.png"));
+    image::save_png(&reference::side_by_side(&frames, s, offset), &path)?;
+    println!("side by side: {}", path.display());
     Ok(())
 }
 
-/// `--saida <pasta>`, `--dur <s>`, `--trilha <t.csv>`, `--ref <nome>`, `--fundo claro|escuro` e
-/// `--camera <px,py,pz>:<ax,ay,az>[:fov]`, em qualquer ordem. None = uso errado.
-fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Option<&'a str>, Option<&'a str>, preview::Framing)> {
-    let (mut saida, mut dur, mut trilha, mut referencia) = (None, None, None, None);
-    let mut enq = preview::Framing::default();
+/// `--out <folder>`, `--dur <s>`, `--track <t.csv>`, `--ref <name>`, `--background light|dark` and
+/// `--camera <px,py,pz>:<ax,ay,az>[:fov]`, in any order. None = wrong usage.
+fn run_options<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Option<&'a str>, Option<&'a str>, preview::Framing)> {
+    let (mut out, mut dur, mut track, mut ref_name) = (None, None, None, None);
+    let mut framing = preview::Framing::default();
     let mut it = args.iter();
     while let Some(&flag) = it.next() {
-        let valor = *it.next()?;
+        let value = *it.next()?;
         match flag {
-            "--saida" => saida = Some(valor),
+            "--out" => out = Some(value),
             "--dur" => {
-                dur = Some(valor.parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.)?)
+                dur = Some(value.parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.)?)
             }
-            "--trilha" => trilha = Some(valor),
-            "--ref" => referencia = Some(valor),
-            "--fundo" => {
-                enq.dark = match valor {
-                    "claro" => false,
-                    "escuro" => true,
+            "--track" => track = Some(value),
+            "--ref" => ref_name = Some(value),
+            "--background" => {
+                framing.dark = match value {
+                    "light" => false,
+                    "dark" => true,
                     _ => return None,
                 }
             }
-            "--camera" => enq = preview::Framing { dark: enq.dark, ..ler_camera(valor)? },
+            "--camera" => framing = preview::Framing { dark: framing.dark, ..parse_camera(value)? },
             _ => return None,
         }
     }
-    Some((saida, dur, trilha, referencia, enq))
+    Some((out, dur, track, ref_name, framing))
 }
 
-/// `<px,py,pz>:<ax,ay,az>[:fov]`: posição da câmera, alvo e fov vertical (padrão 70). None = mal formado.
-/// Câmera sem direção (alvo na própria posição ou em linha vertical) também é mal formada.
-fn ler_camera(valor: &str) -> Option<preview::Framing> {
-    fn ler_ponto(s: &str) -> Option<[f64; 3]> {
+/// `<px,py,pz>:<ax,ay,az>[:fov]`: camera position, target and vertical fov (default 70). None = malformed.
+/// A camera with no direction (target at its own position or on a vertical line) is also malformed.
+fn parse_camera(value: &str) -> Option<preview::Framing> {
+    fn parse_point(s: &str) -> Option<[f64; 3]> {
         let v = s.split(',').map(|x| x.parse::<f64>().ok().filter(|x| x.is_finite())).collect::<Option<Vec<f64>>>()?;
         <[f64; 3]>::try_from(v).ok()
     }
-    let mut partes = valor.split(':');
-    let pos = ler_ponto(partes.next()?)?;
-    let alvo = ler_ponto(partes.next()?)?;
-    let mut enq = preview::Framing { pos, target: alvo, ..preview::Framing::default() };
-    if let Some(fov) = partes.next() {
-        enq.fov_y = fov.parse::<f64>().ok().filter(|f| *f > 0. && *f < 180.)?;
+    let mut parts = value.split(':');
+    let pos = parse_point(parts.next()?)?;
+    let target = parse_point(parts.next()?)?;
+    let mut framing = preview::Framing { pos, target, ..preview::Framing::default() };
+    if let Some(fov) = parts.next() {
+        framing.fov_y = fov.parse::<f64>().ok().filter(|f| *f > 0. && *f < 180.)?;
     }
-    if partes.next().is_some() || (pos[0] == alvo[0] && pos[2] == alvo[2]) {
+    if parts.next().is_some() || (pos[0] == target[0] && pos[2] == target[2]) {
         return None;
     }
-    Some(enq)
+    Some(framing)
 }
 
-/// Lê e desenha uma textura `.glint`: salva uma folha por out em `<pasta>/tex/` e põe no mapa
-/// `nome.out`; `nome` aponta para o primeiro out. Cada folha também vai para `impressoes` (a
-/// impressão da unicidade). Ok(true) = alguma folha tem Erro; Err(código) = encerra o `run`
-/// com esse código (já impresso).
-fn textura_glint(
-    caminho: &Path,
-    nome: &str,
-    pasta: &Path,
-    mapa: &mut Mapa,
-    impressoes: &mut Vec<(String, fingerprint::Entry)>,
+/// Reads and draws a `.glint` texture: saves one sheet per out in `<folder>/tex/` and puts `name.out`
+/// in the map; `name` points to the first out. Each sheet also goes to `fingerprints` (the uniqueness
+/// fingerprint). Ok(true) = some sheet has Error; Err(code) = ends `run` with that code (already printed).
+fn texture_glint(
+    path: &Path,
+    name: &str,
+    folder: &Path,
+    map: &mut Map,
+    fingerprints: &mut Vec<(String, fingerprint::Entry)>,
 ) -> Result<bool, i32> {
-    let fonte = std::fs::read_to_string(caminho).map_err(|e| {
-        println!("ERRO  {}  textura `{nome}`: {e}", caminho.display());
+    let source = std::fs::read_to_string(path).map_err(|e| {
+        println!("ERROR  {}  texture `{name}`: {e}", path.display());
         1
     })?;
-    // Caminho canônico: o mesmo arquivo, visto de pastas diferentes, tem a mesma origem.
-    let origem = std::fs::canonicalize(caminho).unwrap_or_else(|_| caminho.to_path_buf()).display().to_string();
-    let tex = texture::parse(&fonte).map_err(|erros| {
-        for (linha, msg) in erros {
-            println!("ERRO  {}:{linha}  {msg}", caminho.display());
+    // Canonical path: the same file, seen from different folders, has the same origin.
+    let origin = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()).display().to_string();
+    let tex = texture::parse(&source).map_err(|errs| {
+        for (line, msg) in errs {
+            println!("ERROR  {}:{line}  {msg}", path.display());
         }
         1
     })?;
-    let folhas = drawing::draw(&tex).map_err(|msg| {
-        println!("ERRO  {}  {msg}", caminho.display());
+    let sheets = drawing::draw(&tex).map_err(|msg| {
+        println!("ERROR  {}  {msg}", path.display());
         1
     })?;
-    let mut erro = false;
-    for (k, (out, img)) in folhas.iter().enumerate() {
-        let png = pasta.join("tex").join(format!("{nome}_{out}.png"));
+    let mut error = false;
+    for (k, (out, img)) in sheets.iter().enumerate() {
+        let png = folder.join("tex").join(format!("{name}_{out}.png"));
         image::save_png(img, &png).map_err(|e| {
             eprintln!("glint: {e}");
             2
         })?;
-        let rotulo = png.display().to_string();
-        let achados = validate::validate(img, tex.columns, tex.rows, tex.tinted(out));
-        erro |= print_findings(&rotulo, &achados);
-        let mudanca = validate::shape_change(img, tex.columns, tex.rows);
-        println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
-        impressoes.push((fingerprint::texture_key(&format!("{nome}.{out}")), fingerprint::from_texture(img, tex.columns, tex.rows, &origem)));
-        mapa.insert(format!("{nome}.{out}"), img.clone());
+        let label = png.display().to_string();
+        let findings = validate::validate(img, tex.columns, tex.rows, tex.tinted(out));
+        error |= print_findings(&label, &findings);
+        let change = validate::shape_change(img, tex.columns, tex.rows);
+        println!("sheet: {label} · shape change {change:.2}");
+        fingerprints.push((fingerprint::texture_key(&format!("{name}.{out}")), fingerprint::from_texture(img, tex.columns, tex.rows, &origin)));
+        map.insert(format!("{name}.{out}"), img.clone());
         if k == 0 {
-            mapa.insert(nome.to_string(), img.clone());
+            map.insert(name.to_string(), img.clone());
         }
     }
-    Ok(erro)
+    Ok(error)
 }
 
-/// Só os quadros de `idx`, na ordem dada.
+/// Only the frames of `idx`, in the given order.
 fn sub(s: &preview::PreviewOutput, idx: &[usize]) -> preview::PreviewOutput {
     preview::PreviewOutput {
         frames: idx.iter().map(|&i| s.frames[i].clone()).collect(),
@@ -516,144 +515,144 @@ fn sub(s: &preview::PreviewOutput, idx: &[usize]) -> preview::PreviewOutput {
     }
 }
 
-/// `glint tex validar <arquivo.png> --grid <c>x<l> [--sem-tinta]`: confere uma folha pronta.
-/// 0 = sem Erro, 1 = há Erro, 2 = uso ou PNG ilegível.
-fn validar_png(args: &[&str]) -> i32 {
-    let (arquivo, grade, tingida) = match args {
-        [arq, "--grid", g] => (*arq, *g, true),
-        [arq, "--grid", g, "--sem-tinta"] => (*arq, *g, false),
+/// `glint tex validate <file.png> --grid <c>x<r> [--no-tint]`: checks a ready sheet.
+/// 0 = no Error, 1 = there is an Error, 2 = usage or unreadable PNG.
+fn validate_png(args: &[&str]) -> i32 {
+    let (file, grid, tinted) = match args {
+        [f, "--grid", g] => (*f, *g, true),
+        [f, "--grid", g, "--no-tint"] => (*f, *g, false),
         _ => {
             eprint!("{USAGE}");
             return 2;
         }
     };
-    let Some((colunas, linhas)) = grade_de(grade) else {
+    let Some((cols, rows)) = grid_of(grid) else {
         eprint!("{USAGE}");
         return 2;
     };
-    let img = match image::open_png(Path::new(arquivo)) {
+    let img = match image::open_png(Path::new(file)) {
         Ok(i) => i,
         Err(e) => {
             eprintln!("glint: {e}");
             return 2;
         }
     };
-    let achados = validate::validate(&img, colunas, linhas, tingida);
-    let erro = print_findings(arquivo, &achados);
-    let mudanca = validate::shape_change(&img, colunas, linhas);
-    println!("folha: {arquivo} · mudança de forma {mudanca:.2}");
-    if erro { 1 } else { 0 }
+    let findings = validate::validate(&img, cols, rows, tinted);
+    let error = print_findings(file, &findings);
+    let change = validate::shape_change(&img, cols, rows);
+    println!("sheet: {file} · shape change {change:.2}");
+    if error { 1 } else { 0 }
 }
 
-/// `glint tex importar <saida.png> --grid <c>x<l> (<quadro.png>... | --preto <p.png>... --branco <b.png>...)`:
-/// monta a folha em ordem de linha e roda `glint tex validar` nela.
-/// 0 = sem Erro, 1 = há Erro na folha, 2 = uso errado ou PNG ilegível.
-fn importar_tex(args: &[&str]) -> i32 {
-    let [saida, "--grid", grade, resto @ ..] = args else {
+/// `glint tex import <out.png> --grid <c>x<r> (<frame.png>... | --black <black.png>... --white <white.png>...)`:
+/// builds the sheet in row order and runs `glint tex validate` on it.
+/// 0 = no Error, 1 = there is an Error in the sheet, 2 = wrong usage or unreadable PNG.
+fn import_tex(args: &[&str]) -> i32 {
+    let [out, "--grid", grid, rest @ ..] = args else {
         eprint!("{USAGE}");
         return 2;
     };
-    let Some((colunas, linhas)) = grade_de(grade) else {
+    let Some((cols, rows)) = grid_of(grid) else {
         eprint!("{USAGE}");
         return 2;
     };
-    let (simples, pretos, brancos): (&[&str], &[&str], &[&str]) = match resto {
-        ["--preto", resto @ ..] => match resto.iter().position(|a| *a == "--branco") {
-            Some(i) if i > 0 && i + 1 < resto.len() => (&[], &resto[..i], &resto[i + 1..]),
+    let (plain, blacks, whites): (&[&str], &[&str], &[&str]) = match rest {
+        ["--black", rest @ ..] => match rest.iter().position(|a| *a == "--white") {
+            Some(i) if i > 0 && i + 1 < rest.len() => (&[], &rest[..i], &rest[i + 1..]),
             _ => {
                 eprint!("{USAGE}");
                 return 2;
             }
         },
-        [_, ..] if resto.iter().all(|a| !a.starts_with("--")) => (resto, &[], &[]),
+        [_, ..] if rest.iter().all(|a| !a.starts_with("--")) => (rest, &[], &[]),
         _ => {
             eprint!("{USAGE}");
             return 2;
         }
     };
-    let quadros = match montar_quadros(simples, pretos, brancos) {
+    let frames = match assemble_frames(plain, blacks, whites) {
         Ok(q) => q,
         Err(e) => {
             eprintln!("glint: {e}");
             return 2;
         }
     };
-    let n = colunas as usize * linhas as usize;
-    if quadros.len() > n {
-        eprintln!("glint: {} quadros não cabem na grade {grade} ({n} células)", quadros.len());
+    let n = cols as usize * rows as usize;
+    if frames.len() > n {
+        eprintln!("glint: {} frames do not fit in the grid {grid} ({n} cells)", frames.len());
         return 2;
     }
-    if quadros.len() < n {
-        println!("AVISO  {} quadros para {n} células: as {} restantes ficam vazias", quadros.len(), n - quadros.len());
+    if frames.len() < n {
+        println!("WARNING  {} frames for {n} cells: the remaining {} stay empty", frames.len(), n - frames.len());
     }
-    let (fw, fh) = (quadros[0].w, quadros[0].h);
-    let mut folha = image::new(colunas * fw, linhas * fh);
-    for (k, q) in quadros.iter().enumerate() {
-        let (ox, oy) = ((k as u32 % colunas) * fw, (k as u32 / colunas) * fh);
+    let (fw, fh) = (frames[0].w, frames[0].h);
+    let mut sheet = image::new(cols * fw, rows * fh);
+    for (k, q) in frames.iter().enumerate() {
+        let (ox, oy) = ((k as u32 % cols) * fw, (k as u32 / cols) * fh);
         for y in 0..q.h {
             for x in 0..q.w {
-                folha.put(ox + x, oy + y, q.px(x, y));
+                sheet.put(ox + x, oy + y, q.px(x, y));
             }
         }
     }
-    if let Err(e) = image::save_png(&folha, Path::new(*saida)) {
+    if let Err(e) = image::save_png(&sheet, Path::new(*out)) {
         eprintln!("glint: {e}");
         return 2;
     }
-    validar_png(&[*saida, "--grid", *grade])
+    validate_png(&[*out, "--grid", *grid])
 }
 
-/// Lê os quadros de um modo. Simples: todos no tamanho do primeiro. Preto/branco: converte os pares.
-fn montar_quadros(simples: &[&str], pretos: &[&str], brancos: &[&str]) -> Result<Vec<image::Image>, String> {
-    if pretos.is_empty() {
-        let quadros = carregar(simples)?;
-        let (fw, fh) = (quadros[0].w, quadros[0].h);
-        return Ok(quadros.iter().map(|q| image::resize(q, fw, fh)).collect());
+/// Reads the frames of a mode. Plain: all at the size of the first. Black/white: converts the pairs.
+fn assemble_frames(plain: &[&str], blacks: &[&str], whites: &[&str]) -> Result<Vec<image::Image>, String> {
+    if blacks.is_empty() {
+        let frames = load(plain)?;
+        let (fw, fh) = (frames[0].w, frames[0].h);
+        return Ok(frames.iter().map(|q| image::resize(q, fw, fh)).collect());
     }
-    if pretos.len() != brancos.len() {
-        return Err(format!("{} quadros pretos e {} brancos: as listas precisam ter o mesmo número", pretos.len(), brancos.len()));
+    if blacks.len() != whites.len() {
+        return Err(format!("{} black frames and {} white: the lists must have the same number", blacks.len(), whites.len()));
     }
-    let (ps, bs) = (carregar(pretos)?, carregar(brancos)?);
-    let (w, h) = (ps[0].w, ps[0].h);
-    if let Some(q) = ps.iter().chain(bs.iter()).find(|q| (q.w, q.h) != (w, h)) {
-        return Err(format!("quadro de {}x{} junto de {w}x{h}: preto e branco precisam ter o mesmo tamanho", q.w, q.h));
+    let (black_imgs, white_imgs) = (load(blacks)?, load(whites)?);
+    let (w, h) = (black_imgs[0].w, black_imgs[0].h);
+    if let Some(q) = black_imgs.iter().chain(white_imgs.iter()).find(|q| (q.w, q.h) != (w, h)) {
+        return Err(format!("frame of {}x{} next to {w}x{h}: black and white must have the same size", q.w, q.h));
     }
-    Ok(ps.iter().zip(&bs).map(|(p, b)| image::from_black_white(p, b)).collect())
+    Ok(black_imgs.iter().zip(&white_imgs).map(|(p, b)| image::from_black_white(p, b)).collect())
 }
 
-fn carregar(caminhos: &[&str]) -> Result<Vec<image::Image>, String> {
-    caminhos.iter().map(|c| image::open_png(Path::new(c))).collect()
+fn load(paths: &[&str]) -> Result<Vec<image::Image>, String> {
+    paths.iter().map(|c| image::open_png(Path::new(c))).collect()
 }
 
-/// `glint assets link <efeito.glint> <textura[.camada]> <id>`: grava o id em `assets.txt` ao lado do .glint.
-/// 0 = ligado, 1 = textura não declarada ou .glint com erro, 2 = uso, id inválido ou arquivo ilegível.
-fn ligar_asset(args: &[&str]) -> i32 {
-    let &[arquivo, textura, id] = args else {
+/// `glint assets link <file.glint> <texture[.layer]> <id>`: writes the id to `assets.txt` next to the .glint.
+/// 0 = linked, 1 = texture not declared or .glint with error, 2 = usage, invalid id or unreadable file.
+fn link_asset(args: &[&str]) -> i32 {
+    let &[file, texture, id] = args else {
         eprint!("{USAGE}");
         return 2;
     };
-    let fonte = match std::fs::read_to_string(arquivo) {
+    let source = match std::fs::read_to_string(file) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("glint: não consegui ler {arquivo}: {e}");
+            eprintln!("glint: could not read {file}: {e}");
             return 2;
         }
     };
-    let efeito = match format::parse(&fonte) {
+    let effect = match format::parse(&source) {
         Ok(e) => e,
-        Err(erros) => {
-            for e in erros {
-                println!("ERRO  {arquivo}:{}  {}", e.line, e.msg);
+        Err(errs) => {
+            for e in errs {
+                println!("ERROR  {file}:{}  {}", e.line, e.msg);
             }
             return 1;
         }
     };
-    let base = textura.split_once('.').map_or(textura, |(b, _)| b);
-    if !efeito.textures.iter().any(|t| t.name == base) {
-        println!("ERRO  {arquivo}  textura `{base}` não declarada");
+    let base = texture.split_once('.').map_or(texture, |(b, _)| b);
+    if !effect.textures.iter().any(|t| t.name == base) {
+        println!("ERROR  {file}  texture `{base}` not declared");
         return 1;
     }
-    let pasta = Path::new(arquivo).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let folder = Path::new(file).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let normal = match assets::normalize_id(id) {
         Ok(n) => n,
         Err(e) => {
@@ -661,28 +660,28 @@ fn ligar_asset(args: &[&str]) -> i32 {
             return 2;
         }
     };
-    if let Err(e) = assets::link(pasta, textura, id) {
+    if let Err(e) = assets::link(folder, texture, id) {
         eprintln!("glint: {e}");
         return 2;
     }
-    println!("ligado: {textura} = {normal}");
+    println!("linked: {texture} = {normal}");
     0
 }
 
-/// `glint ref add|list|show` (PLANO.md §8): impressão digital de vídeo de referência.
-/// 0 = ok, 1 = ffmpeg ausente ou falhou, vídeo sem quadros ou trecho ruim, 2 = uso ou arquivo ilegível.
+/// `glint ref add|list|show`: video fingerprint of a reference.
+/// 0 = ok, 1 = ffmpeg missing or failed, video without frames or bad range, 2 = usage or unreadable file.
 fn ref_cmd(args: &[&str]) -> i32 {
     match args {
-        ["add", nome, video] => ref_add(nome, video, None),
-        ["add", nome, video, "--trecho", t] => match trecho_de(t) {
-            Some(trecho) => ref_add(nome, video, Some(trecho)),
+        ["add", name, video] => ref_add(name, video, None),
+        ["add", name, video, "--range", r] => match range_of(r) {
+            Some(range) => ref_add(name, video, Some(range)),
             None => {
                 eprint!("{USAGE}");
                 2
             }
         },
         ["list"] => ref_list(),
-        ["show", nome] => ref_show(nome),
+        ["show", name] => ref_show(name),
         _ => {
             eprint!("{USAGE}");
             2
@@ -690,28 +689,28 @@ fn ref_cmd(args: &[&str]) -> i32 {
     }
 }
 
-/// `a-b` em segundos, com 0 <= a < b.
-fn trecho_de(s: &str) -> Option<(f64, f64)> {
+/// `a-b` in seconds, with 0 <= a < b.
+fn range_of(s: &str) -> Option<(f64, f64)> {
     let (a, b) = s.split_once('-')?;
     let (a, b) = (a.parse::<f64>().ok()?, b.parse::<f64>().ok()?);
     (a >= 0.0 && b > a).then_some((a, b))
 }
 
-/// O nome vira nome de arquivo em .glint/refs, então só letras, números, `-` e `_`.
-fn nome_ref_valido(nome: &str) -> bool {
-    !nome.is_empty() && nome.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+/// The name becomes a file name in .glint/refs, so only letters, numbers, `-` and `_`.
+fn ref_name_valid(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn caminho_ref(nome: &str, sufixo: &str) -> PathBuf {
-    Path::new(".glint/refs").join(format!("{nome}{sufixo}"))
+fn ref_path(name: &str, suffix: &str) -> PathBuf {
+    Path::new(".glint/refs").join(format!("{name}{suffix}"))
 }
 
-fn ref_add(nome: &str, video: &str, trecho: Option<(f64, f64)>) -> i32 {
-    if !nome_ref_valido(nome) {
-        eprintln!("glint: nome de referência inválido `{nome}`: use letras, números, `-` e `_`");
+fn ref_add(name: &str, video: &str, range: Option<(f64, f64)>) -> i32 {
+    if !ref_name_valid(name) {
+        eprintln!("glint: invalid reference name `{name}`: use letters, numbers, `-` and `_`");
         return 2;
     }
-    let quadros = match decodificar(video, trecho) {
+    let frames = match decode(video, range) {
         Ok(q) => q,
         Err(e) => {
             eprintln!("glint: {e}");
@@ -719,247 +718,247 @@ fn ref_add(nome: &str, video: &str, trecho: Option<(f64, f64)>) -> i32 {
         }
     };
     let (w, h) = (reference::W, reference::H);
-    let mut medidos = reference::measure(&quadros, w, h, reference::FPS);
-    if let Some((a, _)) = trecho {
-        for q in &mut medidos {
+    let mut measured = reference::measure(&frames, w, h, reference::FPS);
+    if let Some((a, _)) = range {
+        for q in &mut measured {
             q.t += a;
         }
     }
-    let json = reference::generate_json(nome, video, trecho, reference::FPS, &medidos);
-    let gravado = std::fs::create_dir_all(".glint/refs")
-        .and_then(|_| std::fs::write(caminho_ref(nome, ".json"), json));
-    if let Err(e) = gravado {
-        eprintln!("glint: não consegui gravar a referência {nome}: {e}");
+    let json = reference::generate_json(name, video, range, reference::FPS, &measured);
+    let saved = std::fs::create_dir_all(".glint/refs")
+        .and_then(|_| std::fs::write(ref_path(name, ".json"), json));
+    if let Err(e) = saved {
+        eprintln!("glint: could not write reference {name}: {e}");
         return 2;
     }
-    let masc = reference::masks(&quadros, w, h);
-    let folha = reference::sheet(&quadros, &masc, w, h);
-    if let Err(e) = image::save_png(&folha, &caminho_ref(nome, "_folha.png")) {
+    let masks = reference::masks(&frames, w, h);
+    let sheet = reference::sheet(&frames, &masks, w, h);
+    if let Err(e) = image::save_png(&sheet, &ref_path(name, "_sheet.png")) {
         eprintln!("glint: {e}");
         return 2;
     }
-    println!("{}", reference::summary(nome, &medidos));
+    println!("{}", reference::summary(name, &measured));
     0
 }
 
 fn ref_list() -> i32 {
-    let Ok(entradas) = std::fs::read_dir(".glint/refs") else {
+    let Ok(entries) = std::fs::read_dir(".glint/refs") else {
         return 0;
     };
-    let mut nomes: Vec<String> = entradas
+    let mut names: Vec<String> = entries
         .filter_map(|e| e.ok())
         .filter_map(|e| {
-            let caminho = e.path();
-            if caminho.extension()? != "json" {
+            let path = e.path();
+            if path.extension()? != "json" {
                 return None;
             }
-            Some(caminho.file_stem()?.to_string_lossy().into_owned())
+            Some(path.file_stem()?.to_string_lossy().into_owned())
         })
         .collect();
-    nomes.sort();
-    for nome in nomes {
-        println!("{nome}");
+    names.sort();
+    for name in names {
+        println!("{name}");
     }
     0
 }
 
-fn ref_show(nome: &str) -> i32 {
-    if !nome_ref_valido(nome) {
-        eprintln!("glint: nome de referência inválido `{nome}`");
+fn ref_show(name: &str) -> i32 {
+    if !ref_name_valid(name) {
+        eprintln!("glint: invalid reference name `{name}`");
         return 2;
     }
-    let caminho = caminho_ref(nome, ".json");
-    let texto = match std::fs::read_to_string(&caminho) {
+    let path = ref_path(name, ".json");
+    let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("glint: não consegui ler {}: {e}", caminho.display());
+            eprintln!("glint: could not read {}: {e}", path.display());
             return 2;
         }
     };
-    match reference::read_json(&texto) {
-        Ok((lido, _fps, quadros)) => {
-            println!("{}", reference::summary(&lido, &quadros));
+    match reference::read_json(&text) {
+        Ok((read_name, _fps, frames)) => {
+            println!("{}", reference::summary(&read_name, &frames));
             0
         }
         Err(e) => {
-            eprintln!("glint: {}: {e}", caminho.display());
+            eprintln!("glint: {}: {e}", path.display());
             2
         }
     }
 }
 
-/// Pede ao ffmpeg do PATH os quadros do vídeo, 256x144 RGB. O Glint não decodifica vídeo sozinho.
-fn decodificar(video: &str, trecho: Option<(f64, f64)>) -> Result<Vec<Vec<u8>>, String> {
+/// Asks the ffmpeg on PATH for the video's frames, 256x144 RGB. Glint does not decode video by itself.
+fn decode(video: &str, range: Option<(f64, f64)>) -> Result<Vec<Vec<u8>>, String> {
     let mut cmd = Command::new("ffmpeg");
     cmd.args(["-v", "error"]);
-    if let Some((a, b)) = trecho {
+    if let Some((a, b)) = range {
         let (a, b) = (a.to_string(), b.to_string());
         cmd.args(["-ss", a.as_str(), "-to", b.as_str()]);
     }
     cmd.args(["-i", video, "-vf", reference::FILTER, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
-    let saida = cmd.output().map_err(|e| match e.kind() {
+    let output = cmd.output().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => {
-            "ffmpeg não encontrado no PATH; o Glint usa o ffmpeg só para ler vídeo de referência".to_string()
+            "ffmpeg not found on PATH; Glint uses ffmpeg only to read reference video".to_string()
         }
-        _ => format!("não consegui rodar o ffmpeg: {e}"),
+        _ => format!("could not run ffmpeg: {e}"),
     })?;
-    if !saida.status.success() {
-        let erro = String::from_utf8_lossy(&saida.stderr);
-        return Err(format!("ffmpeg falhou ao ler {video}: {}", erro.trim()));
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("ffmpeg failed to read {video}: {}", err.trim()));
     }
-    let tamanho = reference::W * reference::H * 3;
-    if saida.stdout.len() % tamanho != 0 {
-        return Err(format!("ffmpeg devolveu {} bytes, que não são quadros inteiros", saida.stdout.len()));
+    let size = reference::W * reference::H * 3;
+    if output.stdout.len() % size != 0 {
+        return Err(format!("ffmpeg returned {} bytes, which are not whole frames", output.stdout.len()));
     }
-    let quadros: Vec<Vec<u8>> = saida.stdout.chunks_exact(tamanho).map(<[u8]>::to_vec).collect();
-    if quadros.is_empty() {
-        return Err(format!("nenhum quadro em {video} (o trecho está dentro do vídeo?)"));
+    let frames: Vec<Vec<u8>> = output.stdout.chunks_exact(size).map(<[u8]>::to_vec).collect();
+    if frames.is_empty() {
+        return Err(format!("no frames in {video} (is the range inside the video?)"));
     }
-    Ok(quadros)
+    Ok(frames)
 }
 
-/// `glint export <efeito.glint> --luau <saida.luau>`: check, confere o id de cada textura e grava o ModuleScript.
-fn exportar_luau(arquivo: &str, saida: &str) -> i32 {
-    gravar_export(arquivo, saida, "luau", |e, ids, arq| export::generate(e, ids, arq).map(String::into_bytes))
+/// `glint export <effect.glint> --luau <out.luau>`: check, checks the id of each texture and writes the ModuleScript.
+fn export_luau(file: &str, out: &str) -> i32 {
+    save_export(file, out, "luau", |e, ids, path| export::generate(e, ids, path).map(String::into_bytes))
 }
 
-/// `glint export <efeito.glint> --rbxmx <saida.rbxmx>`: mesmas checagens do --luau, grava o modelo XML.
-fn exportar_rbxmx(arquivo: &str, saida: &str) -> i32 {
-    gravar_export(arquivo, saida, "rbxmx", export::generate_rbxmx)
+/// `glint export <effect.glint> --rbxmx <out.rbxmx>`: same checks as --luau, writes the XML model.
+fn export_rbxmx(file: &str, out: &str) -> i32 {
+    save_export(file, out, "rbxmx", export::generate_rbxmx)
 }
 
-/// `glint import <modelo.rbxmx> [-o <saida.glint>]`: lê o .rbxmx do export e escreve o .glint.
-/// Avisos vão para stderr, então sem `-o` o stdout é só o .glint.
-/// 0 = escrito (com ou sem aviso), 1 = o .rbxmx não lê, tem nome que não é identificador ou o
-/// .glint sairia com Erro do check (nada é gravado), 2 = arquivo ilegível ou não gravável.
-fn importar_rbxmx(arquivo: &str, saida: Option<&str>) -> i32 {
-    let f = match std::fs::File::open(arquivo) {
+/// `glint import <model.rbxmx> [-o <out.glint>]`: reads the .rbxmx from the export and writes the .glint.
+/// Warnings go to stderr, so without `-o` stdout is just the .glint.
+/// 0 = written (with or without warning), 1 = the .rbxmx does not read, has a name that is not an identifier, or the
+/// .glint would come out with an Error from check (nothing is written), 2 = unreadable or unwritable file.
+fn import_rbxmx(file: &str, out: Option<&str>) -> i32 {
+    let f = match std::fs::File::open(file) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("glint: não consegui ler {arquivo}: {e}");
+            eprintln!("glint: could not read {file}: {e}");
             return 2;
         }
     };
     let dom = match rbx_xml::from_reader_default(f) {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("glint: {arquivo} não é um .rbxmx legível: {e}");
+            eprintln!("glint: {file} is not a readable .rbxmx: {e}");
             return 1;
         }
     };
-    let nome = Path::new(arquivo).file_stem().and_then(|s| s.to_str()).unwrap_or("efeito");
-    let (texto, avisos) = match import::glint(&dom, nome) {
+    let name = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or("effect");
+    let (text, warnings) = match import::glint(&dom, name) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("glint: {arquivo} recusado: {e}");
+            eprintln!("glint: {file} refused: {e}");
             return 1;
         }
     };
-    for aviso in &avisos {
-        eprintln!("aviso: {aviso}");
+    for warning in &warnings {
+        eprintln!("warning: {warning}");
     }
-    match saida {
+    match out {
         None => {
-            print!("{texto}");
+            print!("{text}");
             0
         }
         Some(s) => {
-            if let Err(e) = std::fs::write(s, texto) {
-                eprintln!("glint: não consegui gravar {s}: {e}");
+            if let Err(e) = std::fs::write(s, text) {
+                eprintln!("glint: could not write {s}: {e}");
                 return 2;
             }
-            println!("importado: {s}");
+            println!("imported: {s}");
             0
         }
     }
 }
 
-/// Check, id de textura, gerar e gravar. `rotulo` vai na saída de sucesso.
-/// 0 = gravado, 1 = erro no .glint ou textura sem id, 2 = arquivo ilegível ou não gravável.
-fn gravar_export(
-    arquivo: &str,
-    saida: &str,
-    rotulo: &str,
-    gerar: fn(&format::Effect, &HashMap<String, String>, &str) -> Result<Vec<u8>, Vec<(usize, String)>>,
+/// Check, texture id, generate and write. `label` goes in the success output.
+/// 0 = written, 1 = error in the .glint or texture without id, 2 = unreadable or unwritable file.
+fn save_export(
+    file: &str,
+    out: &str,
+    label: &str,
+    generate: fn(&format::Effect, &HashMap<String, String>, &str) -> Result<Vec<u8>, Vec<(usize, String)>>,
 ) -> i32 {
-    let fonte = match std::fs::read_to_string(arquivo) {
+    let source = match std::fs::read_to_string(file) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("glint: não consegui ler {arquivo}: {e}");
+            eprintln!("glint: could not read {file}: {e}");
             return 2;
         }
     };
-    let msgs = check::check(&fonte);
+    let msgs = check::check(&source);
     if !msgs.is_empty() {
-        print!("{}", check::format(arquivo, &msgs));
+        print!("{}", check::format(file, &msgs));
     }
     if msgs.iter().any(|m| m.level == check::Level::Error) {
         return 1;
     }
-    // Sem Erro do check, o formato lê: check já devolve os erros de sintaxe como Erro.
-    let Ok(efeito) = format::parse(&fonte) else {
+    // Without a check Error, the format reads: check already returns syntax errors as Error.
+    let Ok(effect) = format::parse(&source) else {
         return 1;
     };
-    let pasta = Path::new(arquivo).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let ids = assets::read(pasta);
-    let bytes = match gerar(&efeito, &ids, arquivo) {
+    let folder = Path::new(file).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let ids = assets::read(folder);
+    let bytes = match generate(&effect, &ids, file) {
         Ok(t) => t,
-        Err(erros) => {
-            for (linha, msg) in erros {
-                println!("ERRO  {arquivo}:{linha}  {msg}");
+        Err(errs) => {
+            for (line, msg) in errs {
+                println!("ERROR  {file}:{line}  {msg}");
             }
             return 1;
         }
     };
-    if let Err(e) = std::fs::write(saida, bytes) {
-        eprintln!("glint: não consegui gravar {saida}: {e}");
+    if let Err(e) = std::fs::write(out, bytes) {
+        eprintln!("glint: could not write {out}: {e}");
         return 2;
     }
-    println!("{rotulo}: {saida}");
+    println!("{label}: {out}");
     0
 }
 
-/// `<c>x<l>` com c e l maiores que 0.
-fn grade_de(s: &str) -> Option<(u32, u32)> {
-    let (c, l) = s.split_once('x')?;
-    let (c, l) = (c.parse::<u32>().ok()?, l.parse::<u32>().ok()?);
-    (c > 0 && l > 0).then_some((c, l))
+/// `<c>x<r>` with c and r greater than 0.
+fn grid_of(s: &str) -> Option<(u32, u32)> {
+    let (cols, rows) = s.split_once('x')?;
+    let (cols, rows) = (cols.parse::<u32>().ok()?, rows.parse::<u32>().ok()?);
+    (cols > 0 && rows > 0).then_some((cols, rows))
 }
 
-/// Imprime os achados de uma folha. Devolve true se algum é Erro.
-fn print_findings(png: &str, achados: &[validate::Finding]) -> bool {
-    let mut erro = false;
-    for a in achados {
-        let grav = match a.severity {
+/// Prints the findings of a sheet. Returns true if any is an Error.
+fn print_findings(png: &str, findings: &[validate::Finding]) -> bool {
+    let mut error = false;
+    for a in findings {
+        let tag = match a.severity {
             validate::Severity::Error => {
-                erro = true;
-                "ERRO"
+                error = true;
+                "ERROR"
             }
-            validate::Severity::Warning => "AVISO",
+            validate::Severity::Warning => "WARNING",
         };
-        // validar.rs já escreve "quadro N ..." (N = índice + 1) nos achados de margem; nesses,
-        // não repete o prefixo. Os demais (ex.: "primeiro quadro vazio") ganham "quadro N: ".
-        let texto = match a.frame {
+        // validate.rs already writes "frame N ..." (N = index + 1) in the margin findings; for those,
+        // it does not repeat the prefix. The others (e.g. "first frame empty") get "frame N: ".
+        let text = match a.frame {
             Some(q) if !a.text.starts_with("frame ") => format!("frame {}: {}", q + 1, a.text),
             _ => a.text.clone(),
         };
-        println!("{grav:<5} {png}  {texto}");
-        println!("      fonte: {}", a.source);
+        println!("{tag:<5} {png}  {text}");
+        println!("      source: {}", a.source);
     }
-    erro
+    error
 }
 
-fn cabecalho() -> String {
-    format!("fonte: {}; limites: docs create.roblox.com (2026-12-07)\n", schema::version())
+fn header() -> String {
+    format!("source: {}; limits: docs create.roblox.com (2026-12-07)\n", schema::version())
 }
 
 fn spec_particle() -> String {
-    let mut s = cabecalho();
-    for classe in ["Attachment", "ParticleEmitter"] {
-        s.push_str(&format!("\n{classe}\n"));
-        for (nome, prop) in schema::props(classe) {
-            s.push_str(&format!("{nome}: {}", sintaxe(&prop.ty)));
-            if let Some(l) = schema::limit(classe, &nome) {
+    let mut s = header();
+    for class in ["Attachment", "ParticleEmitter"] {
+        s.push_str(&format!("\n{class}\n"));
+        for (name, prop) in schema::props(class) {
+            s.push_str(&format!("{name}: {}", syntax(&prop.ty)));
+            if let Some(l) = schema::limit(class, &name) {
                 s.push_str(&format!(" [{}..{}]", fmt_opt(l.min), fmt_opt(l.max)));
             }
             s.push('\n');
@@ -972,12 +971,12 @@ fn fmt_opt(v: Option<f64>) -> String {
     v.map(|x| x.to_string()).unwrap_or_default()
 }
 
-fn sintaxe(tipo: &Type) -> String {
-    match tipo {
-        Type::Number => "número".into(),
-        Type::Integer => "inteiro".into(),
+fn syntax(ty: &Type) -> String {
+    match ty {
+        Type::Number => "number".into(),
+        Type::Integer => "integer".into(),
         Type::Bool => "true|false".into(),
-        Type::Text => "\"texto\"".into(),
+        Type::Text => "\"text\"".into(),
         Type::Content => "rbxassetid://id".into(),
         Type::Color3 => "#RRGGBB".into(),
         Type::Vector3 => "(x, y, z)".into(),
@@ -986,6 +985,6 @@ fn sintaxe(tipo: &Type) -> String {
         Type::NumberSequence => "[t:v~e, ...]".into(),
         Type::ColorSequence => "[t:#RRGGBB, ...]".into(),
         Type::Enum(n) => schema::enum_items(n).join("|"),
-        Type::Other(n) => format!("({n}, não aceito)"),
+        Type::Other(n) => format!("({n}, not accepted)"),
     }
 }

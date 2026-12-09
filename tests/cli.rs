@@ -49,7 +49,7 @@ fn spec_topic_particle() {
     let o = glint(&["spec", "--topic", "particle"]);
     assert_eq!(codigo(&o), 0);
     let s = stdout(&o);
-    for trecho in ["FlipbookSizeX", "Grid4x4", "Position", "fonte: Roblox 0.741.19"] {
+    for trecho in ["FlipbookSizeX", "Grid4x4", "Position", "source: Roblox 0.741.19"] {
         assert!(s.contains(trecho), "falta `{trecho}` na saída:\n{s}");
     }
     let rate = s
@@ -65,7 +65,7 @@ fn spec_geral() {
     let o = glint(&["spec"]);
     assert_eq!(codigo(&o), 0);
     let s = stdout(&o);
-    assert!(s.starts_with("fonte: "), "primeira linha: {s}");
+    assert!(s.starts_with("source: "), "primeira linha: {s}");
     assert!(s.contains("effect"));
     assert!(s.contains('~'));
 }
@@ -177,18 +177,18 @@ fn tex_gera_folha_por_out_e_valida() {
     )
     .unwrap();
     let saida = dir.join("saida");
-    let o = glint(&["tex", texto(&fonte), "--saida", texto(&saida)]);
+    let o = glint(&["tex", texto(&fonte), "--out", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     let s = stdout(&o);
-    assert!(s.contains("mudança de forma"), "{s}");
+    assert!(s.contains("shape change"), "{s}");
 
     let png = saida.join("t_body.png");
     assert!(png.exists(), "falta {}", png.display());
 
     // A folha que saiu do `glint tex` também passa no `glint tex validar`.
-    let o = glint(&["tex", "validar", texto(&png), "--grid", "2x2"]);
+    let o = glint(&["tex", "validate", texto(&png), "--grid", "2x2"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    assert!(stdout(&o).contains("mudança de forma"));
+    assert!(stdout(&o).contains("shape change"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -198,9 +198,9 @@ fn tex_circulo_magico_sai_0_e_passa_no_validador() {
     let dir = pasta_temp("tex-magic-circle");
     let saida = dir.join("saida");
     let fonte = Path::new(env!("CARGO_MANIFEST_DIR")).join("creation/textures/magic_circle.glint");
-    let o = glint(&["tex", texto(&fonte), "--saida", texto(&saida)]);
+    let o = glint(&["tex", texto(&fonte), "--out", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    assert!(stdout(&o).contains("mudança de forma"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("shape change"), "{}", stdout(&o));
     // Uma única saída, com o círculo inteiro (anéis, estrela e raios combinados com max).
     assert!(saida.join("magic_circle_body.png").exists());
     assert!(!saida.join("magic_circle_externo.png").exists());
@@ -221,7 +221,7 @@ fn tex_out_color_sai_0_sem_erro_de_tingida() {
     )
     .unwrap();
     let saida = dir.join("saida");
-    let o = glint(&["tex", texto(&fonte), "--saida", texto(&saida)]);
+    let o = glint(&["tex", texto(&fonte), "--out", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     assert!(!stdout(&o).contains("tingida"), "{}", stdout(&o));
     assert!(saida.join("t_body.png").exists());
@@ -234,7 +234,7 @@ fn tex_com_erro_de_sintaxe_sai_1() {
     let dir = pasta_temp("tex-erro");
     let fonte = dir.join("ruim.glint");
     std::fs::write(&fonte, "tex t 128 grid 2x2\nshape a = arc(r = 0.3\nout body = a\n").unwrap();
-    let o = glint(&["tex", texto(&fonte), "--saida", texto(&dir.join("saida"))]);
+    let o = glint(&["tex", texto(&fonte), "--out", texto(&dir.join("saida"))]);
     assert_eq!(codigo(&o), 1);
     assert!(stdout(&o).contains("ERRO"), "{}", stdout(&o));
     assert!(!dir.join("saida").exists());
@@ -260,7 +260,7 @@ fn tex_validar_png_30x30_sai_1() {
     enc.write_header().unwrap().write_image_data(&vec![255u8; 30 * 30 * 4]).unwrap();
 
     // 30 não divide em 4x4 quadros inteiros: erro de grade.
-    let o = glint(&["tex", "validar", texto(&png), "--grid", "4x4"]);
+    let o = glint(&["tex", "validate", texto(&png), "--grid", "4x4"]);
     assert_eq!(codigo(&o), 1, "{}", stdout(&o));
     assert!(stdout(&o).contains("ERRO"), "{}", stdout(&o));
 
@@ -281,7 +281,7 @@ fn tex_validar_achado_de_quadro_nao_repete_o_numero() {
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().unwrap().write_image_data(&rgba).unwrap();
 
-    let o = glint(&["tex", "validar", texto(&png), "--grid", "2x2"]);
+    let o = glint(&["tex", "validate", texto(&png), "--grid", "2x2"]);
     assert_eq!(codigo(&o), 1, "{}", stdout(&o));
     let s = stdout(&o);
     assert!(s.contains("frame 1 touches the edge"), "{s}");
@@ -303,7 +303,7 @@ fn assets_ligar_recusa_textura_nao_declarada() {
 
     let o = glint(&["assets", "link", texto(&fonte), "cut.glow", "123"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    assert_eq!(stdout(&o).trim(), "ligado: cut.glow = rbxassetid://123");
+    assert_eq!(stdout(&o).trim(), "linked: cut.glow = rbxassetid://123");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -343,7 +343,7 @@ fn assets_ligar_recusa_chave_com_lixo_na_camada() {
 fn run_slash_m0_gera_previa_e_numeros() {
     let dir = pasta_temp("run-slash");
     let saida = dir.join("saida");
-    let o = glint(&["run", "examples/slash_m0.glint", "--saida", texto(&saida)]);
+    let o = glint(&["run", "examples/slash_m0.glint", "--out", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     for arq in ["sheet.png", "dense.png", "preview.gif"] {
         assert!(saida.join(arq).exists(), "falta {arq}");
@@ -362,10 +362,10 @@ fn run_textura_inexistente_sai_1() {
         "effect x\ntexture x = nao_existe.glint\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = x }\n",
     )
     .unwrap();
-    let o = glint(&["run", texto(&fonte), "--saida", texto(&dir.join("saida"))]);
+    let o = glint(&["run", texto(&fonte), "--out", texto(&dir.join("saida"))]);
     assert_eq!(codigo(&o), 1, "{}", stdout(&o));
-    assert!(stdout(&o).contains("textura `x`: arquivo"), "{}", stdout(&o));
-    assert!(stdout(&o).contains("não existe"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("texture `x`: file"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("does not exist"), "{}", stdout(&o));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -388,14 +388,14 @@ fn run_referencia_com_camada_e_camada_inexistente() {
     };
 
     std::fs::write(dir.join("ok.glint"), efeito("glow")).unwrap();
-    let o = glint(&["run", texto(&dir.join("ok.glint")), "--saida", texto(&dir.join("saida"))]);
+    let o = glint(&["run", texto(&dir.join("ok.glint")), "--out", texto(&dir.join("saida"))]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     assert!(dir.join("saida").join("tex").join("t_glow.png").exists());
 
     std::fs::write(dir.join("ruim.glint"), efeito("nada")).unwrap();
-    let o = glint(&["run", texto(&dir.join("ruim.glint")), "--saida", texto(&dir.join("saida2"))]);
+    let o = glint(&["run", texto(&dir.join("ruim.glint")), "--out", texto(&dir.join("saida2"))]);
     assert_eq!(codigo(&o), 1, "{}", stdout(&o));
-    assert!(stdout(&o).contains("camada `nada` não existe"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("layer `nada` does not exist"), "{}", stdout(&o));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -403,7 +403,7 @@ fn run_referencia_com_camada_e_camada_inexistente() {
 #[test]
 fn run_dur_invalida_sai_2() {
     for d in ["inf", "NaN", "-1", "0"] {
-        let o = glint(&["run", "examples/slash_m0.glint", "--saida",
+        let o = glint(&["run", "examples/slash_m0.glint", "--out",
             std::env::temp_dir().join("glint_dur_inv").to_str().unwrap(), "--dur", d]);
         assert_eq!(codigo(&o), 2, "--dur {d}: {}", stdout(&o));
     }
@@ -416,9 +416,9 @@ fn run_trilha_move_o_braco_e_gera_cobertura() {
     let o = glint(&[
         "run",
         "examples/trail_arm.glint",
-        "--saida",
+        "--out",
         texto(&saida),
-        "--trilha",
+        "--track",
         "examples/arm_track.csv",
     ]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
@@ -434,14 +434,14 @@ fn run_trilha_move_o_braco_e_gera_cobertura() {
 fn run_fundo_escuro_e_camera_sai_0() {
     let dir = pasta_temp("run-camera");
     let saida = dir.join("saida");
-    let o = glint(&["run", "examples/slash.glint", "--fundo", "escuro", "--camera", "0,3,8:0,1.5,-3:60", "--saida", texto(&saida)]);
+    let o = glint(&["run", "examples/slash.glint", "--background", "dark", "--camera", "0,3,8:0,1.5,-3:60", "--out", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn run_camera_mal_formada_ou_fundo_invalido_sai_2() {
-    for args in [["--camera", "1,2"], ["--camera", "1,2,3:0,0,0:abc"], ["--camera", "1,2,3:0,0,0:60:9"], ["--camera", "1,1,1:1,1,1"], ["--fundo", "blue"]] {
+    for args in [["--camera", "1,2"], ["--camera", "1,2,3:0,0,0:abc"], ["--camera", "1,2,3:0,0,0:60:9"], ["--camera", "1,1,1:1,1,1"], ["--background", "blue"]] {
         let o = glint(&["run", "examples/slash.glint", args[0], args[1]]);
         assert_eq!(codigo(&o), 2, "{args:?}: {}", stdout(&o));
     }
@@ -483,14 +483,14 @@ fn texto_barra(p: &Path) -> String {
 #[test]
 fn run_grava_impressao_e_avisa_copia_antes_do_resumo() {
     let dir = pasta_temp("unicidade-copia");
-    let o = glint_em(&dir, &["run", texto(&do_repo("examples/slash.glint")), "--saida", "s1"]);
+    let o = glint_em(&dir, &["run", texto(&do_repo("examples/slash.glint")), "--out", "s1"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     let acervo = std::fs::read_to_string(dir.join(".glint").join("fingerprints.json")).expect("grava fingerprints.json");
     assert!(acervo.contains("\"slash_blue\": {\"silhouette\": \""), "{acervo}");
 
     // Mesmo efeito, outro nome: a impressão é idêntica, então 100%.
     let copia = copia_do_slash(&dir, "slash_copia");
-    let o = glint_em(&dir, &["run", texto(&copia), "--saida", "s2"]);
+    let o = glint_em(&dir, &["run", texto(&copia), "--out", "s2"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     let s = stdout(&o);
     let aviso = "WARNING uniqueness: looks 100% like \"slash_blue\" from the same project";
@@ -503,9 +503,9 @@ fn run_grava_impressao_e_avisa_copia_antes_do_resumo() {
 #[test]
 fn slash_anime_contra_realistic_nao_avisa_unicidade() {
     let dir = pasta_temp("unicidade-estilos");
-    let o = glint_em(&dir, &["run", texto(&do_repo("examples/slash.glint")), "--saida", "anime"]);
+    let o = glint_em(&dir, &["run", texto(&do_repo("examples/slash.glint")), "--out", "anime"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    let o = glint_em(&dir, &["run", texto(&do_repo("creation/recipes/slash_realistic.glint")), "--saida", "realistic"]);
+    let o = glint_em(&dir, &["run", texto(&do_repo("creation/recipes/slash_realistic.glint")), "--out", "realistic"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     assert!(!stdout(&o).contains("WARNING uniqueness"), "{}", stdout(&o));
 
@@ -521,7 +521,7 @@ fn custo_avisa_luzes_demais_sem_bloquear() {
     }
     let arquivo = dir.join("luzes.glint");
     std::fs::write(&arquivo, fonte).unwrap();
-    let o = glint_em(&dir, &["run", texto(&arquivo), "--saida", "saida"]);
+    let o = glint_em(&dir, &["run", texto(&arquivo), "--out", "saida"]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     assert!(stdout(&o).contains("WARNING cost: 5 PointLight"), "{}", stdout(&o));
 
@@ -596,7 +596,7 @@ fn quadro_cinza(lado: u32, g: u8) -> Vec<u8> {
 }
 
 /// Quadro 32x32 com forma própria (quadrado, disco, cruz, triângulo), cinza `g`. Formas
-/// diferentes para a folha passar na checagem de mudança de forma. As formas são simétricas
+/// diferentes para a folha passar na checagem de shape change. As formas são simétricas
 /// em torno do centro (15,5), com margem de 4 px nas quatro bordas.
 fn quadro_forma(k: usize, g: u8) -> Vec<u8> {
     let dentro = |x: i32, y: i32| {
@@ -628,7 +628,7 @@ fn tex_importar_grade_2x2_em_ordem_de_linha() {
         nomes.push(texto(&p).to_string());
     }
     let saida = dir.join("folha.png");
-    let mut args = vec!["tex", "importar", texto(&saida), "--grid", "2x2"];
+    let mut args = vec!["tex", "import", texto(&saida), "--grid", "2x2"];
     args.extend(nomes.iter().map(String::as_str));
     let o = glint(&args);
     assert_eq!(codigo(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
@@ -658,7 +658,7 @@ fn tex_importar_preto_branco_recupera_alfa_e_cor() {
     gravar_rgba(&branco, 1, 1, &[255, 128, 128, 255]);
     let saida = dir.join("folha.png");
     let o = glint(&[
-        "tex", "importar", texto(&saida), "--grid", "1x1", "--preto", texto(&preto), "--branco", texto(&branco),
+        "tex", "import", texto(&saida), "--grid", "1x1", "--black", texto(&preto), "--white", texto(&branco),
     ]);
     // Um pixel vermelho visível dispara a regra de moderação do validador (Erro): a folha sai
     // com código 1 mesmo com alfa e cor certos. Por isso a asserção é 1, e não 0.
@@ -686,7 +686,7 @@ fn tex_importar_folha_com_erro_sai_1() {
         nomes.push(texto(&p).to_string());
     }
     let saida = dir.join("folha.png");
-    let mut args = vec!["tex", "importar", texto(&saida), "--grid", "2x2"];
+    let mut args = vec!["tex", "import", texto(&saida), "--grid", "2x2"];
     args.extend(nomes.iter().map(String::as_str));
     let o = glint(&args);
     assert_eq!(codigo(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
@@ -705,7 +705,7 @@ fn tex_importar_quadros_a_mais_sai_2() {
         nomes.push(texto(&p).to_string());
     }
     let saida = dir.join("folha.png");
-    let mut args = vec!["tex", "importar", texto(&saida), "--grid", "2x2"];
+    let mut args = vec!["tex", "import", texto(&saida), "--grid", "2x2"];
     args.extend(nomes.iter().map(String::as_str));
     let o = glint(&args);
     assert_eq!(codigo(&o), 2, "{}", stdout(&o));
@@ -1427,7 +1427,7 @@ timeline {
     let c = glint_em(&dir, &["check", texto(&caminho)]);
     assert_eq!(codigo(&c), 0, "{}", stdout(&c));
     let saida = dir.join("saida");
-    let r = glint_em(&dir, &["run", texto(&caminho), "--saida", texto(&saida)]);
+    let r = glint_em(&dir, &["run", texto(&caminho), "--out", texto(&saida)]);
     assert_eq!(codigo(&r), 0, "{}", stdout(&r));
     let _ = std::fs::remove_dir_all(&dir);
 }
