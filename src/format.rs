@@ -58,6 +58,9 @@ pub enum Action {
         style: Option<String>,
         direction: Option<String>,
     },
+    /// Camera shake: amplitude in studs, rising over `fade_in` seconds and falling over `fade_out`.
+    /// It has no object, so `check` validates the numbers.
+    Shake { amp: f64, fade_in: f64, fade_out: f64 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -614,7 +617,10 @@ fn parse_timeline_line(
                 }
             },
         };
-        let obj = object_of(&action).to_string();
+        let Some(obj) = object_of(&action).map(str::to_string) else {
+            events.push(Event { line: line_no, t: time, action });
+            continue;
+        };
         match replicated.iter().find(|(p, _)| *p == obj) {
             Some((_, n)) => {
                 for k in 0..*n {
@@ -632,9 +638,10 @@ fn parse_timeline_line(
     }
 }
 
-fn object_of(action: &Action) -> &str {
+fn object_of(action: &Action) -> Option<&str> {
     match action {
-        Action::Emit { obj, .. } | Action::Set { obj, .. } | Action::Tween { obj, .. } => obj,
+        Action::Emit { obj, .. } | Action::Set { obj, .. } | Action::Tween { obj, .. } => Some(obj),
+        Action::Shake { .. } => None,
     }
 }
 
@@ -642,6 +649,7 @@ fn with_obj(action: &Action, new_name: String) -> Action {
     let mut a = action.clone();
     match &mut a {
         Action::Emit { obj, .. } | Action::Set { obj, .. } | Action::Tween { obj, .. } => *obj = new_name,
+        Action::Shake { .. } => {}
     }
     a
 }
@@ -674,6 +682,7 @@ fn parse_action(s: &str) -> Result<Action, String> {
             }
         }
         "tween" => parse_tween(rest),
+        "shake" => parse_shake(rest),
         "" => Err("empty action".into()),
         other => Err(format!("action `{other}` unknown")),
     }
@@ -705,6 +714,17 @@ fn parse_tween(rest: &str) -> Result<Action, String> {
         }
         _ => Err(USAGE.into()),
     }
+}
+
+/// `shake <amp> <fade_in> <fade_out>`. The sign and finiteness are checked by `check`.
+fn parse_shake(rest: &str) -> Result<Action, String> {
+    const USAGE: &str = "expected `shake <amplitude> <fade_in> <fade_out>`";
+    let parts: Vec<&str> = rest.split_whitespace().collect();
+    let [amp, fade_in, fade_out] = parts.as_slice() else {
+        return Err(USAGE.into());
+    };
+    let num = |s: &str| s.parse::<f64>().map_err(|_| format!("shake: `{s}` is not a number"));
+    Ok(Action::Shake { amp: num(amp)?, fade_in: num(fade_in)?, fade_out: num(fade_out)? })
 }
 
 /// Splits `s` at the separators outside `()` and `[]`. Empty parts are kept.
@@ -1214,6 +1234,27 @@ mod tests {
             e.timeline[0].action,
             Action::Set { obj: "flash".into(), prop: "Brightness".into(), value: "2".into() }
         );
+    }
+
+    #[test]
+    fn shake_parses_amplitude_and_fades() {
+        let e = parse("effect x
+timeline {
+  0.05  shake 0.2 0.2 0.5
+}").unwrap();
+        assert_eq!(e.timeline[0].t, 0.05);
+        assert_eq!(e.timeline[0].action, Action::Shake { amp: 0.2, fade_in: 0.2, fade_out: 0.5 });
+    }
+
+    #[test]
+    fn shake_needs_three_numbers() {
+        let errors = parse("effect x
+timeline {
+  0 shake 0.2 0.2
+  0 shake 0.2 soon 0.5
+}").unwrap_err();
+        assert!(errors.iter().any(|e| e.line == 3 && e.msg.contains("expected `shake")), "{errors:?}");
+        assert!(errors.iter().any(|e| e.line == 4 && e.msg.contains("`soon` is not a number")), "{errors:?}");
     }
 
     #[test]

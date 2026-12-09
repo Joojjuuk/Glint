@@ -35,8 +35,9 @@ const SEPARATE_PROPS: [&str; 2] = ["Name", "Position"];
 
 /// Start of `M.play`: marks, object and thread tables, and the `handle` with `stop`.
 /// `base` holds, per anchored Part, the anchor's CFrame at its Position: its Orientation turns from there.
+/// `links` keeps the RenderStepped connections of the shakes: `stop` disconnects them.
 /// `created` keeps everything the effect instantiates (Parts and screen effects also outlive the character).
-const START: &str = "  local marks = ctx.marks or {0}\n  local O = {}\n  local base = {}\n  local created = {}\n  local threads = {}\n  local handle = {\n    stop = function(self)\n      for _, f in ipairs(threads) do pcall(task.cancel, f) end\n      for _, a in ipairs(created) do a:Destroy() end\n    end,\n  }\n";
+const START: &str = "  local marks = ctx.marks or {0}\n  local O = {}\n  local base = {}\n  local created = {}\n  local threads = {}\n  local links = {}\n  local handle = {\n    stop = function(self)\n      for _, f in ipairs(threads) do pcall(task.cancel, f) end\n      for _, c in ipairs(links) do c:Disconnect() end\n      for _, a in ipairs(created) do a:Destroy() end\n    end,\n  }\n";
 
 /// Top of the module when an effect has a MeshPart: the services and `cloneMesh`, which clones the template
 /// that `preload` put in GlintMeshes. Without the template it warns and the object is skipped.
@@ -469,8 +470,8 @@ impl Generator<'_> {
         }
     }
 
-    /// One `task.delay` per event and per mark. Returns the text and the end of the latest tween
-    /// (t + dur), tweens only: that is what enters the formula of `cleanup`.
+    /// One `task.delay` per event and per mark. Returns the text and the end of the latest tween or shake
+    /// (t + dur, or t + fade_in + fade_out): that is what enters the formula of `cleanup`.
     fn timeline(&mut self) -> (String, Option<f64>) {
         let effect = self.effect;
         if effect.timeline.is_empty() {
@@ -523,14 +524,31 @@ impl Generator<'_> {
                     };
                     (c, Some(ev.t + *dur))
                 }
+                // Client only: the server has no camera. Each frame adds a random offset of length `amp(t)`
+                // in the camera plane. The connection disconnects when the fades end (`stop` does it sooner).
+                Action::Shake { amp, fade_in, fade_out } => {
+                    let (a, fin, fout) = (num(*amp), num(*fade_in), num(*fade_out));
+                    let c = format!(
+                        "if game:GetService(\"RunService\"):IsClient() then local RunService = game:GetService(\"RunService\"); local cam = workspace.CurrentCamera; local t = 0; local c; c = RunService.RenderStepped:Connect(function(dt) t += dt; if t >= {end} then c:Disconnect() return end; local amp = t < {fin} and {a} * t / {fin} or {a} * ({fin} + {fout} - t) / {fout}; local ang = math.random() * 2 * math.pi; cam.CFrame = cam.CFrame * CFrame.new(math.cos(ang) * amp, math.sin(ang) * amp, 0) end); table.insert(links, c) end",
+                        end = num(*fade_in + *fade_out),
+                    );
+                    (c, Some(ev.t + *fade_in + *fade_out))
+                }
             };
             // A MeshPart can be missing at run time (its clone warned and was skipped): its actions do nothing then.
             // Other objects always exist (a missing one is an error), so their Luau stays unguarded.
-            let obj = match &ev.action {
-                Action::Emit { obj, .. } | Action::Set { obj, .. } | Action::Tween { obj, .. } => obj,
+            let mesh = match &ev.action {
+                Action::Emit { obj, .. } | Action::Set { obj, .. } | Action::Tween { obj, .. }
+                    if effect.objects.iter().any(|o| o.name == *obj && o.class_name == "MeshPart") =>
+                {
+                    Some(obj)
+                }
+                _ => None,
             };
-            let is_mesh = effect.objects.iter().any(|o| o.name == *obj && o.class_name == "MeshPart");
-            let body = if is_mesh { format!("if O[{}] then {body} end", luau_str(obj)) } else { body };
+            let body = match mesh {
+                Some(obj) => format!("if O[{}] then {body} end", luau_str(obj)),
+                None => body,
+            };
             s += &format!("    table.insert(threads, task.delay(m + {}, function() {body} end))\n", num(ev.t));
             if let Some(f) = end_ev {
                 end = Some(end.map_or(f, |g| g.max(f)));

@@ -501,6 +501,16 @@ fn check_timeline(e: &Effect, msgs: &mut Vec<Msg>) {
                 }
             }
             Action::Tween { .. } => check_tween(e, ev.line, &ev.action, msgs),
+            Action::Shake { amp, fade_in, fade_out } => {
+                if !amp.is_finite() || *amp <= 0. {
+                    msgs.push(error(ev.line, format!("shake needs a finite amplitude > 0 (got {amp})"), None));
+                }
+                for (name, v) in [("fade_in", fade_in), ("fade_out", fade_out)] {
+                    if !v.is_finite() || *v < 0. {
+                        msgs.push(error(ev.line, format!("shake {name} needs a finite value >= 0 (got {v})"), None));
+                    }
+                }
+            }
         }
     }
 }
@@ -1014,6 +1024,34 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
         assert!(has(&m, Level::Error, 22, "`Wobbly` is not an item of EasingStyle"));
         assert!(has(&m, Level::Error, 23, "negative time"));
         assert!(has(&m, Level::Error, 23, "emit needs n >= 1"));
+    }
+
+    #[test]
+    fn shake_checks_amplitude_and_fades() {
+        let base = with_body("PointLight f in a { Brightness = 0 }
+per hit {
+  timeline {
+");
+        assert!(check(&format!("{base}    0.05 shake 0.2 0.2 0.5
+  }}
+}}")).is_empty());
+        // Lines: 1 effect, 2 Attachment, 3 PointLight, 4 per hit, 5 timeline, 6 shake.
+        let m = check(&format!("{base}    0.05 shake -0.2 0.2 0.5
+  }}
+}}"));
+        assert!(has(&m, Level::Error, 6, "shake needs a finite amplitude > 0 (got -0.2)"));
+        let m = check(&format!("{base}    0.05 shake 0 0.2 0.5
+  }}
+}}"));
+        assert!(has(&m, Level::Error, 6, "amplitude > 0 (got 0)"));
+        let m = check(&format!("{base}    0.05 shake 0.2 -0.1 0.5
+  }}
+}}"));
+        assert!(has(&m, Level::Error, 6, "shake fade_in needs a finite value >= 0 (got -0.1)"));
+        let m = check(&format!("{base}    0.05 shake 0.2 0.2 inf
+  }}
+}}"));
+        assert!(has(&m, Level::Error, 6, "shake fade_out needs a finite value >= 0"));
     }
 
     #[test]

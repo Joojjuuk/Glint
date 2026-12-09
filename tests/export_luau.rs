@@ -219,3 +219,31 @@ fn mesh_without_template_warns_skips_the_object_and_the_effect_still_runs() {
     assert_eq!(fact(&output, "part.p.Transparency"), "0", "output:\n{output}");
     assert!(!output.contains("mesh.w."), "the skipped MeshPart must not exist:\n{output}");
 }
+
+#[test]
+fn shake_moves_the_camera_on_the_client_and_disconnects_at_the_end() {
+    let source = "effect quake\nAttachment a on root\nper hit {\n  timeline {\n    0.05 shake 0.2 0.2 0.5\n  }\n}\n";
+    let (code, output, lune_errors) = export_and_run(source, "", "shake-client");
+
+    assert_eq!(code, Some(0), "lune exited with an error:\n{lune_errors}\n{output}");
+    assert!(lune_errors.trim().is_empty(), "lune wrote to stderr:\n{lune_errors}");
+
+    assert_eq!(fact(&output, "error"), "none", "the exported Luau failed:\n{output}");
+    // One RenderStepped connection per mark (2), and the fades (0.7 s) moved the camera in some frames.
+    assert_eq!(fact(&output, "shake.connects"), "2", "output:\n{output}");
+    let frames: u32 = fact(&output, "shake.frames").parse().expect("frames is not a number");
+    assert!(frames > 0, "the camera never moved:\n{output}");
+    // The shake ended before the play did, so every connection is disconnected.
+    assert_eq!(fact(&output, "shake.connected"), "0", "output:\n{output}");
+}
+
+#[test]
+fn shake_does_nothing_on_the_server() {
+    let source = "effect quake\nAttachment a on root\nper hit {\n  timeline {\n    0.05 shake 0.2 0.2 0.5\n  }\n}\n";
+    let (code, output, lune_errors) = export_and_run_with(source, "", "shake-server", &["0", "server"]);
+
+    assert_eq!(code, Some(0), "lune exited with an error:\n{lune_errors}\n{output}");
+    assert_eq!(fact(&output, "error"), "none", "the exported Luau failed:\n{output}");
+    assert_eq!(fact(&output, "shake.connects"), "0", "output:\n{output}");
+    assert_eq!(fact(&output, "shake.frames"), "0", "output:\n{output}");
+}

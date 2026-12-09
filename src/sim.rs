@@ -493,6 +493,8 @@ impl Sim {
                     }
                 }
                 Action::Set { obj, prop, value: txt } => self.set(&obj, &prop, &txt),
+                // The preview does not shake the camera: the shake exists only in the exported Luau.
+                Action::Shake { .. } => {}
                 Action::Tween { obj, prop, from: start, to: end, dur, style, direction } => {
                     // 🟡 only numbers (Brightness, Range, Rate, Transparency...) and vectors (Position, Size); color tween is ignored here.
                     let values = if self.prop_is_vector(&obj, &prop) {
@@ -757,6 +759,20 @@ fn easing(style: &str, direction: &str, p: f64) -> f64 {
         "InOut" if p < 0.5 => enter(2.0 * p) / 2.0,
         "InOut" => 1.0 - enter(2.0 - 2.0 * p) / 2.0,
         _ => 1.0 - enter(1.0 - p), // Out, default
+    }
+}
+
+/// Camera shake amplitude `t` seconds after the shake starts: rises linearly from 0 to `amp` over
+/// `fade_in`, falls linearly back to 0 over `fade_out`, and is 0 before and after.
+pub fn shake_amp(t: f64, amp: f64, fade_in: f64, fade_out: f64) -> f64 {
+    if t < 0. {
+        0.
+    } else if t < fade_in {
+        amp * t / fade_in
+    } else if t < fade_in + fade_out {
+        amp * (fade_in + fade_out - t) / fade_out
+    } else {
+        0.
     }
 }
 
@@ -1240,6 +1256,27 @@ fn text(v: Value) -> String {
 mod tests {
     use super::*;
     use crate::format;
+
+    #[test]
+    fn shake_amp_curve_points() {
+        // amp 0.2, fade_in 0.2, fade_out 0.5: peak at 0.2 s, back to 0 at 0.7 s.
+        let at = |t| shake_amp(t, 0.2, 0.2, 0.5);
+        assert_eq!(at(0.0), 0.0);
+        assert!((at(0.1) - 0.1).abs() < 1e-12, "middle of the rise");
+        assert!((at(0.2) - 0.2).abs() < 1e-12, "peak");
+        assert!((at(0.45) - 0.1).abs() < 1e-12, "middle of the fall");
+        assert!(at(0.7).abs() < 1e-12, "end");
+        assert_eq!(at(0.8), 0.0, "after");
+        assert_eq!(at(-0.1), 0.0, "before the shake");
+    }
+
+    #[test]
+    fn shake_amp_without_fades_is_a_step_and_never_divides_by_zero() {
+        assert_eq!(shake_amp(0.0, 0.3, 0.0, 0.5), 0.3, "no fade in: full amplitude at once");
+        assert_eq!(shake_amp(0.0, 0.3, 0.0, 0.0), 0.0, "no time at all");
+        assert_eq!(shake_amp(0.49, 0.3, 0.5, 0.0), 0.3 * 0.49 / 0.5, "no fade out: still rising");
+        assert_eq!(shake_amp(0.5, 0.3, 0.5, 0.0), 0.0, "no fade out: it cuts off at the peak");
+    }
 
     const SLASH: &str = include_str!("../examples/slash.glint");
 

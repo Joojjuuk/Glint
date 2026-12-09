@@ -165,6 +165,21 @@ function InsertService:LoadAsset(id)
 	return model
 end
 
+-- RunService: the client by default; `lune run mock.luau <file> <yaw> server` runs as the server.
+-- RenderStepped keeps each connection; the frame loop below fires the ones still connected.
+local isClient = process.args[3] ~= "server"
+local renderConns = {}
+local RenderStepped = { connects = 0 }
+function RenderStepped:Connect(f)
+	self.connects += 1
+	local conn = { handler = f, connected = true }
+	function conn:Disconnect() self.connected = false end
+	table.insert(renderConns, conn)
+	return conn
+end
+local RunService = { RenderStepped = RenderStepped }
+function RunService:IsClient() return isClient end
+
 local tweens = 0
 local TweenService = {}
 function TweenService:Create(obj, _info, props)
@@ -199,7 +214,7 @@ local Enum = setmetatable({}, {
 local env = setmetatable({
 	game = {
 		GetService = function(_, name)
-			local services = { TweenService = TweenService, InsertService = InsertService, ReplicatedStorage = replicated }
+			local services = { TweenService = TweenService, InsertService = InsertService, ReplicatedStorage = replicated, RunService = RunService }
 			return services[name]
 		end,
 	},
@@ -223,6 +238,7 @@ local env = setmetatable({
 local root = anchor("root")
 root.CFrame = CFrame.fromOrientation(0, math.rad(tonumber(process.args[2]) or 0), 0)
 
+local shakenFrames = 0
 local ok, err = pcall(function()
 	local source = fs.readFile(path)
 	local M = luau.load(source, { environment = env })()
@@ -236,7 +252,16 @@ local ok, err = pcall(function()
 		target = anchor("target"),
 		marks = { 0, 0.3 },
 	})
-	task.wait(2.5)
+	-- Frames of 2.5 / 150 s. A frame counts when a handler moved the camera (the shake).
+	local cam = workspace.CurrentCamera
+	for _ = 1, 150 do
+		task.wait(2.5 / 150)
+		local before = cam.CFrame
+		for _, conn in ipairs(renderConns) do
+			if conn.connected then conn.handler(2.5 / 150) end
+		end
+		if cam.CFrame ~= before then shakenFrames += 1 end
+	end
 end)
 
 local alive = 0
@@ -286,6 +311,13 @@ for _, inst in ipairs(instances) do
 end
 
 print(string.format("tweens=%d", tweens))
+local stillConnected = 0
+for _, conn in ipairs(renderConns) do
+	if conn.connected then stillConnected += 1 end
+end
+print(string.format("shake.connects=%d", RenderStepped.connects))
+print(string.format("shake.frames=%d", shakenFrames))
+print(string.format("shake.connected=%d", stillConnected))
 print(string.format("created=%d", #instances))
 print(string.format("destroyed=%d", destroyed))
 print(string.format("alive=%d", alive))
