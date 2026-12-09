@@ -322,14 +322,14 @@ fn upload_options<'a>(args: &[&'a str]) -> Option<(&'a str, Option<&'a str>, boo
 /// The error only says the name of what is missing; never the value.
 fn credentials() -> Result<(String, String), String> {
     let from_env = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
-    let (mut c, mut u) = (from_env("API_for_assets"), from_env("ROBLOX_CREATOR_ID"));
+    let (mut c, mut u) = (from_env("ROBLOX_API_KEY"), from_env("ROBLOX_CREATOR_ID"));
     // The .env is only read if a variable is missing: an unreadable .env does not get in the way of whoever already has both in the environment.
     if c.is_none() || u.is_none() {
         let file_text = read_text(Path::new(".env"))?.unwrap_or_default();
         let from_file = |n: &str| {
             file_text.lines().filter_map(pair).find(|(k, _)| k == n).map(|(_, v)| v).filter(|v| !v.is_empty())
         };
-        c = c.or_else(|| from_file("API_for_assets"));
+        c = c.or_else(|| from_file("ROBLOX_API_KEY"));
         u = u.or_else(|| from_file("ROBLOX_CREATOR_ID"));
     }
     match (c, u) {
@@ -337,7 +337,7 @@ fn credentials() -> Result<(String, String), String> {
         (c, u) => {
             let mut missing = Vec::new();
             if c.is_none() {
-                missing.push("API_for_assets");
+                missing.push("ROBLOX_API_KEY");
             }
             if u.is_none() {
                 missing.push("ROBLOX_CREATOR_ID");

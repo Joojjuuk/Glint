@@ -1107,7 +1107,7 @@ fn upload_project(name: &str) -> PathBuf {
 fn upload_in(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_glint"));
     c.current_dir(dir)
-        .env_remove("API_for_assets")
+        .env_remove("ROBLOX_API_KEY")
         .env_remove("ROBLOX_CREATOR_ID")
         .env_remove("GLINT_API_BASE")
         .arg("assets")
@@ -1169,7 +1169,7 @@ fn assets_upload_sends_waits_and_links_id() {
     let o = upload_in(
         &dir,
         &["effect.glint"],
-        &[("API_for_assets", "test"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &base)],
+        &[("ROBLOX_API_KEY", "test"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &base)],
     );
     assert_eq!(code(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     assert!(stdout(&o).contains("cut: rbxassetid://987 (moderation: Approved)"), "{}", stdout(&o));
@@ -1185,7 +1185,7 @@ fn assets_upload_dry_run_no_network_or_key() {
     let o = upload_in(
         &dir,
         &["effect.glint", "--dry-run"],
-        &[("API_for_assets", "secret-xq7"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", "http://127.0.0.1:9")],
+        &[("ROBLOX_API_KEY", "secret-xq7"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", "http://127.0.0.1:9")],
     );
     assert_eq!(code(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
@@ -1202,7 +1202,7 @@ fn assets_upload_without_key_exits_1_and_names_it() {
     let o = upload_in(&dir, &["effect.glint", "--dry-run"], &[("ROBLOX_CREATOR_ID", "1")]);
     assert_eq!(code(&o), 1, "{}", stdout(&o));
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(err.contains("API_for_assets") && !err.contains("ROBLOX_CREATOR_ID"), "{err}");
+    assert!(err.contains("ROBLOX_API_KEY") && !err.contains("ROBLOX_CREATOR_ID"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1229,7 +1229,7 @@ fn assets_upload_sheet_with_error_is_not_uploaded() {
     let o = upload_in(
         &dir,
         &["effect.glint"],
-        &[("API_for_assets", "test"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &closed)],
+        &[("ROBLOX_API_KEY", "test"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &closed)],
     );
     assert_eq!(code(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
@@ -1255,7 +1255,7 @@ fn assets_upload_png_texture_not_uploaded_exits_1() {
     let o = upload_in(
         &dir,
         &["effect.glint"],
-        &[("API_for_assets", "secret-key-xyz"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &closed)],
+        &[("ROBLOX_API_KEY", "secret-key-xyz"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &closed)],
     );
     assert_eq!(code(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let s = stdout(&o);
@@ -1273,7 +1273,7 @@ fn assets_upload_unreadable_env_does_not_break_with_env_vars() {
     let o = upload_in(
         &dir,
         &["effect.glint", "--dry-run"],
-        &[("API_for_assets", "secret-key-xyz"), ("ROBLOX_CREATOR_ID", "1")],
+        &[("ROBLOX_API_KEY", "secret-key-xyz"), ("ROBLOX_CREATOR_ID", "1")],
     );
     assert_eq!(code(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let all = format!("{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
@@ -1284,7 +1284,7 @@ fn assets_upload_unreadable_env_does_not_break_with_env_vars() {
 #[test]
 fn assets_upload_reads_env_when_variable_missing() {
     let dir = upload_project("assets-upload-env");
-    std::fs::write(dir.join(".env"), "API_for_assets=secret-key-xyz\nROBLOX_CREATOR_ID=1\n").unwrap();
+    std::fs::write(dir.join(".env"), "ROBLOX_API_KEY=secret-key-xyz\nROBLOX_CREATOR_ID=1\n").unwrap();
     let o = upload_in(&dir, &["effect.glint", "--dry-run"], &[]);
     assert_eq!(code(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     assert!(stdout(&o).contains("would upload:"), "{}", stdout(&o));
@@ -1312,7 +1312,7 @@ fn effect_two_layers(dir: &Path) {
 fn assets_upload_sends_each_used_layer_and_links_key() {
     let dir = scratch_dir("assets-upload-layers");
     effect_two_layers(&dir);
-    let creds = [("API_for_assets", "test"), ("ROBLOX_CREATOR_ID", "1")];
+    let creds = [("ROBLOX_API_KEY", "test"), ("ROBLOX_CREATOR_ID", "1")];
     let dry = upload_in(&dir, &["effect.glint", "--dry-run"], &creds);
     assert_eq!(code(&dry), 0, "{}{}", stdout(&dry), String::from_utf8_lossy(&dry.stderr));
     let s = stdout(&dry);
@@ -1393,7 +1393,7 @@ fn assets_upload_missing_layer_not_sent_exits_1() {
     let o = upload_in(
         &dir,
         &["effect.glint"],
-        &[("API_for_assets", "test"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &closed)],
+        &[("ROBLOX_API_KEY", "test"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &closed)],
     );
     assert_eq!(code(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     assert!(stdout(&o).contains("NOT UPLOADED  t.none"), "{}", stdout(&o));
