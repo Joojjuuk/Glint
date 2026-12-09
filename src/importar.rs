@@ -267,13 +267,13 @@ fn giro_de(i: &Instance) -> M3 {
             let linha = |v: rbx_dom_weak::types::Vector3| [v.x as f64, v.y as f64, v.z as f64];
             [linha(c.orientation.x), linha(c.orientation.y), linha(c.orientation.z)]
         }
-        _ => sim::giro([0.0; 3]),
+        _ => sim::rotation_matrix([0.0; 3]),
     }
 }
 
 /// ` rot (rx, ry, rz)` em graus, arredondado a 0.01°; vazio quando a rotação é identidade.
 fn rot_txt(m: M3) -> String {
-    let a = sim::angulos(m).map(|x| (x * 100.0).round() / 100.0 + 0.0);
+    let a = sim::angles(m).map(|x| (x * 100.0).round() / 100.0 + 0.0);
     if a.iter().all(|x| *x == 0.0) {
         String::new()
     } else {

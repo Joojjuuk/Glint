@@ -278,7 +278,7 @@ fn rodar(args: &[&str]) -> i32 {
             }
         };
         match track::parse(&fonte_trilha) {
-            Ok(movs) => sim::com_trilha(&mut ef, &movs),
+            Ok(movs) => sim::with_track(&mut ef, &movs),
             Err((linha, msg)) => {
                 let onde = if linha == 0 { caminho.to_string() } else { format!("{caminho}:{linha}") };
                 println!("ERRO  {onde}  {msg}");

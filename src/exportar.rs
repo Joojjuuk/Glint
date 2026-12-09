@@ -11,7 +11,7 @@
 //! Folder com o nome do efeito, mais o Folder `Modelo` com as Parts de âncora e os objetos já
 //! montados. As props saem do mesmo `valor_de` e viram `Variant` do tipo exato do banco.
 //!
-//! `com_paleta` é cópia de `sim::com_paleta` (privada lá).
+//! `com_paleta` é cópia de `sim::with_palette` (privada lá).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -162,7 +162,7 @@ impl Gerador<'_> {
                     _ => [0.0; 3],
                 };
                 let m = match rot.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.line)) {
-                    Some(Value::V3(r)) => matriz3(sim::giro(r)),
+                    Some(Value::V3(r)) => matriz3(sim::rotation_matrix(r)),
                     _ => Matrix3::identity(),
                 };
                 let [x, y, z] = p.map(|c| c as f32);
@@ -621,7 +621,7 @@ fn luau_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
 }
 
-/// Troca `paleta.n` pela cor. Cópia de `sim::com_paleta` (privada lá).
+/// Troca `paleta.n` pela cor. Cópia de `sim::with_palette` (privada lá).
 fn com_paleta(txt: &str, pal: &[Palette]) -> String {
     let mut out = String::new();
     let mut palavra = String::new();
@@ -638,7 +638,7 @@ fn com_paleta(txt: &str, pal: &[Palette]) -> String {
     out
 }
 
-/// Cópia de `sim::troca`: `nome.n` vira a cor n da paleta; outra palavra fica como está.
+/// Cópia de `sim::swap`: `nome.n` vira a cor n da paleta; outra palavra fica como está.
 fn troca(p: &str, pal: &[Palette]) -> String {
     let cor = p.split_once('.').and_then(|(nome, n)| {
         let paleta = pal.iter().find(|x| x.name == nome)?;

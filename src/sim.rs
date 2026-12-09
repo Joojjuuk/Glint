@@ -1,9 +1,9 @@
-//! Simulação das partículas e da linha do tempo, para a prévia.
+//! Simulation of particles and the timeline, for the preview.
 //!
-//! Cena genérica, não é medida do Roblox: as âncoras são números de prévia.
-//! Os pontos marcados 🟡 são aproximações a calibrar no Studio.
+//! Generic scene, not measured from Roblox: the anchors are preview numbers.
+//! Points marked 🟡 are approximations to calibrate in Studio.
 
-// A prévia (tarefa seguinte) consome esta API; até lá ela só é usada nos testes.
+// The preview (next task) consumes this API; until then it is only used in tests.
 #![allow(dead_code)]
 
 use std::f64::consts::PI;
@@ -13,33 +13,33 @@ use crate::format::{Action, Effect, Event, Object, Parent, Palette};
 use crate::track::Motion;
 use crate::value::{self, Value};
 
-/// Semente fixa: a mesma entrada gera sempre a mesma simulação.
-const SEMENTE: u64 = 1;
+/// Fixed seed: the same input always generates the same simulation.
+const SEED: u64 = 1;
 
-/// Âncoras de objeto: as que uma trilha pode mover (`camera` não é).
+/// Object anchors: the ones a track can move (`camera` is not).
 pub const ANCHORS: [&str; 6] = ["root", "hand", "weapon.base", "weapon.tip", "target", "world"];
 
-/// Uma partícula viva. `env_size` e `env_transp` têm um envelope por ponto das
-/// sequências de Size, de Transparency e de Squash, sorteado na emissão.
+/// A live particle. `env_size` and `env_transparency` have one envelope per point of the
+/// Size, Transparency and Squash sequences, drawn at emission.
 #[derive(Debug, Clone)]
-pub struct Particula {
-    pub emissor: String,
+pub struct Particle {
+    pub emitter: String,
     pub pos: [f64; 3],
     pub vel: [f64; 3],
-    pub idade: f64,
-    pub vida: f64,
+    pub age: f64,
+    pub life: f64,
     pub rot0: f64,
     pub rotvel: f64,
     pub env_size: Vec<f64>,
-    pub env_transp: Vec<f64>,
+    pub env_transparency: Vec<f64>,
     pub env_squash: Vec<f64>,
 }
 
-/// Matriz 3x3 por linhas. Rotação de Attachment e de emissor.
+/// 3x3 matrix by rows. Rotation of Attachment and of emitter.
 pub type M3 = [[f64; 3]; 3];
 
-/// Matriz de `rot` (graus) como `CFrame.fromOrientation`: Ry·Rx·Rz.
-pub fn giro(rot: [f64; 3]) -> M3 {
+/// Matrix from `rot` (degrees) like `CFrame.fromOrientation`: Ry·Rx·Rz.
+pub fn rotation_matrix(rot: [f64; 3]) -> M3 {
     let [rx, ry, rz] = rot.map(f64::to_radians);
     let rot_x = [[1.0, 0.0, 0.0], [0.0, rx.cos(), -rx.sin()], [0.0, rx.sin(), rx.cos()]];
     let rot_y = [[ry.cos(), 0.0, ry.sin()], [0.0, 1.0, 0.0], [-ry.sin(), 0.0, ry.cos()]];
@@ -47,213 +47,213 @@ pub fn giro(rot: [f64; 3]) -> M3 {
     mul(rot_y, mul(rot_x, rot_z))
 }
 
-/// Produto de matrizes.
+/// Matrix product.
 pub fn mul(a: M3, b: M3) -> M3 {
     std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
 }
 
-/// Vetor girado por `m`.
-pub fn girar(m: M3, v: [f64; 3]) -> [f64; 3] {
+/// Vector rotated by `m`.
+pub fn rotate(m: M3, v: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| (0..3).map(|k| m[i][k] * v[k]).sum())
 }
 
-/// Ângulos em graus (Z, X, Y como `giro`) de uma matriz Ry·Rx·Rz. Inversa de `giro` fora do gimbal lock.
-pub fn angulos(m: M3) -> [f64; 3] {
+/// Angles in degrees (Z, X, Y as `rotation_matrix`) of an Ry·Rx·Rz matrix. Inverse of `rotation_matrix` outside gimbal lock.
+pub fn angles(m: M3) -> [f64; 3] {
     let rx = (-m[1][2]).clamp(-1.0, 1.0).asin();
     let ry = m[0][2].atan2(m[2][2]);
     let rz = m[1][0].atan2(m[1][1]);
     [rx, ry, rz].map(f64::to_degrees)
 }
 
-/// Emissor já lido. `tamanho`, `transp` e `squash` são [tempo, valor, envelope].
+/// Emitter already read. `size`, `transparency` and `squash` are [time, value, envelope].
 #[derive(Debug, Clone)]
-pub struct Emissor {
-    pub nome: String,
+pub struct Emitter {
+    pub name: String,
     pub pos: [f64; 3],
-    /// Rotação do Attachment pai: gira a direção de emissão e o SpreadAngle.
-    pub giro: M3,
-    pub tamanho: Vec<[f64; 3]>,
-    pub transp: Vec<[f64; 3]>,
+    /// Rotation of the parent Attachment: rotates the emission direction and the SpreadAngle.
+    pub rotation: M3,
+    pub size: Vec<[f64; 3]>,
+    pub transparency: Vec<[f64; 3]>,
     pub squash: Vec<[f64; 3]>,
-    pub cor: Vec<(f64, [u8; 3])>,
-    pub emissao_luz: f64,
-    pub brilho: f64,
-    pub orientacao: String,
-    pub textura: Option<String>,
-    pub grade: (u32, u32),
-    pub modo_flip: String,
-    pub fps_flip: (f64, f64),
+    pub color: Vec<(f64, [u8; 3])>,
+    pub light_emission: f64,
+    pub brightness: f64,
+    pub orientation: String,
+    pub texture: Option<String>,
+    pub grid: (u32, u32),
+    pub flip_mode: String,
+    pub flip_fps: (f64, f64),
     pub zoffset: f64,
 }
 
-/// Props de emissão e de movimento. Ficam fora de `Emissor` porque a prévia não as desenha.
-struct Ajustes {
+/// Emission and motion props. Kept out of `Emitter` because the preview does not draw them.
+struct Settings {
     rate: f64,
-    ativo: bool,
-    vida: (f64, f64),
-    velocidade: (f64, f64),
-    direcao: [f64; 3],
-    spread: [f64; 2], // graus, ±valor 🟢 medido em Top e Front
+    active: bool,
+    life: (f64, f64),
+    speed: (f64, f64),
+    direction: [f64; 3],
+    spread: [f64; 2], // degrees, ±value 🟢 measured in Top and Front
     drag: f64,
-    aceleracao: [f64; 3],
+    acceleration: [f64; 3],
     rot: (f64, f64),
     rotvel: (f64, f64),
-    escala_tempo: f64,
+    time_scale: f64,
 }
 
-struct Fonte {
-    em: Emissor,
-    aj: Ajustes,
-    acumulo: f64,
+struct Source {
+    emitter: Emitter,
+    settings: Settings,
+    accum: f64,
 }
 
-struct Luz {
-    nome: String,
+struct Light {
+    name: String,
     pos: [f64; 3],
-    cor: [u8; 3],
-    brilho: f64,
-    alcance: f64,
+    color: [u8; 3],
+    brightness: f64,
+    range: f64,
 }
 
-/// Valores de um tween: número (campo animável) ou vetor (Attachment.Position e Part.Size).
+/// Values of a tween: number (animatable field) or vector (Attachment.Position and Part.Size).
 #[derive(Clone, Copy)]
-enum Valores {
+enum Values {
     Num(f64, f64),
-    Vetor([f64; 3], [f64; 3]),
+    Vector([f64; 3], [f64; 3]),
 }
 
 struct Tween {
-    alvo: String,
+    target: String,
     prop: String,
-    valores: Valores,
-    ini: f64,
+    values: Values,
+    start: f64,
     dur: f64,
-    estilo: String,
-    dir: String,
+    style: String,
+    direction: String,
 }
 
-/// Attachment com a posição atual (muda com `set` e `tween` de Position).
-struct Att {
-    nome: String,
+/// Attachment with its current position (changes with `set` and `tween` of Position).
+struct Attachment {
+    name: String,
     pos: [f64; 3],
-    giro: M3,
+    rotation: M3,
 }
 
-/// Posição de um Attachment num instante, dada de fora (trilha de movimento). Vale como `set` de Position.
+/// Position of an Attachment at an instant, given from outside (motion track). Works like a `set` of Position.
 #[derive(Debug, Clone)]
-pub struct Posicao {
+pub struct Position {
     pub t: f64,
     pub att: String,
     pub pos: [f64; 3],
 }
 
-/// Beam já lido. Liga dois Attachments; a prévia desenha a curva.
+/// Beam already read. Links two Attachments; the preview draws the curve.
 #[derive(Debug, Clone)]
-pub struct Feixe {
-    pub nome: String,
+pub struct BeamDraw {
+    pub name: String,
     pub att0: String,
     pub att1: String,
-    pub ativo: bool,
-    pub segmentos: usize,
-    /// CurveSize0 e CurveSize1.
-    pub curva: [f64; 2],
-    /// Width0 e Width1.
-    pub largura: [f64; 2],
-    pub cor: Vec<(f64, [u8; 3])>,
-    pub transp: Vec<[f64; 3]>,
-    pub emissao_luz: f64,
-    pub brilho: f64,
-    pub textura: Option<String>,
-    pub modo: String,
-    /// TextureLength e TextureSpeed (ciclos/s).
-    pub comprimento_textura: f64,
-    pub vel_textura: f64,
+    pub active: bool,
+    pub segments: usize,
+    /// CurveSize0 and CurveSize1.
+    pub curve: [f64; 2],
+    /// Width0 and Width1.
+    pub width: [f64; 2],
+    pub color: Vec<(f64, [u8; 3])>,
+    pub transparency: Vec<[f64; 3]>,
+    pub light_emission: f64,
+    pub brightness: f64,
+    pub texture: Option<String>,
+    pub mode: String,
+    /// TextureLength and TextureSpeed (cycles/s).
+    pub texture_length: f64,
+    pub texture_speed: f64,
 }
 
-/// Ponto gravado por um Trail: posição dos dois Attachments e idade em segundos.
+/// Point recorded by a Trail: position of the two Attachments and age in seconds.
 #[derive(Debug, Clone, Copy)]
-pub struct Ponto {
+pub struct Point {
     pub a0: [f64; 3],
     pub a1: [f64; 3],
-    pub idade: f64,
+    pub age: f64,
 }
 
-/// Trail já lido, com os pontos vivos, do mais velho ao mais novo.
+/// Trail already read, with the live points, from oldest to newest.
 #[derive(Debug, Clone)]
-pub struct Rastro {
-    pub nome: String,
+pub struct TrailMark {
+    pub name: String,
     pub att0: String,
     pub att1: String,
-    pub cor: Vec<(f64, [u8; 3])>,
-    pub transp: Vec<[f64; 3]>,
-    /// WidthScale, pela idade / Lifetime.
-    pub escala_largura: Vec<[f64; 3]>,
-    pub vida: f64,
-    pub min_comp: f64,
-    pub max_comp: f64,
-    pub pontos: Vec<Ponto>,
-    /// Posições dos Attachments no último ponto gravado (o que MinLength compara).
-    ultimo: ([f64; 3], [f64; 3]),
+    pub color: Vec<(f64, [u8; 3])>,
+    pub transparency: Vec<[f64; 3]>,
+    /// WidthScale, by age / Lifetime.
+    pub width_scale: Vec<[f64; 3]>,
+    pub life: f64,
+    pub min_length: f64,
+    pub max_length: f64,
+    pub points: Vec<Point>,
+    /// Attachment positions at the last recorded point (what MinLength compares).
+    last: ([f64; 3], [f64; 3]),
 }
 
-/// Forma de uma Part na prévia: caixa, ou esfera quando o SpecialMesh filho é Sphere.
+/// Shape of a Part in the preview: box, or sphere when the child SpecialMesh is Sphere.
 #[derive(Clone, Copy)]
-pub enum Forma {
-    Caixa,
-    Esfera,
+pub enum Shape {
+    Box,
+    Sphere,
 }
 
-/// Part já lida. `transp` é animável (tween e set). `escala` é a Scale do SpecialMesh filho (1, 1, 1 sem ele).
+/// Part already read. `transparency` is animatable (tween and set). `scale` is the Scale of the child SpecialMesh (1, 1, 1 without one).
 #[derive(Clone)]
-pub struct Parte {
-    pub nome: String,
+pub struct PartDraw {
+    pub name: String,
     pub pos: [f64; 3],
-    pub tamanho: [f64; 3],
-    pub transp: f64,
-    pub cor: [u8; 3],
-    /// Material Neon: cor chapada, sem sombreamento (🟡).
+    pub size: [f64; 3],
+    pub transparency: f64,
+    pub color: [u8; 3],
+    /// Neon material: flat color, no shading (🟡).
     pub neon: bool,
-    pub forma: Forma,
-    pub escala: [f64; 3],
+    pub shape: Shape,
+    pub scale: [f64; 3],
 }
 
-/// Highlight já lido. A prévia só tem um alvo (o `target` da cena), que é o Adornee.
+/// Highlight already read. The preview has only one target (the scene's `target`), which is the Adornee.
 #[derive(Debug, Clone)]
-pub struct Destaque {
-    pub nome: String,
-    pub ativo: bool,
-    pub cor_fundo: [u8; 3],
-    pub transp_fundo: f64,
-    pub cor_contorno: [u8; 3],
-    pub transp_contorno: f64,
+pub struct Highlighted {
+    pub name: String,
+    pub active: bool,
+    pub fill_color: [u8; 3],
+    pub fill_transparency: f64,
+    pub outline_color: [u8; 3],
+    pub outline_transparency: f64,
 }
 
-/// ColorCorrectionEffect já lido. Brightness, Contrast e Saturation são animáveis como números.
+/// ColorCorrectionEffect already read. Brightness, Contrast and Saturation are animatable as numbers.
 #[derive(Debug, Clone)]
-pub struct CorTela {
-    pub nome: String,
-    pub ativo: bool,
-    pub brilho: f64,
-    pub contraste: f64,
-    pub saturacao: f64,
-    pub tom: [u8; 3],
+pub struct ScreenColor {
+    pub name: String,
+    pub active: bool,
+    pub brightness: f64,
+    pub contrast: f64,
+    pub saturation: f64,
+    pub tint: [u8; 3],
 }
 
-/// BloomEffect já lido. Threshold, Size e Intensity são animáveis como números.
+/// BloomEffect already read. Threshold, Size and Intensity are animatable as numbers.
 #[derive(Debug, Clone)]
-pub struct BloomTela {
-    pub nome: String,
-    pub ativo: bool,
-    pub limiar: f64,
-    pub tamanho: f64,
-    pub intensidade: f64,
+pub struct ScreenBloom {
+    pub name: String,
+    pub active: bool,
+    pub threshold: f64,
+    pub size: f64,
+    pub intensity: f64,
 }
 
-/// xorshift64 (13, 7, 17). Gerador próprio, sem crate.
+/// xorshift64 (13, 7, 17). Own generator, no crate.
 struct Rng(u64);
 
 impl Rng {
-    fn prox(&mut self) -> u64 {
+    fn next(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x << 13;
         x ^= x >> 7;
@@ -262,344 +262,344 @@ impl Rng {
         x
     }
 
-    /// Uniforme em [a, b).
-    fn uniforme(&mut self, a: f64, b: f64) -> f64 {
-        let u = (self.prox() >> 11) as f64 / (1u64 << 53) as f64;
+    /// Uniform in [a, b).
+    fn uniform(&mut self, a: f64, b: f64) -> f64 {
+        let u = (self.next() >> 11) as f64 / (1u64 << 53) as f64;
         a + (b - a) * u
     }
 }
 
 pub struct Sim {
-    agora: f64,
-    /// Lido do formato: `per hit` (um golpe por vez; marcas ficam para o export, m1-13).
-    pub por_golpe: bool,
+    now: f64,
+    /// Read from the format: `per hit` (one hit at a time; marks are left for the export, m1-13).
+    pub per_hit: bool,
     rng: Rng,
-    paletas: Vec<Palette>,
-    fontes: Vec<Fonte>,
-    luzes: Vec<Luz>,
-    vivas: Vec<Particula>,
-    linha: Vec<Event>,
-    feitos: Vec<bool>,
+    palettes: Vec<Palette>,
+    sources: Vec<Source>,
+    lights: Vec<Light>,
+    alive: Vec<Particle>,
+    timeline: Vec<Event>,
+    done: Vec<bool>,
     tweens: Vec<Tween>,
-    atts: Vec<Att>,
-    feixes: Vec<Feixe>,
-    rastros: Vec<Rastro>,
-    partes: Vec<Parte>,
-    destaques: Vec<Destaque>,
-    cores: Vec<CorTela>,
-    blooms: Vec<BloomTela>,
-    trilha: Vec<Posicao>,
-    trilha_feita: Vec<bool>,
+    attachments: Vec<Attachment>,
+    beams: Vec<BeamDraw>,
+    trails: Vec<TrailMark>,
+    parts: Vec<PartDraw>,
+    highlights: Vec<Highlighted>,
+    colors: Vec<ScreenColor>,
+    blooms: Vec<ScreenBloom>,
+    track: Vec<Position>,
+    track_done: Vec<bool>,
 }
 
 impl Sim {
-    /// Cria a simulação em t = 0 e já dispara os eventos com t <= 0.
-    /// A linha do tempo roda uma vez a partir de t = 0, com ou sem `per hit`.
-    /// Com `per hit` (`por_golpe`), isso é um golpe; as marcas (vários golpes) ficam para o export (m1-13).
-    pub fn nova(e: &Effect) -> Sim {
-        Sim::nova_com(e, None)
+    /// Creates the simulation at t = 0 and already fires the events with t <= 0.
+    /// The timeline runs once from t = 0, with or without `per hit`.
+    /// With `per hit` (`per_hit`), that is one hit; the marks (several hits) are left for the export (m1-13).
+    pub fn new(e: &Effect) -> Sim {
+        Sim::new_with_track(e, None)
     }
 
-    /// Como `nova`, com uma trilha opcional de posições de Attachments por instante.
-    pub fn nova_com(e: &Effect, trilha: Option<&[Posicao]>) -> Sim {
+    /// Like `new`, with an optional track of Attachment positions per instant.
+    pub fn new_with_track(e: &Effect, track: Option<&[Position]>) -> Sim {
         let pal = &e.palettes;
-        let trilha = trilha.unwrap_or(&[]).to_vec();
+        let track = track.unwrap_or(&[]).to_vec();
         let mut sim = Sim {
-            agora: 0.0,
-            por_golpe: e.per_hit,
-            rng: Rng(SEMENTE),
-            paletas: e.palettes.clone(),
-            fontes: Vec::new(),
-            luzes: Vec::new(),
-            vivas: Vec::new(),
-            linha: e.timeline.clone(),
-            feitos: vec![false; e.timeline.len()],
+            now: 0.0,
+            per_hit: e.per_hit,
+            rng: Rng(SEED),
+            palettes: e.palettes.clone(),
+            sources: Vec::new(),
+            lights: Vec::new(),
+            alive: Vec::new(),
+            timeline: e.timeline.clone(),
+            done: vec![false; e.timeline.len()],
             tweens: Vec::new(),
-            atts: Vec::new(),
-            feixes: Vec::new(),
-            rastros: Vec::new(),
-            partes: Vec::new(),
-            destaques: Vec::new(),
-            cores: Vec::new(),
+            attachments: Vec::new(),
+            beams: Vec::new(),
+            trails: Vec::new(),
+            parts: Vec::new(),
+            highlights: Vec::new(),
+            colors: Vec::new(),
             blooms: Vec::new(),
-            trilha_feita: vec![false; trilha.len()],
-            trilha,
+            track_done: vec![false; track.len()],
+            track,
         };
         for o in &e.objects {
             match o.class_name.as_str() {
-                "Attachment" => sim.atts.push(Att { nome: o.name.clone(), pos: pos_attachment(o), giro: giro_attachment(o) }),
-                "Beam" => sim.feixes.push(feixe(e, o)),
-                "Trail" => sim.rastros.push(rastro(e, o)),
-                "Part" => sim.partes.push(parte(e, o)),
-                "Highlight" => sim.destaques.push(destaque(e, o)),
-                "ColorCorrectionEffect" => sim.cores.push(cor_tela(e, o)),
-                "BloomEffect" => sim.blooms.push(bloom_tela(e, o)),
+                "Attachment" => sim.attachments.push(Attachment { name: o.name.clone(), pos: attachment_pos(o), rotation: attachment_rotation(o) }),
+                "Beam" => sim.beams.push(beam(e, o)),
+                "Trail" => sim.trails.push(trail(e, o)),
+                "Part" => sim.parts.push(part(e, o)),
+                "Highlight" => sim.highlights.push(highlight(e, o)),
+                "ColorCorrectionEffect" => sim.colors.push(screen_color(e, o)),
+                "BloomEffect" => sim.blooms.push(screen_bloom(e, o)),
                 "ParticleEmitter" => {
-                    let pos = pos_do_pai(e, o);
-                    sim.fontes.push(fonte(e, o, pos));
+                    let pos = parent_pos(e, o);
+                    sim.sources.push(source(e, o, pos));
                 }
-                "PointLight" => sim.luzes.push(Luz {
-                    nome: o.name.clone(),
-                    pos: pos_do_pai(e, o),
-                    cor: cor(ler_prop(o, "Color", "#FFFFFF", pal)),
-                    brilho: num(ler_prop(o, "Brightness", "1", pal)),
-                    alcance: num(ler_prop(o, "Range", "8", pal)),
+                "PointLight" => sim.lights.push(Light {
+                    name: o.name.clone(),
+                    pos: parent_pos(e, o),
+                    color: color(read_prop(o, "Color", "#FFFFFF", pal)),
+                    brightness: num(read_prop(o, "Brightness", "1", pal)),
+                    range: num(read_prop(o, "Range", "8", pal)),
                 }),
                 _ => {}
             }
         }
-        sim.eventos();
-        sim.aplicar_trilha();
-        sim.avancar_tweens();
-        // Trail começa no ponto onde os Attachments estão em t = 0 (depois de set e tween de t <= 0).
-        let atts = &sim.atts;
-        for r in sim.rastros.iter_mut() {
-            let (a0, a1) = (pos_att(atts, &r.att0), pos_att(atts, &r.att1));
-            r.pontos.push(Ponto { a0, a1, idade: 0.0 });
-            r.ultimo = (a0, a1);
+        sim.events();
+        sim.apply_track();
+        sim.advance_tweens();
+        // Trail starts at the point where the Attachments are at t = 0 (after set and tween of t <= 0).
+        let attachments = &sim.attachments;
+        for r in sim.trails.iter_mut() {
+            let (a0, a1) = (att_pos(attachments, &r.att0), att_pos(attachments, &r.att1));
+            r.points.push(Point { a0, a1, age: 0.0 });
+            r.last = (a0, a1);
         }
         sim
     }
 
-    /// Avança `dt` segundos: eventos, emissão contínua, partículas, tweens.
-    pub fn passo(&mut self, dt: f64) {
-        self.agora += dt;
-        self.eventos();
-        for f in self.fontes.iter_mut() {
-            if !(f.aj.ativo && f.aj.rate > 0.0) {
+    /// Advances `dt` seconds: events, continuous emission, particles, tweens.
+    pub fn step(&mut self, dt: f64) {
+        self.now += dt;
+        self.events();
+        for f in self.sources.iter_mut() {
+            if !(f.settings.active && f.settings.rate > 0.0) {
                 continue;
             }
-            f.acumulo += f.aj.rate * dt;
-            let n = f.acumulo.floor();
-            f.acumulo -= n;
+            f.accum += f.settings.rate * dt;
+            let n = f.accum.floor();
+            f.accum -= n;
             for _ in 0..n as usize {
-                self.vivas.push(criar(f, &mut self.rng));
+                self.alive.push(create(f, &mut self.rng));
             }
         }
-        let fontes = &self.fontes;
-        self.vivas.retain_mut(|p| {
-            let aj = &fontes.iter().find(|f| f.em.nome == p.emissor).expect("emissor da partícula").aj;
-            p.idade += dt * aj.escala_tempo;
-            if p.idade >= p.vida {
+        let sources = &self.sources;
+        self.alive.retain_mut(|p| {
+            let settings = &sources.iter().find(|f| f.emitter.name == p.emitter).expect("particle's emitter").settings;
+            p.age += dt * settings.time_scale;
+            if p.age >= p.life {
                 return false;
             }
-            // 🟡 aproximação, a calibrar no Studio: Euler explícito (vel += a*dt, depois pos += vel*dt).
+            // 🟡 approximation, to calibrate in Studio: explicit Euler (vel += a*dt, then pos += vel*dt).
             for k in 0..3 {
-                p.vel[k] += aj.aceleracao[k] * dt;
+                p.vel[k] += settings.acceleration[k] * dt;
             }
-            // 🟢 medido no Studio em 2026-12-08 (FIDELITY.md): v·2^(-Drag·t). doc: Drag é "taxa, em segundos, em que a partícula perde metade da velocidade".
-            // Lido aqui como fator 2^(-Drag*dt) por passo; a calibrar no Studio.
-            let fator = 2f64.powf(-aj.drag * dt);
+            // 🟢 measured in Studio on 2026-12-08 (FIDELITY.md): v·2^(-Drag·t). doc: Drag is "rate, in seconds, at which the particle loses half its speed".
+            // Read here as factor 2^(-Drag*dt) per step; to calibrate in Studio.
+            let factor = 2f64.powf(-settings.drag * dt);
             for k in 0..3 {
-                p.vel[k] *= fator;
+                p.vel[k] *= factor;
                 p.pos[k] += p.vel[k] * dt;
             }
             true
         });
-        self.aplicar_trilha();
-        self.avancar_tweens();
-        self.atualizar_rastros(dt);
+        self.apply_track();
+        self.advance_tweens();
+        self.update_trails(dt);
     }
 
-    pub fn agora(&self) -> f64 {
-        self.agora
+    pub fn now(&self) -> f64 {
+        self.now
     }
 
-    pub fn vivas(&self) -> &[Particula] {
-        &self.vivas
+    pub fn alive(&self) -> &[Particle] {
+        &self.alive
     }
 
-    /// (posição, cor, brilho, alcance) de cada PointLight, no estado atual.
-    pub fn luzes(&self) -> Vec<([f64; 3], [f32; 3], f64, f64)> {
-        self.luzes
+    /// (position, color, brightness, range) of each PointLight, in the current state.
+    pub fn lights(&self) -> Vec<([f64; 3], [f32; 3], f64, f64)> {
+        self.lights
             .iter()
-            .map(|l| (l.pos, l.cor.map(|c| c as f32 / 255.0), l.brilho, l.alcance))
+            .map(|l| (l.pos, l.color.map(|c| c as f32 / 255.0), l.brightness, l.range))
             .collect()
     }
 
-    pub fn emissor(&self, nome: &str) -> &Emissor {
-        &self.fontes.iter().find(|f| f.em.nome == nome).expect("emissor não existe").em
+    pub fn emitter(&self, name: &str) -> &Emitter {
+        &self.sources.iter().find(|f| f.emitter.name == name).expect("emitter does not exist").emitter
     }
 
-    pub fn feixes(&self) -> &[Feixe] {
-        &self.feixes
+    pub fn beams(&self) -> &[BeamDraw] {
+        &self.beams
     }
 
-    pub fn rastros(&self) -> &[Rastro] {
-        &self.rastros
+    pub fn trails(&self) -> &[TrailMark] {
+        &self.trails
     }
 
-    pub fn partes(&self) -> &[Parte] {
-        &self.partes
+    pub fn parts(&self) -> &[PartDraw] {
+        &self.parts
     }
 
-    pub fn destaques(&self) -> &[Destaque] {
-        &self.destaques
+    pub fn highlights(&self) -> &[Highlighted] {
+        &self.highlights
     }
 
-    pub fn cores(&self) -> &[CorTela] {
-        &self.cores
+    pub fn colors(&self) -> &[ScreenColor] {
+        &self.colors
     }
 
-    pub fn blooms(&self) -> &[BloomTela] {
+    pub fn blooms(&self) -> &[ScreenBloom] {
         &self.blooms
     }
 
-    /// Posição atual de um Attachment (zero se não existe).
-    pub fn posicao(&self, nome: &str) -> [f64; 3] {
-        pos_att(&self.atts, nome)
+    /// Current position of an Attachment (zero if it does not exist).
+    pub fn position(&self, name: &str) -> [f64; 3] {
+        att_pos(&self.attachments, name)
     }
 
-    /// Eixo X (RightVector) do Attachment `nome`, já girado. Sem rot, é +X.
-    pub fn eixo_x(&self, nome: &str) -> [f64; 3] {
-        self.atts.iter().find(|a| a.nome == nome).map_or([1.0, 0.0, 0.0], |a| girar(a.giro, [1.0, 0.0, 0.0]))
+    /// X axis (RightVector) of Attachment `name`, already rotated. Without rot, it is +X.
+    pub fn axis_x(&self, name: &str) -> [f64; 3] {
+        self.attachments.iter().find(|a| a.name == name).map_or([1.0, 0.0, 0.0], |a| rotate(a.rotation, [1.0, 0.0, 0.0]))
     }
 
-    /// Dispara uma vez cada evento com t <= agora, na ordem do arquivo.
-    fn eventos(&mut self) {
-        for i in 0..self.linha.len() {
-            if self.feitos[i] || self.linha[i].t > self.agora {
+    /// Fires each event with t <= now once, in file order.
+    fn events(&mut self) {
+        for i in 0..self.timeline.len() {
+            if self.done[i] || self.timeline[i].t > self.now {
                 continue;
             }
-            self.feitos[i] = true;
-            let t = self.linha[i].t;
-            match self.linha[i].action.clone() {
+            self.done[i] = true;
+            let t = self.timeline[i].t;
+            match self.timeline[i].action.clone() {
                 Action::Emit { obj, n } => {
-                    if let Some(f) = self.fontes.iter().find(|f| f.em.nome == obj) {
+                    if let Some(f) = self.sources.iter().find(|f| f.emitter.name == obj) {
                         for _ in 0..n.max(0) {
-                            self.vivas.push(criar(f, &mut self.rng));
+                            self.alive.push(create(f, &mut self.rng));
                         }
                     }
                 }
                 Action::Set { obj, prop, value: txt } => self.set(&obj, &prop, &txt),
-                Action::Tween { obj, prop, from: de, to: para, dur, style: estilo, direction: direcao } => {
-                    // 🟡 só números (Brightness, Range, Rate, Transparency...) e vetores (Position, Size); tween de cor é ignorado aqui.
-                    let valores = if self.prop_vetor(&obj, &prop) {
-                        let (Ok(Value::V3(de)), Ok(Value::V3(para))) =
-                            (value::parse(&Type::Vector3, &de), value::parse(&Type::Vector3, &para))
+                Action::Tween { obj, prop, from: start, to: end, dur, style, direction } => {
+                    // 🟡 only numbers (Brightness, Range, Rate, Transparency...) and vectors (Position, Size); color tween is ignored here.
+                    let values = if self.prop_is_vector(&obj, &prop) {
+                        let (Ok(Value::V3(a)), Ok(Value::V3(b))) =
+                            (value::parse(&Type::Vector3, &start), value::parse(&Type::Vector3, &end))
                         else {
                             continue;
                         };
-                        Valores::Vetor(de, para)
+                        Values::Vector(a, b)
                     } else {
-                        let (Ok(Value::Num(de)), Ok(Value::Num(para))) =
-                            (value::parse(&Type::Number, &de), value::parse(&Type::Number, &para))
+                        let (Ok(Value::Num(a)), Ok(Value::Num(b))) =
+                            (value::parse(&Type::Number, &start), value::parse(&Type::Number, &end))
                         else {
                             continue;
                         };
-                        Valores::Num(de, para)
+                        Values::Num(a, b)
                     };
                     self.tweens.push(Tween {
-                        alvo: obj,
+                        target: obj,
                         prop,
-                        valores,
-                        ini: t,
+                        values,
+                        start: t,
                         dur,
-                        estilo: estilo.unwrap_or_else(|| "Quad".into()),
-                        dir: direcao.unwrap_or_else(|| "Out".into()),
+                        style: style.unwrap_or_else(|| "Quad".into()),
+                        direction: direction.unwrap_or_else(|| "Out".into()),
                     });
                 }
             }
         }
     }
 
-    fn set(&mut self, alvo: &str, prop: &str, txt: &str) {
+    fn set(&mut self, target: &str, prop: &str, txt: &str) {
         if prop == "Enabled" {
-            let ativo = matches!(lerv(&Type::Bool, txt, &[]), Value::Bool(true));
-            if let Some(f) = self.fontes.iter_mut().find(|f| f.em.nome == alvo) {
-                f.aj.ativo = ativo;
+            let active = matches!(parse_value(&Type::Bool, txt, &[]), Value::Bool(true));
+            if let Some(f) = self.sources.iter_mut().find(|f| f.emitter.name == target) {
+                f.settings.active = active;
             }
-            if let Some(f) = self.feixes.iter_mut().find(|f| f.nome == alvo) {
-                f.ativo = ativo;
+            if let Some(f) = self.beams.iter_mut().find(|f| f.name == target) {
+                f.active = active;
             }
-            if let Some(d) = self.destaques.iter_mut().find(|d| d.nome == alvo) {
-                d.ativo = ativo;
+            if let Some(d) = self.highlights.iter_mut().find(|d| d.name == target) {
+                d.active = active;
             }
-            if let Some(c) = self.cores.iter_mut().find(|c| c.nome == alvo) {
-                c.ativo = ativo;
+            if let Some(c) = self.colors.iter_mut().find(|c| c.name == target) {
+                c.active = active;
             }
-            if let Some(b) = self.blooms.iter_mut().find(|b| b.nome == alvo) {
-                b.ativo = ativo;
+            if let Some(b) = self.blooms.iter_mut().find(|b| b.name == target) {
+                b.active = active;
             }
         } else if prop == "Position" {
-            let v = v3(lerv(&Type::Vector3, txt, &self.paletas));
-            if let Some(p) = self.pos_mut(alvo) {
+            let v = v3(parse_value(&Type::Vector3, txt, &self.palettes));
+            if let Some(p) = self.pos_mut(target) {
                 *p = v;
             }
-        } else if prop == "Size" && self.prop_vetor(alvo, prop) {
-            let v = v3(lerv(&Type::Vector3, txt, &self.paletas));
-            if let Some(p) = self.parte_mut(alvo) {
-                p.tamanho = v;
+        } else if prop == "Size" && self.prop_is_vector(target, prop) {
+            let v = v3(parse_value(&Type::Vector3, txt, &self.palettes));
+            if let Some(p) = self.part_mut(target) {
+                p.size = v;
             }
         } else if prop == "Color" {
-            if let Some(l) = self.luzes.iter_mut().find(|l| l.nome == alvo) {
-                l.cor = cor(lerv(&Type::Color3, txt, &self.paletas));
+            if let Some(l) = self.lights.iter_mut().find(|l| l.name == target) {
+                l.color = color(parse_value(&Type::Color3, txt, &self.palettes));
             }
-        } else if let Some(c) = self.campo(alvo, prop) {
-            *c = num(lerv(&Type::Number, txt, &[]));
+        } else if let Some(c) = self.field(target, prop) {
+            *c = num(parse_value(&Type::Number, txt, &[]));
         }
     }
 
-    /// Position (Attachment) e Size de Part são Vector3; o resto, inclusive BloomEffect.Size, é número.
-    fn prop_vetor(&self, alvo: &str, prop: &str) -> bool {
-        prop == "Position" || (prop == "Size" && self.partes.iter().any(|p| p.nome == alvo))
+    /// Position (Attachment) and Size of Part are Vector3; the rest, including BloomEffect.Size, is a number.
+    fn prop_is_vector(&self, target: &str, prop: &str) -> bool {
+        prop == "Position" || (prop == "Size" && self.parts.iter().any(|p| p.name == target))
     }
 
-    /// Campo numérico animável: Brightness e Range de PointLight, Rate de ParticleEmitter,
-    /// Transparency de Part, Brightness/Contrast/Saturation de ColorCorrection, Threshold/Size/Intensity de Bloom.
-    fn campo(&mut self, alvo: &str, prop: &str) -> Option<&mut f64> {
-        if let Some(l) = self.luzes.iter_mut().find(|l| l.nome == alvo) {
+    /// Animatable numeric field: Brightness and Range of PointLight, Rate of ParticleEmitter,
+    /// Transparency of Part, Brightness/Contrast/Saturation of ColorCorrection, Threshold/Size/Intensity of Bloom.
+    fn field(&mut self, target: &str, prop: &str) -> Option<&mut f64> {
+        if let Some(l) = self.lights.iter_mut().find(|l| l.name == target) {
             return match prop {
-                "Brightness" => Some(&mut l.brilho),
-                "Range" => Some(&mut l.alcance),
+                "Brightness" => Some(&mut l.brightness),
+                "Range" => Some(&mut l.range),
                 _ => None,
             };
         }
-        if let Some(p) = self.partes.iter_mut().find(|p| p.nome == alvo) {
-            return if prop == "Transparency" { Some(&mut p.transp) } else { None };
+        if let Some(p) = self.parts.iter_mut().find(|p| p.name == target) {
+            return if prop == "Transparency" { Some(&mut p.transparency) } else { None };
         }
-        if let Some(c) = self.cores.iter_mut().find(|c| c.nome == alvo) {
+        if let Some(c) = self.colors.iter_mut().find(|c| c.name == target) {
             return match prop {
-                "Brightness" => Some(&mut c.brilho),
-                "Contrast" => Some(&mut c.contraste),
-                "Saturation" => Some(&mut c.saturacao),
+                "Brightness" => Some(&mut c.brightness),
+                "Contrast" => Some(&mut c.contrast),
+                "Saturation" => Some(&mut c.saturation),
                 _ => None,
             };
         }
-        if let Some(b) = self.blooms.iter_mut().find(|b| b.nome == alvo) {
+        if let Some(b) = self.blooms.iter_mut().find(|b| b.name == target) {
             return match prop {
-                "Threshold" => Some(&mut b.limiar),
-                "Size" => Some(&mut b.tamanho),
-                "Intensity" => Some(&mut b.intensidade),
+                "Threshold" => Some(&mut b.threshold),
+                "Size" => Some(&mut b.size),
+                "Intensity" => Some(&mut b.intensity),
                 _ => None,
             };
         }
-        let f = self.fontes.iter_mut().find(|f| f.em.nome == alvo)?;
+        let f = self.sources.iter_mut().find(|f| f.emitter.name == target)?;
         match prop {
-            "Rate" => Some(&mut f.aj.rate),
+            "Rate" => Some(&mut f.settings.rate),
             _ => None,
         }
     }
 
-    fn avancar_tweens(&mut self) {
-        let agora = self.agora;
+    fn advance_tweens(&mut self) {
+        let now = self.now;
         let mut tweens = std::mem::take(&mut self.tweens);
         tweens.retain(|tw| {
-            let p = if tw.dur <= 0.0 { 1.0 } else { ((agora - tw.ini) / tw.dur).clamp(0.0, 1.0) };
-            let k = easing(&tw.estilo, &tw.dir, p);
-            match tw.valores {
-                Valores::Num(de, para) => {
-                    if let Some(c) = self.campo(&tw.alvo, &tw.prop) {
-                        *c = de + (para - de) * k;
+            let p = if tw.dur <= 0.0 { 1.0 } else { ((now - tw.start) / tw.dur).clamp(0.0, 1.0) };
+            let k = easing(&tw.style, &tw.direction, p);
+            match tw.values {
+                Values::Num(a, b) => {
+                    if let Some(c) = self.field(&tw.target, &tw.prop) {
+                        *c = a + (b - a) * k;
                     }
                 }
-                Valores::Vetor(de, para) => {
-                    let v: [f64; 3] = std::array::from_fn(|i| de[i] + (para[i] - de[i]) * k);
+                Values::Vector(a, b) => {
+                    let v: [f64; 3] = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k);
                     if tw.prop == "Size" {
-                        if let Some(p) = self.parte_mut(&tw.alvo) {
-                            p.tamanho = v;
+                        if let Some(p) = self.part_mut(&tw.target) {
+                            p.size = v;
                         }
-                    } else if let Some(pos) = self.pos_mut(&tw.alvo) {
+                    } else if let Some(pos) = self.pos_mut(&tw.target) {
                         *pos = v;
                     }
                 }
@@ -609,89 +609,89 @@ impl Sim {
         self.tweens = tweens;
     }
 
-    /// Aplica as posições da trilha com t <= agora que ainda não foram aplicadas, na ordem dada.
-    fn aplicar_trilha(&mut self) {
-        for i in 0..self.trilha.len() {
-            if self.trilha_feita[i] || self.trilha[i].t > self.agora {
+    /// Applies the track positions with t <= now that were not applied yet, in the given order.
+    fn apply_track(&mut self) {
+        for i in 0..self.track.len() {
+            if self.track_done[i] || self.track[i].t > self.now {
                 continue;
             }
-            self.trilha_feita[i] = true;
-            let (att, pos) = (self.trilha[i].att.clone(), self.trilha[i].pos);
+            self.track_done[i] = true;
+            let (att, pos) = (self.track[i].att.clone(), self.track[i].pos);
             if let Some(p) = self.pos_mut(&att) {
                 *p = pos;
             }
         }
     }
 
-    /// Posição de um Attachment ou de uma Part, para `set` e `tween` de Position.
-    fn pos_mut(&mut self, nome: &str) -> Option<&mut [f64; 3]> {
-        if let Some(a) = self.atts.iter_mut().find(|a| a.nome == nome) {
+    /// Position of an Attachment or a Part, for `set` and `tween` of Position.
+    fn pos_mut(&mut self, name: &str) -> Option<&mut [f64; 3]> {
+        if let Some(a) = self.attachments.iter_mut().find(|a| a.name == name) {
             return Some(&mut a.pos);
         }
-        self.partes.iter_mut().find(|p| p.nome == nome).map(|p| &mut p.pos)
+        self.parts.iter_mut().find(|p| p.name == name).map(|p| &mut p.pos)
     }
 
-    fn parte_mut(&mut self, nome: &str) -> Option<&mut Parte> {
-        self.partes.iter_mut().find(|p| p.nome == nome)
+    fn part_mut(&mut self, name: &str) -> Option<&mut PartDraw> {
+        self.parts.iter_mut().find(|p| p.name == name)
     }
 
-    /// Trail: grava um ponto quando algum Attachment andou >= MinLength desde o último ponto gravado.
-    /// Envelhece os pontos, tira os que passaram do Lifetime e corta os mais velhos pelo MaxLength.
-    fn atualizar_rastros(&mut self, dt: f64) {
-        let atts = &self.atts;
-        for r in self.rastros.iter_mut() {
-            for p in r.pontos.iter_mut() {
-                p.idade += dt;
+    /// Trail: records a point when some Attachment moved >= MinLength since the last recorded point.
+    /// Ages the points, removes those past Lifetime and cuts the oldest by MaxLength.
+    fn update_trails(&mut self, dt: f64) {
+        let attachments = &self.attachments;
+        for r in self.trails.iter_mut() {
+            for p in r.points.iter_mut() {
+                p.age += dt;
             }
-            let (a0, a1) = (pos_att(atts, &r.att0), pos_att(atts, &r.att1));
-            if dist(a0, r.ultimo.0).max(dist(a1, r.ultimo.1)) >= r.min_comp {
-                r.pontos.push(Ponto { a0, a1, idade: 0.0 });
-                r.ultimo = (a0, a1);
+            let (a0, a1) = (att_pos(attachments, &r.att0), att_pos(attachments, &r.att1));
+            if dist(a0, r.last.0).max(dist(a1, r.last.1)) >= r.min_length {
+                r.points.push(Point { a0, a1, age: 0.0 });
+                r.last = (a0, a1);
             }
-            let vida = r.vida;
-            r.pontos.retain(|p| p.idade < vida);
-            // 🟡 MaxLength em studs, medido pelo caminho do A0; tira os mais velhos até caber.
-            if r.max_comp > 0.0 {
-                while r.pontos.len() > 1 && comprimento(&r.pontos) > r.max_comp {
-                    r.pontos.remove(0);
+            let life = r.life;
+            r.points.retain(|p| p.age < life);
+            // 🟡 MaxLength in studs, measured along the A0 path; removes the oldest until it fits.
+            if r.max_length > 0.0 {
+                while r.points.len() > 1 && length(&r.points) > r.max_length {
+                    r.points.remove(0);
                 }
             }
         }
     }
 }
 
-/// Trilha de âncora (PLANO §7): cada Attachment e Part pendurado na âncora segue a trilha.
-/// Acrescenta à linha do tempo um `set` de Position em t = 0 (primeira posição) e um `tween` linear
-/// entre cada par de linhas. O `at (...)` de cada filho é somado. Antes da primeira linha vale a
-/// primeira posição; depois da última, a última (o último tween termina nela).
-pub fn com_trilha(e: &mut Effect, movs: &[Motion]) {
-    let mut feitas: Vec<&str> = Vec::new();
+/// Anchor track (PLAN §7): each Attachment and Part hung on the anchor follows the track.
+/// Adds to the timeline a `set` of Position at t = 0 (first position) and a linear `tween` between
+/// each pair of lines. The `at (...)` of each child is added. Before the first line the first position
+/// applies; after the last, the last one (the last tween ends on it).
+pub fn with_track(e: &mut Effect, movs: &[Motion]) {
+    let mut done: Vec<&str> = Vec::new();
     for m in movs {
-        if feitas.contains(&m.anchor.as_str()) {
+        if done.contains(&m.anchor.as_str()) {
             continue;
         }
-        feitas.push(&m.anchor);
-        let linhas: Vec<&Motion> = movs.iter().filter(|x| x.anchor == m.anchor).collect();
-        let filhos: Vec<(String, [f64; 3])> = e
+        done.push(&m.anchor);
+        let lines: Vec<&Motion> = movs.iter().filter(|x| x.anchor == m.anchor).collect();
+        let children: Vec<(String, [f64; 3])> = e
             .objects
             .iter()
             .filter(|o| matches!(o.class_name.as_str(), "Attachment" | "Part"))
-            .filter(|o| matches!(&o.parent, Parent::Anchor { name: nome, .. } if *nome == m.anchor))
-            .map(|o| (o.name.clone(), deslocamento(o)))
+            .filter(|o| matches!(&o.parent, Parent::Anchor { name, .. } if *name == m.anchor))
+            .map(|o| (o.name.clone(), offset(o)))
             .collect();
-        for (nome, d) in filhos {
+        for (name, d) in children {
             let txt = |p: [f64; 3]| format!("({}, {}, {})", p[0] + d[0], p[1] + d[1], p[2] + d[2]);
-            let mut novos = vec![Event {
+            let mut new_events = vec![Event {
                 line: 0,
                 t: 0.0,
-                action: Action::Set { obj: nome.clone(), prop: "Position".into(), value: txt(linhas[0].pos) },
+                action: Action::Set { obj: name.clone(), prop: "Position".into(), value: txt(lines[0].pos) },
             }];
-            for w in linhas.windows(2) {
-                novos.push(Event {
+            for w in lines.windows(2) {
+                new_events.push(Event {
                     line: 0,
                     t: w[0].t,
                     action: Action::Tween {
-                        obj: nome.clone(),
+                        obj: name.clone(),
                         prop: "Position".into(),
                         from: txt(w[0].pos),
                         to: txt(w[1].pos),
@@ -701,16 +701,16 @@ pub fn com_trilha(e: &mut Effect, movs: &[Motion]) {
                     },
                 });
             }
-            e.timeline.extend(novos);
+            e.timeline.extend(new_events);
         }
     }
 }
 
-/// Curva do TweenService: `estilo` (Quad se ausente) e `dir` (Out se ausente).
-/// 🟡 estilos sem fórmula aqui (Bounce, Elastic, ...) caem para Linear.
-fn easing(estilo: &str, dir: &str, p: f64) -> f64 {
-    let entra = |q: f64| -> f64 {
-        match estilo {
+/// TweenService curve: `style` (Quad if absent) and `direction` (Out if absent).
+/// 🟡 styles without a formula here (Bounce, Elastic, ...) fall back to Linear.
+fn easing(style: &str, direction: &str, p: f64) -> f64 {
+    let enter = |q: f64| -> f64 {
+        match style {
             "Quad" => q * q,
             "Cubic" => q.powi(3),
             "Quart" => q.powi(4),
@@ -720,42 +720,42 @@ fn easing(estilo: &str, dir: &str, p: f64) -> f64 {
             "Exponential" if q == 0.0 => 0.0,
             "Exponential" => 2f64.powf(10.0 * (q - 1.0)),
             "Back" => 2.70158 * q.powi(3) - 1.70158 * q * q,
-            _ => q, // Linear, e os estilos sem curva aqui (ponytail)
+            _ => q, // Linear, and styles without a curve here (ponytail)
         }
     };
-    match dir {
-        "In" => entra(p),
-        "InOut" if p < 0.5 => entra(2.0 * p) / 2.0,
-        "InOut" => 1.0 - entra(2.0 - 2.0 * p) / 2.0,
-        _ => 1.0 - entra(1.0 - p), // Out, padrão
+    match direction {
+        "In" => enter(p),
+        "InOut" if p < 0.5 => enter(2.0 * p) / 2.0,
+        "InOut" => 1.0 - enter(2.0 - 2.0 * p) / 2.0,
+        _ => 1.0 - enter(1.0 - p), // Out, default
     }
 }
 
-/// Value da sequência de números em `t` (0..1). Cada ponto vale `valor + envelope sorteado`.
-pub fn avaliar_seq(seq: &[[f64; 3]], env: &[f64], t: f64) -> f64 {
-    let pts: Vec<(f64, f64)> = seq
+/// Value of the number sequence at `t` (0..1). Each point is worth `value + drawn envelope`.
+pub fn eval_seq(seq: &[[f64; 3]], env: &[f64], t: f64) -> f64 {
+    let points: Vec<(f64, f64)> = seq
         .iter()
         .enumerate()
         .map(|(i, p)| (p[0], p[1] + env.get(i).copied().unwrap_or(0.0)))
         .collect();
-    if pts.is_empty() {
+    if points.is_empty() {
         return 0.0;
     }
-    if t <= pts[0].0 {
-        return pts[0].1;
+    if t <= points[0].0 {
+        return points[0].1;
     }
-    for w in pts.windows(2) {
+    for w in points.windows(2) {
         let ((t0, v0), (t1, v1)) = (w[0], w[1]);
         if t <= t1 {
             let k = if t1 > t0 { (t - t0) / (t1 - t0) } else { 1.0 };
             return v0 + (v1 - v0) * k;
         }
     }
-    pts[pts.len() - 1].1
+    points[points.len() - 1].1
 }
 
-/// Cor da sequência de cores em `t` (0..1), interpolada canal a canal, em 0..1.
-pub fn avaliar_cor(seq: &[(f64, [u8; 3])], t: f64) -> [f32; 3] {
+/// Color of the color sequence at `t` (0..1), interpolated channel by channel, in 0..1.
+pub fn eval_color(seq: &[(f64, [u8; 3])], t: f64) -> [f32; 3] {
     let norm = |c: [u8; 3]| c.map(|x| x as f32 / 255.0);
     if seq.is_empty() {
         return [0.0; 3];
@@ -774,253 +774,253 @@ pub fn avaliar_cor(seq: &[(f64, [u8; 3])], t: f64) -> [f32; 3] {
     norm(seq[seq.len() - 1].1)
 }
 
-/// Cria uma partícula de `f`, sorteando vida, velocidade, spread, rotação e envelopes.
-/// 🟡 Emissão: aproximação, a calibrar no Studio (sorteios uniformes, spread em ±metade do ângulo).
-fn criar(f: &Fonte, rng: &mut Rng) -> Particula {
-    let aj = &f.aj;
-    // 🟡 aproximação, a calibrar no Studio: vida, velocidade e direção sorteadas uniformes nas faixas.
-    let vida = rng.uniforme(aj.vida.0, aj.vida.1);
-    let velocidade = rng.uniforme(aj.velocidade.0, aj.velocidade.1);
-    // 🟢 medido: SpreadAngle em graus é ±valor, ângulos uniformes em [-s, s] em cada eixo.
-    let ax = rng.uniforme(-aj.spread[0], aj.spread[0]).to_radians();
-    let ay = rng.uniforme(-aj.spread[1], aj.spread[1]).to_radians();
-    let d = girar(f.em.giro, desviar(aj.direcao, ax, ay));
-    // 🟡 rotação inicial e velocidade de rotação uniformes nas faixas; a prévia só guarda o valor.
-    let rot0 = rng.uniforme(aj.rot.0, aj.rot.1);
-    let rotvel = rng.uniforme(aj.rotvel.0, aj.rotvel.1);
-    Particula {
-        emissor: f.em.nome.clone(),
-        pos: f.em.pos,
-        vel: d.map(|x| x * velocidade),
-        idade: 0.0,
-        vida,
+/// Creates a particle from `f`, drawing life, speed, spread, rotation and envelopes.
+/// 🟡 Emission: approximation, to calibrate in Studio (uniform draws, spread at ±half the angle).
+fn create(f: &Source, rng: &mut Rng) -> Particle {
+    let settings = &f.settings;
+    // 🟡 approximation, to calibrate in Studio: life, speed and direction drawn uniformly within the ranges.
+    let life = rng.uniform(settings.life.0, settings.life.1);
+    let speed = rng.uniform(settings.speed.0, settings.speed.1);
+    // 🟢 measured: SpreadAngle in degrees is ±value, angles uniform in [-s, s] on each axis.
+    let ax = rng.uniform(-settings.spread[0], settings.spread[0]).to_radians();
+    let ay = rng.uniform(-settings.spread[1], settings.spread[1]).to_radians();
+    let d = rotate(f.emitter.rotation, deflect(settings.direction, ax, ay));
+    // 🟡 initial rotation and rotation speed uniform within the ranges; the preview only keeps the value.
+    let rot0 = rng.uniform(settings.rot.0, settings.rot.1);
+    let rotvel = rng.uniform(settings.rotvel.0, settings.rotvel.1);
+    Particle {
+        emitter: f.emitter.name.clone(),
+        pos: f.emitter.pos,
+        vel: d.map(|x| x * speed),
+        age: 0.0,
+        life,
         rot0,
         rotvel,
-        // 🟡 envelope: uniforme em [-e, e] por ponto da sequência.
-        env_size: f.em.tamanho.iter().map(|p| rng.uniforme(-p[2], p[2])).collect(),
-        env_transp: f.em.transp.iter().map(|p| rng.uniforme(-p[2], p[2])).collect(),
-        env_squash: f.em.squash.iter().map(|p| rng.uniforme(-p[2], p[2])).collect(),
+        // 🟡 envelope: uniform in [-e, e] per point of the sequence.
+        env_size: f.emitter.size.iter().map(|p| rng.uniform(-p[2], p[2])).collect(),
+        env_transparency: f.emitter.transparency.iter().map(|p| rng.uniform(-p[2], p[2])).collect(),
+        env_squash: f.emitter.squash.iter().map(|p| rng.uniform(-p[2], p[2])).collect(),
     }
 }
 
-/// Desvia `d` como o Studio, com eixos do mundo (o emissor não gira): a componente X gira em torno
-/// de X, e a componente Y gira em torno de `d × X` normalizado (🟢 medido para Top e Front).
-/// Se `d` é ±X, o eixo X vira Y no lugar de X (🟡 não medido).
-fn desviar(d: [f64; 3], ax: f64, ay: f64) -> [f64; 3] {
+/// Deflects `d` like Studio, with world axes (the emitter does not rotate): the X component rotates around X,
+/// and the Y component rotates around `d × X` normalized (🟢 measured for Top and Front).
+/// If `d` is ±X, the X axis becomes Y in place of X (🟡 not measured).
+fn deflect(d: [f64; 3], ax: f64, ay: f64) -> [f64; 3] {
     const X: [f64; 3] = [1.0, 0.0, 0.0];
     const Y: [f64; 3] = [0.0, 1.0, 0.0];
-    let eixo_x = if d[1].abs() + d[2].abs() < 1e-9 { Y } else { X };
-    let c = cruz(d, eixo_x);
-    let n = produto(c, c).sqrt();
+    let x_axis = if d[1].abs() + d[2].abs() < 1e-9 { Y } else { X };
+    let c = cross(d, x_axis);
+    let n = dot(c, c).sqrt();
     let k = c.map(|x| x / n);
-    rodriga(rodriga(d, eixo_x, ax), k, ay)
+    rodrigues(rodrigues(d, x_axis, ax), k, ay)
 }
 
-/// Rotação de `x` em torno do eixo unitário `k`, ângulo `th` em radianos (Rodrigues).
-fn rodriga(x: [f64; 3], k: [f64; 3], th: f64) -> [f64; 3] {
+/// Rotation of `x` around the unit axis `k`, angle `th` in radians (Rodrigues).
+fn rodrigues(x: [f64; 3], k: [f64; 3], th: f64) -> [f64; 3] {
     let (c, s) = (th.cos(), th.sin());
-    let kx = cruz(k, x);
-    let kd = produto(k, x);
+    let kx = cross(k, x);
+    let kd = dot(k, x);
     std::array::from_fn(|i| x[i] * c + kx[i] * s + k[i] * kd * (1.0 - c))
 }
 
-fn cruz(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
-fn produto(a: [f64; 3], b: [f64; 3]) -> f64 {
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// Posição do pai Attachment de `o`.
-fn pos_do_pai(e: &Effect, o: &Object) -> [f64; 3] {
+/// Position of `o`'s parent Attachment.
+fn parent_pos(e: &Effect, o: &Object) -> [f64; 3] {
     let Parent::Object(att) = &o.parent else {
         return [0.0; 3];
     };
     match e.objects.iter().find(|x| x.name == *att) {
-        Some(a) => pos_attachment(a),
+        Some(a) => attachment_pos(a),
         None => [0.0; 3],
     }
 }
 
-/// Posição de um Attachment: âncora + offset. Sem rotação. Attachment dentro de Part fica na origem.
-fn pos_attachment(a: &Object) -> [f64; 3] {
+/// Position of an Attachment: anchor + offset. No rotation. Attachment inside a Part stays at the origin.
+fn attachment_pos(a: &Object) -> [f64; 3] {
     match &a.parent {
-        Parent::Anchor { name: nome, .. } => {
-            let base = ancora(nome);
-            let d = deslocamento(a);
+        Parent::Anchor { name, .. } => {
+            let base = anchor(name);
+            let d = offset(a);
             std::array::from_fn(|i| base[i] + d[i])
         }
         Parent::Object(_) => [0.0; 3],
     }
 }
 
-/// Rotação do Attachment `a` (`rot`); identidade se não tem.
-fn giro_attachment(a: &Object) -> M3 {
+/// Rotation of Attachment `a` (`rot`); identity if it has none.
+fn attachment_rotation(a: &Object) -> M3 {
     match &a.parent {
-        Parent::Anchor { rot: Some(t), .. } => giro(v3(lerv(&Type::Vector3, t, &[]))),
-        _ => giro([0.0; 3]),
+        Parent::Anchor { rot: Some(t), .. } => rotation_matrix(v3(parse_value(&Type::Vector3, t, &[]))),
+        _ => rotation_matrix([0.0; 3]),
     }
 }
 
-/// Offset `at (x,y,z)` de um filho de âncora; zero se não tem.
-fn deslocamento(a: &Object) -> [f64; 3] {
+/// `at (x,y,z)` offset of an anchor child; zero if it has none.
+fn offset(a: &Object) -> [f64; 3] {
     match &a.parent {
-        Parent::Anchor { pos: Some(t), .. } => v3(lerv(&Type::Vector3, t, &[])),
+        Parent::Anchor { pos: Some(t), .. } => v3(parse_value(&Type::Vector3, t, &[])),
         _ => [0.0; 3],
     }
 }
 
-fn pos_att(atts: &[Att], nome: &str) -> [f64; 3] {
-    atts.iter().find(|a| a.nome == nome).map_or([0.0; 3], |a| a.pos)
+fn att_pos(attachments: &[Attachment], name: &str) -> [f64; 3] {
+    attachments.iter().find(|a| a.name == name).map_or([0.0; 3], |a| a.pos)
 }
 
 fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
 }
 
-/// Comprimento do rastro: soma das distâncias entre pontos seguidos do A0.
-fn comprimento(pontos: &[Ponto]) -> f64 {
-    pontos.windows(2).map(|w| dist(w[0].a0, w[1].a0)).sum()
+/// Trail length: sum of distances between consecutive A0 points.
+fn length(points: &[Point]) -> f64 {
+    points.windows(2).map(|w| dist(w[0].a0, w[1].a0)).sum()
 }
 
-/// Beam com os padrões do banco quando a prop falta. Attachment0 e Attachment1 vêm do texto cru.
-fn feixe(e: &Effect, o: &Object) -> Feixe {
+/// Beam with the bank defaults when the prop is missing. Attachment0 and Attachment1 come from the raw text.
+fn beam(e: &Effect, o: &Object) -> BeamDraw {
     let pal = &e.palettes;
-    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
-    Feixe {
-        nome: o.name.clone(),
+    let p = |name: &str, default: &str| read_prop(o, name, default, pal);
+    BeamDraw {
+        name: o.name.clone(),
         att0: att_prop(o, "Attachment0"),
         att1: att_prop(o, "Attachment1"),
-        ativo: matches!(p("Enabled", "true"), Value::Bool(true)),
-        segmentos: num(p("Segments", "10")).max(1.0) as usize,
-        curva: [num(p("CurveSize0", "0")), num(p("CurveSize1", "0"))],
-        largura: [num(p("Width0", "1")), num(p("Width1", "1"))],
-        cor: seq_cor(p("Color", "#FFFFFF")),
-        transp: seq_num(p("Transparency", "[0:0, 1:0]")),
-        emissao_luz: num(p("LightEmission", "0")),
-        brilho: num(p("Brightness", "1")),
-        textura: textura(e, o),
-        modo: texto(p("TextureMode", "Wrap")),
-        comprimento_textura: num(p("TextureLength", "1")),
-        vel_textura: num(p("TextureSpeed", "0")),
+        active: matches!(p("Enabled", "true"), Value::Bool(true)),
+        segments: num(p("Segments", "10")).max(1.0) as usize,
+        curve: [num(p("CurveSize0", "0")), num(p("CurveSize1", "0"))],
+        width: [num(p("Width0", "1")), num(p("Width1", "1"))],
+        color: seq_color(p("Color", "#FFFFFF")),
+        transparency: seq_num(p("Transparency", "[0:0, 1:0]")),
+        light_emission: num(p("LightEmission", "0")),
+        brightness: num(p("Brightness", "1")),
+        texture: texture(e, o),
+        mode: text(p("TextureMode", "Wrap")),
+        texture_length: num(p("TextureLength", "1")),
+        texture_speed: num(p("TextureSpeed", "0")),
     }
 }
 
-/// Trail com os padrões do banco (Lifetime 2 e MinLength 0.1 são os da prévia).
-fn rastro(e: &Effect, o: &Object) -> Rastro {
+/// Trail with the bank defaults (Lifetime 2 and MinLength 0.1 are the preview's).
+fn trail(e: &Effect, o: &Object) -> TrailMark {
     let pal = &e.palettes;
-    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
-    Rastro {
-        nome: o.name.clone(),
+    let p = |name: &str, default: &str| read_prop(o, name, default, pal);
+    TrailMark {
+        name: o.name.clone(),
         att0: att_prop(o, "Attachment0"),
         att1: att_prop(o, "Attachment1"),
-        cor: seq_cor(p("Color", "#FFFFFF")),
-        transp: seq_num(p("Transparency", "[0:0, 1:0]")),
-        escala_largura: seq_num(p("WidthScale", "[0:1, 1:1]")),
-        vida: num(p("Lifetime", "2")),
-        min_comp: num(p("MinLength", "0.1")),
-        max_comp: num(p("MaxLength", "0")),
-        pontos: Vec::new(),
-        ultimo: ([0.0; 3], [0.0; 3]),
+        color: seq_color(p("Color", "#FFFFFF")),
+        transparency: seq_num(p("Transparency", "[0:0, 1:0]")),
+        width_scale: seq_num(p("WidthScale", "[0:1, 1:1]")),
+        life: num(p("Lifetime", "2")),
+        min_length: num(p("MinLength", "0.1")),
+        max_length: num(p("MaxLength", "0")),
+        points: Vec::new(),
+        last: ([0.0; 3], [0.0; 3]),
     }
 }
 
-/// Part com os padrões do banco (Roblox 741): Size (4, 1.2, 2), Color #A3A2A5, Transparency 0, Material Plastic.
-/// O SpecialMesh filho decide a forma: Sphere é esfera; o resto (Brick, Cylinder, FileMesh, ...) vira caixa (🟡).
-fn parte(e: &Effect, o: &Object) -> Parte {
+/// Part with the bank defaults (Roblox 741): Size (4, 1.2, 2), Color #A3A2A5, Transparency 0, Material Plastic.
+/// The child SpecialMesh decides the shape: Sphere is a sphere; the rest (Brick, Cylinder, FileMesh, ...) becomes a box (🟡).
+fn part(e: &Effect, o: &Object) -> PartDraw {
     let pal = &e.palettes;
-    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
-    let forma = match tipo_malha(e, o).as_deref() {
-        Some("Sphere") => Forma::Esfera,
-        _ => Forma::Caixa,
+    let p = |name: &str, default: &str| read_prop(o, name, default, pal);
+    let shape = match mesh_type(e, o).as_deref() {
+        Some("Sphere") => Shape::Sphere,
+        _ => Shape::Box,
     };
-    let escala = malha_da(e, o).map_or([1.0; 3], |m| v3(ler_prop(m, "Scale", "(1, 1, 1)", pal)));
-    Parte {
-        nome: o.name.clone(),
-        pos: pos_attachment(o),
-        tamanho: v3(p("Size", "(4, 1.2, 2)")),
-        transp: num(p("Transparency", "0")),
-        cor: cor(p("Color", "#A3A2A5")),
-        neon: texto(p("Material", "Plastic")) == "Neon",
-        forma,
-        escala,
+    let scale = mesh_of(e, o).map_or([1.0; 3], |m| v3(read_prop(m, "Scale", "(1, 1, 1)", pal)));
+    PartDraw {
+        name: o.name.clone(),
+        pos: attachment_pos(o),
+        size: v3(p("Size", "(4, 1.2, 2)")),
+        transparency: num(p("Transparency", "0")),
+        color: color(p("Color", "#A3A2A5")),
+        neon: text(p("Material", "Plastic")) == "Neon",
+        shape,
+        scale,
     }
 }
 
-/// SpecialMesh filho direto da Part, se houver.
-fn malha_da<'a>(e: &'a Effect, parte: &Object) -> Option<&'a Object> {
-    e.objects.iter().find(|m| m.class_name == "SpecialMesh" && m.parent == Parent::Object(parte.name.clone()))
+/// Direct SpecialMesh child of the Part, if any.
+fn mesh_of<'a>(e: &'a Effect, part: &Object) -> Option<&'a Object> {
+    e.objects.iter().find(|m| m.class_name == "SpecialMesh" && m.parent == Parent::Object(part.name.clone()))
 }
 
-/// MeshType do SpecialMesh filho da Part, lido com paleta (padrão Head). None se a Part não tem SpecialMesh.
-/// Fonte única para a forma na prévia e para o aviso de FileMesh.
-pub fn tipo_malha(e: &Effect, parte: &Object) -> Option<String> {
-    malha_da(e, parte).map(|m| texto(ler_prop(m, "MeshType", "Head", &e.palettes)))
+/// MeshType of the Part's child SpecialMesh, read with palette (default Head). None if the Part has no SpecialMesh.
+/// Single source for the shape in the preview and for the FileMesh warning.
+pub fn mesh_type(e: &Effect, part: &Object) -> Option<String> {
+    mesh_of(e, part).map(|m| text(read_prop(m, "MeshType", "Head", &e.palettes)))
 }
 
-/// Highlight com os padrões do banco: FillColor vermelho, FillTransparency 0.5, OutlineColor branco, OutlineTransparency 0.
-fn destaque(e: &Effect, o: &Object) -> Destaque {
+/// Highlight with the bank defaults: FillColor red, FillTransparency 0.5, OutlineColor white, OutlineTransparency 0.
+fn highlight(e: &Effect, o: &Object) -> Highlighted {
     let pal = &e.palettes;
-    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
-    Destaque {
-        nome: o.name.clone(),
-        ativo: matches!(p("Enabled", "true"), Value::Bool(true)),
-        cor_fundo: cor(p("FillColor", "#FF0000")),
-        transp_fundo: num(p("FillTransparency", "0.5")),
-        cor_contorno: cor(p("OutlineColor", "#FFFFFF")),
-        transp_contorno: num(p("OutlineTransparency", "0")),
+    let p = |name: &str, default: &str| read_prop(o, name, default, pal);
+    Highlighted {
+        name: o.name.clone(),
+        active: matches!(p("Enabled", "true"), Value::Bool(true)),
+        fill_color: color(p("FillColor", "#FF0000")),
+        fill_transparency: num(p("FillTransparency", "0.5")),
+        outline_color: color(p("OutlineColor", "#FFFFFF")),
+        outline_transparency: num(p("OutlineTransparency", "0")),
     }
 }
 
-/// ColorCorrectionEffect com os padrões do banco: Brightness, Contrast e Saturation 0, TintColor branco.
-fn cor_tela(e: &Effect, o: &Object) -> CorTela {
+/// ColorCorrectionEffect with the bank defaults: Brightness, Contrast and Saturation 0, TintColor white.
+fn screen_color(e: &Effect, o: &Object) -> ScreenColor {
     let pal = &e.palettes;
-    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
-    CorTela {
-        nome: o.name.clone(),
-        ativo: matches!(p("Enabled", "true"), Value::Bool(true)),
-        brilho: num(p("Brightness", "0")),
-        contraste: num(p("Contrast", "0")),
-        saturacao: num(p("Saturation", "0")),
-        tom: cor(p("TintColor", "#FFFFFF")),
+    let p = |name: &str, default: &str| read_prop(o, name, default, pal);
+    ScreenColor {
+        name: o.name.clone(),
+        active: matches!(p("Enabled", "true"), Value::Bool(true)),
+        brightness: num(p("Brightness", "0")),
+        contrast: num(p("Contrast", "0")),
+        saturation: num(p("Saturation", "0")),
+        tint: color(p("TintColor", "#FFFFFF")),
     }
 }
 
-/// BloomEffect com os padrões do banco: Intensity 0.4, Size 24, Threshold 0.95.
-fn bloom_tela(e: &Effect, o: &Object) -> BloomTela {
+/// BloomEffect with the bank defaults: Intensity 0.4, Size 24, Threshold 0.95.
+fn screen_bloom(e: &Effect, o: &Object) -> ScreenBloom {
     let pal = &e.palettes;
-    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
-    BloomTela {
-        nome: o.name.clone(),
-        ativo: matches!(p("Enabled", "true"), Value::Bool(true)),
-        limiar: num(p("Threshold", "0.95")),
-        tamanho: num(p("Size", "24")),
-        intensidade: num(p("Intensity", "0.4")),
+    let p = |name: &str, default: &str| read_prop(o, name, default, pal);
+    ScreenBloom {
+        name: o.name.clone(),
+        active: matches!(p("Enabled", "true"), Value::Bool(true)),
+        threshold: num(p("Threshold", "0.95")),
+        size: num(p("Size", "24")),
+        intensity: num(p("Intensity", "0.4")),
     }
 }
 
-/// Nome do Attachment ligado por `prop` (Attachment0 ou Attachment1).
+/// Name of the Attachment linked by `prop` (Attachment0 or Attachment1).
 fn att_prop(o: &Object, prop: &str) -> String {
     o.props.iter().find(|p| p.name == prop).map_or(String::new(), |p| p.value.trim().to_string())
 }
 
-/// Âncoras da cena de prévia (genérica, não é medida do Roblox).
-fn ancora(nome: &str) -> [f64; 3] {
-    match nome {
+/// Anchors of the preview scene (generic, not measured from Roblox).
+fn anchor(name: &str) -> [f64; 3] {
+    match name {
         "hand" | "weapon.base" => [1.5, 0.0, -1.0],
         "weapon.tip" => [1.5, 0.0, -5.0],
         "target" => [0.0, 0.0, -10.0],
-        _ => [0.0; 3], // root e world
+        _ => [0.0; 3], // root and world
     }
 }
 
-/// Monta o emissor e seus ajustes, com os padrões do banco quando a prop falta.
-/// Squash (padrão `[0:0, 1:0]` do banco, sem deformação) é lido como sequência, como Size.
-fn fonte(e: &Effect, o: &Object, pos: [f64; 3]) -> Fonte {
+/// Builds the emitter and its settings, with the bank defaults when the prop is missing.
+/// Squash (bank default `[0:0, 1:0]`, no deformation) is read as a sequence, like Size.
+fn source(e: &Effect, o: &Object, pos: [f64; 3]) -> Source {
     let pal = &e.palettes;
-    let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
-    let direcao = match texto(p("EmissionDirection", "Top")).as_str() {
+    let p = |name: &str, default: &str| read_prop(o, name, default, pal);
+    let direction = match text(p("EmissionDirection", "Top")).as_str() {
         "Bottom" => [0.0, -1.0, 0.0],
         "Front" => [0.0, 0.0, -1.0],
         "Back" => [0.0, 0.0, 1.0],
@@ -1029,85 +1029,85 @@ fn fonte(e: &Effect, o: &Object, pos: [f64; 3]) -> Fonte {
         _ => [0.0, 1.0, 0.0], // Top
     };
     let spread = v2(p("SpreadAngle", "(0, 0)"));
-    // Attachment pai com rot gira a emissão. Sem pai Attachment, a identidade.
-    let giro_pai = match &o.parent {
-        Parent::Object(att) => e.objects.iter().find(|x| x.name == *att).map_or(giro([0.0; 3]), giro_attachment),
-        Parent::Anchor { .. } => giro([0.0; 3]),
+    // Parent Attachment with rot rotates the emission. Without an Attachment parent, identity.
+    let parent_rotation = match &o.parent {
+        Parent::Object(att) => e.objects.iter().find(|x| x.name == *att).map_or(rotation_matrix([0.0; 3]), attachment_rotation),
+        Parent::Anchor { .. } => rotation_matrix([0.0; 3]),
     };
-    Fonte {
-        em: Emissor {
-            nome: o.name.clone(),
+    Source {
+        emitter: Emitter {
+            name: o.name.clone(),
             pos,
-            giro: giro_pai,
-            tamanho: seq_num(p("Size", "[0:1, 1:1]")),
-            transp: seq_num(p("Transparency", "[0:0, 1:0]")),
+            rotation: parent_rotation,
+            size: seq_num(p("Size", "[0:1, 1:1]")),
+            transparency: seq_num(p("Transparency", "[0:0, 1:0]")),
             squash: seq_num(p("Squash", "[0:0, 1:0]")),
-            cor: seq_cor(p("Color", "#FFFFFF")),
-            emissao_luz: num(p("LightEmission", "0")),
-            brilho: num(p("Brightness", "1")),
-            orientacao: texto(p("Orientation", "FacingCamera")),
-            textura: textura(e, o),
-            grade: grade(&texto(p("FlipbookLayout", "None"))),
-            modo_flip: texto(p("FlipbookMode", "Loop")),
-            fps_flip: faixa(p("FlipbookFramerate", "1..1")),
+            color: seq_color(p("Color", "#FFFFFF")),
+            light_emission: num(p("LightEmission", "0")),
+            brightness: num(p("Brightness", "1")),
+            orientation: text(p("Orientation", "FacingCamera")),
+            texture: texture(e, o),
+            grid: grid(&text(p("FlipbookLayout", "None"))),
+            flip_mode: text(p("FlipbookMode", "Loop")),
+            flip_fps: range(p("FlipbookFramerate", "1..1")),
             zoffset: num(p("ZOffset", "0")),
         },
-        aj: Ajustes {
+        settings: Settings {
             rate: num(p("Rate", "20")),
-            ativo: matches!(p("Enabled", "true"), Value::Bool(true)), // padrão do banco 0.741: true
-            vida: faixa(p("Lifetime", "5..10")),
-            velocidade: faixa(p("Speed", "5..5")),
-            direcao,
+            active: matches!(p("Enabled", "true"), Value::Bool(true)), // bank default 0.741: true
+            life: range(p("Lifetime", "5..10")),
+            speed: range(p("Speed", "5..5")),
+            direction,
             spread: [spread[0], spread[1]],
             drag: num(p("Drag", "0")),
-            aceleracao: v3(p("Acceleration", "(0, 0, 0)")),
-            rot: faixa(p("Rotation", "0..0")),
-            rotvel: faixa(p("RotSpeed", "0..0")),
-            escala_tempo: num(p("TimeScale", "1")),
+            acceleration: v3(p("Acceleration", "(0, 0, 0)")),
+            rot: range(p("Rotation", "0..0")),
+            rotvel: range(p("RotSpeed", "0..0")),
+            time_scale: num(p("TimeScale", "1")),
         },
-        acumulo: 0.0,
+        accum: 0.0,
     }
 }
 
-/// Texto da prop, ou o padrão, lido como o tipo do banco (com paleta).
-fn ler_prop(o: &Object, nome: &str, padrao: &str, pal: &[Palette]) -> Value {
-    let txt = o.props.iter().find(|p| p.name == nome).map_or(padrao, |p| p.value.as_str());
-    let tipo = schema::prop(&o.class_name, nome).expect("prop checada pelo check").ty;
-    lerv(&tipo, txt, pal)
+/// Prop text, or the default, read as the bank type (with palette).
+fn read_prop(o: &Object, name: &str, default: &str, pal: &[Palette]) -> Value {
+    let txt = o.props.iter().find(|p| p.name == name).map_or(default, |p| p.value.as_str());
+    let ty = schema::prop(&o.class_name, name).expect("prop checked by check").ty;
+    parse_value(&ty, txt, pal)
 }
 
-fn lerv(tipo: &Type, txt: &str, pal: &[Palette]) -> Value {
-    value::parse(tipo, &com_paleta(txt, pal)).expect("valor checado pelo check")
+fn parse_value(ty: &Type, txt: &str, pal: &[Palette]) -> Value {
+    value::parse(ty, &with_palette(txt, pal)).expect("value checked by check")
 }
 
-/// Troca `paleta.n` pela cor. Mesma regra de `resolver_paletas` do check.rs (privada lá).
-fn com_paleta(txt: &str, pal: &[Palette]) -> String {
+/// Replaces `palette.n` with the color. Same rule as the palette resolver in check.rs (private there).
+fn with_palette(txt: &str, pal: &[Palette]) -> String {
     let mut out = String::new();
-    let mut palavra = String::new();
+    let mut word = String::new();
     for ch in txt.chars() {
         if ch.is_alphanumeric() || ch == '_' || ch == '.' {
-            palavra.push(ch);
+            word.push(ch);
         } else {
-            out.push_str(&troca(&palavra, pal));
-            palavra.clear();
+            out.push_str(&swap(&word, pal));
+            word.clear();
             out.push(ch);
         }
     }
-    out.push_str(&troca(&palavra, pal));
+    out.push_str(&swap(&word, pal));
     out
 }
 
-fn troca(p: &str, pal: &[Palette]) -> String {
-    let cor = p.split_once('.').and_then(|(nome, n)| {
-        let paleta = pal.iter().find(|x| x.name == nome)?;
+fn swap(p: &str, pal: &[Palette]) -> String {
+    let found = p.split_once('.').and_then(|(name, n)| {
+        let palette = pal.iter().find(|x| x.name == name)?;
         let i = n.parse::<usize>().ok()?.checked_sub(1)?;
-        paleta.colors.get(i)
+        palette.colors.get(i)
     });
-    cor.cloned().unwrap_or_else(|| p.to_string())
+    found.cloned().unwrap_or_else(|| p.to_string())
 }
 
-/// Textura: nome declarado (`texture x = ...`) ou texto entre aspas / rbxassetid.
-fn textura(e: &Effect, o: &Object) -> Option<String> {
+/// Texture: declared name (`texture x = ...`) or text in quotes / rbxassetid.
+fn texture(e: &Effect, o: &Object) -> Option<String> {
     let txt = o.props.iter().find(|p| p.name == "Texture")?.value.trim();
     if let Some(t) = e.textures.iter().find(|t| t.name == txt) {
         return Some(t.path.clone());
@@ -1118,8 +1118,8 @@ fn textura(e: &Effect, o: &Object) -> Option<String> {
     }
 }
 
-/// 🟡 `GridAxB` vira (A, B); os outros layouts (None, ...) contam como 1x1.
-fn grade(layout: &str) -> (u32, u32) {
+/// 🟡 `GridAxB` becomes (A, B); the other layouts (None, ...) count as 1x1.
+fn grid(layout: &str) -> (u32, u32) {
     layout
         .strip_prefix("Grid")
         .and_then(|r| r.split_once('x'))
@@ -1130,227 +1130,227 @@ fn grade(layout: &str) -> (u32, u32) {
 fn num(v: Value) -> f64 {
     match v {
         Value::Num(n) => n,
-        _ => unreachable!("tipo checado pelo esquema"),
+        _ => unreachable!("type checked by schema"),
     }
 }
 
-fn faixa(v: Value) -> (f64, f64) {
+fn range(v: Value) -> (f64, f64) {
     match v {
         Value::Range(a, b) => (a, b),
-        _ => unreachable!("tipo checado pelo esquema"),
+        _ => unreachable!("type checked by schema"),
     }
 }
 
 fn v2(v: Value) -> [f64; 2] {
     match v {
         Value::V2(p) => p,
-        _ => unreachable!("tipo checado pelo esquema"),
+        _ => unreachable!("type checked by schema"),
     }
 }
 
 fn v3(v: Value) -> [f64; 3] {
     match v {
         Value::V3(p) => p,
-        _ => unreachable!("tipo checado pelo esquema"),
+        _ => unreachable!("type checked by schema"),
     }
 }
 
 fn seq_num(v: Value) -> Vec<[f64; 3]> {
     match v {
         Value::SeqNum(p) => p,
-        _ => unreachable!("tipo checado pelo esquema"),
+        _ => unreachable!("type checked by schema"),
     }
 }
 
-fn seq_cor(v: Value) -> Vec<(f64, [u8; 3])> {
+fn seq_color(v: Value) -> Vec<(f64, [u8; 3])> {
     match v {
         Value::SeqColor(p) => p,
-        _ => unreachable!("tipo checado pelo esquema"),
+        _ => unreachable!("type checked by schema"),
     }
 }
 
-fn cor(v: Value) -> [u8; 3] {
+fn color(v: Value) -> [u8; 3] {
     match v {
         Value::Color(c) => c,
-        _ => unreachable!("tipo checado pelo esquema"),
+        _ => unreachable!("type checked by schema"),
     }
 }
 
-fn texto(v: Value) -> String {
+fn text(v: Value) -> String {
     match v {
         Value::Enum(s) | Value::Text(s) => s,
-        _ => unreachable!("tipo checado pelo esquema"),
+        _ => unreachable!("type checked by schema"),
     }
 }
 
 #[cfg(test)]
-mod testes {
+mod tests {
     use super::*;
     use crate::format;
 
     const SLASH: &str = include_str!("../examples/slash.glint");
 
     fn slash() -> Sim {
-        Sim::nova(&format::parse(SLASH).expect("slash.glint lê"))
+        Sim::new(&format::parse(SLASH).expect("slash.glint reads"))
     }
 
     #[test]
-    fn por_golpe_vem_do_formato() {
-        assert!(slash().por_golpe);
+    fn per_hit_comes_from_format() {
+        assert!(slash().per_hit);
     }
 
-    fn ate(s: &mut Sim, t: f64) {
-        while s.agora() < t {
-            s.passo(1.0 / 60.0);
+    fn until(s: &mut Sim, t: f64) {
+        while s.now() < t {
+            s.step(1.0 / 60.0);
         }
     }
 
     #[test]
-    fn contagem_de_vivas_no_tempo() {
+    fn alive_count_over_time() {
         let mut s = slash();
-        ate(&mut s, 0.1);
-        let conta = |n: &str| s.vivas().iter().filter(|p| p.emissor == n).count();
-        assert_eq!((conta("core"), conta("shadow"), conta("wind"), conta("sparks")), (1, 1, 4, 30));
-        ate(&mut s, 1.0);
-        assert!(s.vivas().is_empty());
+        until(&mut s, 0.1);
+        let count = |n: &str| s.alive().iter().filter(|p| p.emitter == n).count();
+        assert_eq!((count("core"), count("shadow"), count("wind"), count("sparks")), (1, 1, 4, 30));
+        until(&mut s, 1.0);
+        assert!(s.alive().is_empty());
     }
 
     #[test]
-    fn core_quase_parado() {
+    fn core_almost_still() {
         let mut s = slash();
-        ate(&mut s, 0.1);
-        let c = s.emissor("core").pos;
-        let p = s.vivas().iter().find(|p| p.emissor == "core").expect("core viva");
+        until(&mut s, 0.1);
+        let c = s.emitter("core").pos;
+        let p = s.alive().iter().find(|p| p.emitter == "core").expect("core alive");
         let d: f64 = (0..3).map(|i| (p.pos[i] - c[i]).powi(2)).sum::<f64>().sqrt();
-        assert!(d < 0.01, "core andou {d}");
+        assert!(d < 0.01, "core moved {d}");
     }
 
     #[test]
-    fn drag_deixa_faiscas_mais_perto_da_origem() {
-        let com = soma_faiscas(SLASH);
-        let sem = soma_faiscas(&SLASH.replace("Drag = 4.5", "Drag = 0"));
-        assert!(com < sem, "com drag {com}, sem {sem}");
+    fn drag_keeps_sparks_nearer_origin() {
+        let with = sum_sparks(SLASH);
+        let without = sum_sparks(&SLASH.replace("Drag = 4.5", "Drag = 0"));
+        assert!(with < without, "with drag {with}, without {without}");
     }
 
-    fn soma_faiscas(fonte: &str) -> f64 {
-        let mut s = Sim::nova(&format::parse(fonte).expect("lê"));
-        ate(&mut s, 0.3);
-        s.vivas()
+    fn sum_sparks(source: &str) -> f64 {
+        let mut s = Sim::new(&format::parse(source).expect("reads"));
+        until(&mut s, 0.3);
+        s.alive()
             .iter()
-            .filter(|p| p.emissor == "sparks")
+            .filter(|p| p.emitter == "sparks")
             .map(|p| p.pos.iter().map(|x| x * x).sum::<f64>().sqrt())
             .sum()
     }
 
-    /// Avança até `t` exato: passos de 1/60 e o último com o resto, sem passar de `t`.
-    fn ate_exato(s: &mut Sim, t: f64) {
-        while s.agora() + 1e-9 < t {
-            s.passo((t - s.agora()).min(1.0 / 60.0));
+    /// Advances to exactly `t`: steps of 1/60 and the last one with the remainder, without passing `t`.
+    fn until_exact(s: &mut Sim, t: f64) {
+        while s.now() + 1e-9 < t {
+            s.step((t - s.now()).min(1.0 / 60.0));
         }
     }
 
     #[test]
-    fn flash_sobe_e_desce() {
+    fn flash_rises_and_falls() {
         let mut s = slash();
-        ate_exato(&mut s, 0.04);
-        assert!((s.luzes()[0].2 - 5.0).abs() < 0.1, "brilho {}", s.luzes()[0].2);
-        ate_exato(&mut s, 0.25);
-        assert!(s.luzes()[0].2.abs() < 1e-9, "brilho {}", s.luzes()[0].2);
+        until_exact(&mut s, 0.04);
+        assert!((s.lights()[0].2 - 5.0).abs() < 0.1, "brightness {}", s.lights()[0].2);
+        until_exact(&mut s, 0.25);
+        assert!(s.lights()[0].2.abs() < 1e-9, "brightness {}", s.lights()[0].2);
     }
 
     const BASE: &str = "effect t\nAttachment a on root\nPointLight f in a { Brightness = 1 }\nlayer c: ParticleEmitter in a { Rate = 20 }\n";
 
     #[test]
-    fn set_muda_brilho_e_cor_no_tempo_certo() {
-        let fonte = format!("{BASE}timeline {{\n0.10 set f.Brightness = 3\n0.20 set f.Color = #FF0000\n}}\n");
-        let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
-        ate_exato(&mut s, 0.09);
-        assert_eq!(s.luzes()[0].2, 1.0);
-        ate_exato(&mut s, 0.11);
-        assert_eq!(s.luzes()[0].2, 3.0);
-        ate_exato(&mut s, 0.21);
-        assert_eq!(s.luzes()[0].1, [1.0, 0.0, 0.0]);
+    fn set_changes_brightness_and_color_on_time() {
+        let source = format!("{BASE}timeline {{\n0.10 set f.Brightness = 3\n0.20 set f.Color = #FF0000\n}}\n");
+        let mut s = Sim::new(&format::parse(&source).expect("reads"));
+        until_exact(&mut s, 0.09);
+        assert_eq!(s.lights()[0].2, 1.0);
+        until_exact(&mut s, 0.11);
+        assert_eq!(s.lights()[0].2, 3.0);
+        until_exact(&mut s, 0.21);
+        assert_eq!(s.lights()[0].1, [1.0, 0.0, 0.0]);
     }
 
     #[test]
-    fn set_enabled_e_rate_cortam_emissao() {
-        let vivas_em_meio_segundo = |linha: &str| {
-            let fonte = format!("{BASE}timeline {{\n{linha}\n}}\n");
-            let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
-            ate_exato(&mut s, 0.5);
-            s.vivas().len()
+    fn set_enabled_and_rate_cut_emission() {
+        let alive_in_half_second = |line: &str| {
+            let source = format!("{BASE}timeline {{\n{line}\n}}\n");
+            let mut s = Sim::new(&format::parse(&source).expect("reads"));
+            until_exact(&mut s, 0.5);
+            s.alive().len()
         };
-        let livre = vivas_em_meio_segundo("0.10 set c.Enabled = true");
-        assert!(vivas_em_meio_segundo("0.10 set c.Enabled = false") < livre);
-        assert!(vivas_em_meio_segundo("0.10 set c.Rate = 0") < livre);
+        let free = alive_in_half_second("0.10 set c.Enabled = true");
+        assert!(alive_in_half_second("0.10 set c.Enabled = false") < free);
+        assert!(alive_in_half_second("0.10 set c.Rate = 0") < free);
     }
 
     #[test]
-    fn avaliar_seq_interpola_com_envelope_zero() {
+    fn eval_seq_interpolates_with_zero_envelope() {
         let seq = [[0.0, 6.0, 0.0], [0.3, 8.0, 0.0], [1.0, 8.5, 0.0]];
-        assert!((avaliar_seq(&seq, &[0.0, 0.0, 0.0], 0.15) - 7.0).abs() < 1e-9);
+        assert!((eval_seq(&seq, &[0.0, 0.0, 0.0], 0.15) - 7.0).abs() < 1e-9);
     }
 
     #[test]
-    fn lifetime_sorteado_cai_no_intervalo() {
-        let fonte = "effect t\nAttachment a on root\nlayer c: ParticleEmitter in a { Rate = 0, Lifetime = 0.25..0.3 }\ntimeline {\n0.00 emit c 50\n}\n";
-        let s = Sim::nova(&format::parse(fonte).expect("lê"));
-        assert_eq!(s.vivas().len(), 50);
-        assert!(s.vivas().iter().all(|p| (0.25..=0.3).contains(&p.vida)));
-        assert!(s.vivas().iter().any(|p| p.vida != s.vivas()[0].vida));
+    fn drawn_lifetime_falls_in_range() {
+        let source = "effect t\nAttachment a on root\nlayer c: ParticleEmitter in a { Rate = 0, Lifetime = 0.25..0.3 }\ntimeline {\n0.00 emit c 50\n}\n";
+        let s = Sim::new(&format::parse(source).expect("reads"));
+        assert_eq!(s.alive().len(), 50);
+        assert!(s.alive().iter().all(|p| (0.25..=0.3).contains(&p.life)));
+        assert!(s.alive().iter().any(|p| p.life != s.alive()[0].life));
     }
 
-    /// Velocidades unitárias de 500 partículas emitidas com `SpreadAngle = spread`, direção Top.
-    fn sorteios(spread: &str) -> Vec<[f64; 3]> {
-        let fonte = format!("effect t\nAttachment a on root\nlayer c: ParticleEmitter in a {{ Rate = 0, EmissionDirection = Top, SpreadAngle = {spread}, Speed = 10..10 }}\ntimeline {{\n0.00 emit c 500\n}}\n");
-        let s = Sim::nova(&format::parse(&fonte).expect("lê"));
-        assert_eq!(s.vivas().len(), 500);
-        s.vivas().iter().map(|p| p.vel.map(|x| x / 10.0)).collect()
+    /// Unit velocities of 500 particles emitted with `SpreadAngle = spread`, direction Top.
+    fn draws(spread: &str) -> Vec<[f64; 3]> {
+        let source = format!("effect t\nAttachment a on root\nlayer c: ParticleEmitter in a {{ Rate = 0, EmissionDirection = Top, SpreadAngle = {spread}, Speed = 10..10 }}\ntimeline {{\n0.00 emit c 500\n}}\n");
+        let s = Sim::new(&format::parse(&source).expect("reads"));
+        assert_eq!(s.alive().len(), 500);
+        s.alive().iter().map(|p| p.vel.map(|x| x / 10.0)).collect()
     }
 
     #[test]
-    fn spread_e_mais_ou_menos_valor_nos_eixos_do_mundo() {
-        // Top com (30, 0): X gira em torno de X, então x fica 0 e o ângulo com +Y chega a 30°.
-        let v = sorteios("(30, 0)");
+    fn spread_is_plus_minus_value_on_world_axes() {
+        // Top with (30, 0): X rotates around X, so x stays 0 and the angle with +Y reaches 30°.
+        let v = draws("(30, 0)");
         assert!(v.iter().all(|p| p[0].abs() < 1e-9));
-        let angulos: Vec<f64> = v.iter().map(|p| p[1].clamp(-1.0, 1.0).acos().to_degrees()).collect();
-        assert!(angulos.iter().all(|a| *a <= 30.0 + 1e-6), "passa de 30°");
-        assert!(angulos.iter().any(|a| *a > 25.0), "não chega perto de 30°");
-        // Com (0, 30): Y gira em torno de Z (d × X), então z fica 0.
-        let v = sorteios("(0, 30)");
+        let angles: Vec<f64> = v.iter().map(|p| p[1].clamp(-1.0, 1.0).acos().to_degrees()).collect();
+        assert!(angles.iter().all(|a| *a <= 30.0 + 1e-6), "exceeds 30°");
+        assert!(angles.iter().any(|a| *a > 25.0), "does not get near 30°");
+        // With (0, 30): Y rotates around Z (d × X), so z stays 0.
+        let v = draws("(0, 30)");
         assert!(v.iter().all(|p| p[2].abs() < 1e-9));
     }
 
     #[test]
-    fn emissao_gira_com_o_attachment() {
-        // Rz de +90° leva +Y a -X, e o eixo X do Attachment a +Y.
-        let fonte = "effect t
+    fn emission_follows_attachment() {
+        // Rz of +90° takes +Y to -X, and the Attachment's X axis to +Y.
+        let source = "effect t
 Attachment a on root at (0, 0, 0) rot (0, 0, 90)
 layer c: ParticleEmitter in a { Rate = 0, EmissionDirection = Top, SpreadAngle = (0, 0), Speed = 10..10 }
 timeline {
 0.00 emit c 5
 }
 ";
-        let s = Sim::nova(&format::parse(fonte).expect("lê"));
-        assert_eq!(s.vivas().len(), 5);
-        for p in s.vivas() {
+        let s = Sim::new(&format::parse(source).expect("reads"));
+        assert_eq!(s.alive().len(), 5);
+        for p in s.alive() {
             let v = p.vel.map(|x| x / 10.0);
             assert!((v[0] + 1.0).abs() < 1e-6 && v[1].abs() < 1e-6 && v[2].abs() < 1e-6, "{v:?}");
         }
-        let x = s.eixo_x("a");
+        let x = s.axis_x("a");
         assert!(x[0].abs() < 1e-6 && (x[1] - 1.0).abs() < 1e-6 && x[2].abs() < 1e-6, "{x:?}");
-        assert_eq!(s.eixo_x("inexistente"), [1.0, 0.0, 0.0]);
+        assert_eq!(s.axis_x("nonexistent"), [1.0, 0.0, 0.0]);
     }
 
     #[test]
-    fn mesma_semente_mesma_simulacao() {
+    fn same_seed_same_simulation() {
         let (mut a, mut b) = (slash(), slash());
-        ate(&mut a, 0.2);
-        ate(&mut b, 0.2);
-        assert_eq!(a.vivas().len(), b.vivas().len());
-        for (p, q) in a.vivas().iter().zip(b.vivas()) {
+        until(&mut a, 0.2);
+        until(&mut b, 0.2);
+        assert_eq!(a.alive().len(), b.alive().len());
+        for (p, q) in a.alive().iter().zip(b.alive()) {
             assert_eq!(p.pos, q.pos);
-            assert_eq!(p.vida, q.vida);
+            assert_eq!(p.life, q.life);
         }
     }
 
@@ -1358,121 +1358,121 @@ timeline {
 
     #[test]
     fn set_position_move_attachment() {
-        let fonte = format!("{ATT}timeline {{\n0.00 set a.Position = (1, 2, 3)\n}}\n");
-        let s = Sim::nova(&format::parse(&fonte).expect("lê"));
-        assert_eq!(s.posicao("a"), [1.0, 2.0, 3.0]);
-        assert_eq!(s.posicao("b"), [0.0, 0.0, -5.0]);
+        let source = format!("{ATT}timeline {{\n0.00 set a.Position = (1, 2, 3)\n}}\n");
+        let s = Sim::new(&format::parse(&source).expect("reads"));
+        assert_eq!(s.position("a"), [1.0, 2.0, 3.0]);
+        assert_eq!(s.position("b"), [0.0, 0.0, -5.0]);
     }
 
     #[test]
     fn tween_position_move_attachment() {
-        let fonte = format!("{ATT}timeline {{\n0.10 tween a.Position (0, 0, 0) -> (2, 0, 0) 0.2\n}}\n");
-        let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
-        ate_exato(&mut s, 0.05);
-        assert_eq!(s.posicao("a")[0], 0.0);
-        ate_exato(&mut s, 0.2);
-        let x = s.posicao("a")[0];
+        let source = format!("{ATT}timeline {{\n0.10 tween a.Position (0, 0, 0) -> (2, 0, 0) 0.2\n}}\n");
+        let mut s = Sim::new(&format::parse(&source).expect("reads"));
+        until_exact(&mut s, 0.05);
+        assert_eq!(s.position("a")[0], 0.0);
+        until_exact(&mut s, 0.2);
+        let x = s.position("a")[0];
         assert!(x > 0.0 && x < 2.0, "x {x}");
-        ate_exato(&mut s, 0.5);
-        assert!((s.posicao("a")[0] - 2.0).abs() < 1e-9);
+        until_exact(&mut s, 0.5);
+        assert!((s.position("a")[0] - 2.0).abs() < 1e-9);
     }
 
-    const TRAIL_MOVIDO: &str = "\ntimeline {\n0.10 tween a.Position (0, 0, 0) -> (2, 0, 0) 0.2\n}\n";
+    const TRAIL_MOVED: &str = "\ntimeline {\n0.10 tween a.Position (0, 0, 0) -> (2, 0, 0) 0.2\n}\n";
 
     #[test]
-    fn trail_cria_pontos_e_expira_depois_do_lifetime() {
-        let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, Lifetime = 0.5 }}{TRAIL_MOVIDO}");
-        let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
-        ate_exato(&mut s, 0.25);
-        let pontos = &s.rastros()[0].pontos;
-        assert!(pontos.len() > 1, "pontos {}", pontos.len());
-        assert!(pontos.iter().all(|p| p.idade < 0.5));
-        ate_exato(&mut s, 0.9);
-        assert!(s.rastros()[0].pontos.is_empty());
-    }
-
-    #[test]
-    fn trail_min_length_nao_grava_movimento_pequeno() {
-        let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, MinLength = 100 }}{TRAIL_MOVIDO}");
-        let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
-        ate_exato(&mut s, 0.3);
-        assert_eq!(s.rastros()[0].pontos.len(), 1);
+    fn trail_creates_points_and_expires_after_life() {
+        let source = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, Lifetime = 0.5 }}{TRAIL_MOVED}");
+        let mut s = Sim::new(&format::parse(&source).expect("reads"));
+        until_exact(&mut s, 0.25);
+        let points = &s.trails()[0].points;
+        assert!(points.len() > 1, "points {}", points.len());
+        assert!(points.iter().all(|p| p.age < 0.5));
+        until_exact(&mut s, 0.9);
+        assert!(s.trails()[0].points.is_empty());
     }
 
     #[test]
-    fn trilha_move_attachment_e_trail_reage() {
-        let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, Lifetime = 0.5 }}\n");
-        let trilha = [Posicao { t: 0.1, att: "a".into(), pos: [2.0, 0.0, 0.0] }];
-        let mut s = Sim::nova_com(&format::parse(&fonte).expect("lê"), Some(&trilha));
-        ate_exato(&mut s, 0.05);
-        assert_eq!(s.posicao("a"), [0.0; 3]);
-        ate_exato(&mut s, 0.2);
-        assert_eq!(s.posicao("a"), [2.0, 0.0, 0.0]);
-        assert!(s.rastros()[0].pontos.len() > 1, "pontos {}", s.rastros()[0].pontos.len());
-        ate_exato(&mut s, 0.9);
-        assert!(s.rastros()[0].pontos.is_empty());
+    fn trail_min_length_skips_small_moves() {
+        let source = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, MinLength = 100 }}{TRAIL_MOVED}");
+        let mut s = Sim::new(&format::parse(&source).expect("reads"));
+        until_exact(&mut s, 0.3);
+        assert_eq!(s.trails()[0].points.len(), 1);
     }
 
     #[test]
-    fn tween_size_e_transparency_de_part() {
-        let fonte = "effect t\nAttachment a on root\nPart p on root { Size = (2, 2, 2), Transparency = 0 }\ntimeline {\n0.10 tween p.Size (2, 2, 2) -> (4, 4, 4) 0.2\n0.10 tween p.Transparency 0 -> 0.5 0.2\n}\n";
-        let mut s = Sim::nova(&format::parse(fonte).expect("lê"));
-        ate_exato(&mut s, 0.2);
-        let meio = &s.partes()[0];
-        assert!(meio.tamanho[0] > 2.0 && meio.tamanho[0] < 4.0 && meio.transp > 0.0 && meio.transp < 0.5);
-        ate_exato(&mut s, 0.5);
-        let fim = &s.partes()[0];
-        assert!(fim.tamanho.iter().all(|x| (x - 4.0).abs() < 1e-9), "tamanho {:?}", fim.tamanho);
-        assert!((fim.transp - 0.5).abs() < 1e-9, "transp {}", fim.transp);
+    fn track_moves_attachment_and_trail_reacts() {
+        let source = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, Lifetime = 0.5 }}\n");
+        let track = [Position { t: 0.1, att: "a".into(), pos: [2.0, 0.0, 0.0] }];
+        let mut s = Sim::new_with_track(&format::parse(&source).expect("reads"), Some(&track));
+        until_exact(&mut s, 0.05);
+        assert_eq!(s.position("a"), [0.0; 3]);
+        until_exact(&mut s, 0.2);
+        assert_eq!(s.position("a"), [2.0, 0.0, 0.0]);
+        assert!(s.trails()[0].points.len() > 1, "points {}", s.trails()[0].points.len());
+        until_exact(&mut s, 0.9);
+        assert!(s.trails()[0].points.is_empty());
     }
 
     #[test]
-    fn trail_max_length_corta_os_mais_velhos() {
-        let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, MaxLength = 0.5 }}{TRAIL_MOVIDO}");
-        let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
-        ate_exato(&mut s, 0.3);
-        let pontos = &s.rastros()[0].pontos;
-        assert!(comprimento(pontos) <= 0.5 + 1e-9, "comprimento {}", comprimento(pontos));
-        assert!(pontos.len() >= 2);
+    fn tween_size_and_transparency_of_part() {
+        let source = "effect t\nAttachment a on root\nPart p on root { Size = (2, 2, 2), Transparency = 0 }\ntimeline {\n0.10 tween p.Size (2, 2, 2) -> (4, 4, 4) 0.2\n0.10 tween p.Transparency 0 -> 0.5 0.2\n}\n";
+        let mut s = Sim::new(&format::parse(source).expect("reads"));
+        until_exact(&mut s, 0.2);
+        let middle = &s.parts()[0];
+        assert!(middle.size[0] > 2.0 && middle.size[0] < 4.0 && middle.transparency > 0.0 && middle.transparency < 0.5);
+        until_exact(&mut s, 0.5);
+        let end = &s.parts()[0];
+        assert!(end.size.iter().all(|x| (x - 4.0).abs() < 1e-9), "size {:?}", end.size);
+        assert!((end.transparency - 0.5).abs() < 1e-9, "transparency {}", end.transparency);
+    }
+
+    #[test]
+    fn trail_max_length_cuts_oldest() {
+        let source = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, MaxLength = 0.5 }}{TRAIL_MOVED}");
+        let mut s = Sim::new(&format::parse(&source).expect("reads"));
+        until_exact(&mut s, 0.3);
+        let points = &s.trails()[0].points;
+        assert!(length(points) <= 0.5 + 1e-9, "length {}", length(points));
+        assert!(points.len() >= 2);
     }
 
     const BLOOM: &str = "effect t\nBloomEffect b on camera { Size = 24 }\n";
 
     #[test]
-    fn set_size_de_bloom_muda_raio() {
-        let fonte = format!("{BLOOM}timeline {{\n0.00 set b.Size = 10\n}}\n");
-        let s = Sim::nova(&format::parse(&fonte).expect("lê"));
-        assert_eq!(s.blooms()[0].tamanho, 10.0);
+    fn set_size_of_bloom_changes_radius() {
+        let source = format!("{BLOOM}timeline {{\n0.00 set b.Size = 10\n}}\n");
+        let s = Sim::new(&format::parse(&source).expect("reads"));
+        assert_eq!(s.blooms()[0].size, 10.0);
     }
 
     #[test]
-    fn trilha_de_ancora_move_attachment_e_part_por_interpolacao() {
-        let mut e = format::parse("effect t\nAttachment a on hand at (0, 0, -1)\nPart p on hand\n").expect("lê");
-        let movs = crate::track::parse("t,anchor,x,y,z\n0.1,hand,0,0,0\n0.3,hand,2,0,0\n").expect("trilha lê");
-        com_trilha(&mut e, &movs);
-        let mut s = Sim::nova(&e);
-        // Antes da primeira linha: primeira posição (mais o offset do filho).
-        ate_exato(&mut s, 0.05);
-        assert_eq!(s.posicao("a"), [0.0, 0.0, -1.0]);
-        // No meio do trecho: interpolação linear.
-        ate_exato(&mut s, 0.2);
-        assert!((s.posicao("a")[0] - 1.0).abs() < 1e-6, "a {:?}", s.posicao("a"));
-        assert!((s.posicao("a")[2] + 1.0).abs() < 1e-6, "a {:?}", s.posicao("a"));
-        assert!((s.partes()[0].pos[0] - 1.0).abs() < 1e-6, "p {:?}", s.partes()[0].pos);
-        // Depois da última linha: fica nela.
-        ate_exato(&mut s, 0.5);
-        assert!((s.posicao("a")[0] - 2.0).abs() < 1e-6, "a {:?}", s.posicao("a"));
-        assert!((s.partes()[0].pos[0] - 2.0).abs() < 1e-6, "p {:?}", s.partes()[0].pos);
+    fn anchor_track_moves_attachment_and_part_by_interpolation() {
+        let mut e = format::parse("effect t\nAttachment a on hand at (0, 0, -1)\nPart p on hand\n").expect("reads");
+        let movs = crate::track::parse("t,anchor,x,y,z\n0.1,hand,0,0,0\n0.3,hand,2,0,0\n").expect("track reads");
+        with_track(&mut e, &movs);
+        let mut s = Sim::new(&e);
+        // Before the first line: first position (plus the child's offset).
+        until_exact(&mut s, 0.05);
+        assert_eq!(s.position("a"), [0.0, 0.0, -1.0]);
+        // In the middle of the segment: linear interpolation.
+        until_exact(&mut s, 0.2);
+        assert!((s.position("a")[0] - 1.0).abs() < 1e-6, "a {:?}", s.position("a"));
+        assert!((s.position("a")[2] + 1.0).abs() < 1e-6, "a {:?}", s.position("a"));
+        assert!((s.parts()[0].pos[0] - 1.0).abs() < 1e-6, "p {:?}", s.parts()[0].pos);
+        // After the last line: stays on it.
+        until_exact(&mut s, 0.5);
+        assert!((s.position("a")[0] - 2.0).abs() < 1e-6, "a {:?}", s.position("a"));
+        assert!((s.parts()[0].pos[0] - 2.0).abs() < 1e-6, "p {:?}", s.parts()[0].pos);
     }
 
     #[test]
-    fn tween_size_de_bloom_chega_ao_fim() {
-        let fonte = format!("{BLOOM}timeline {{\n0.10 tween b.Size 24 -> 40 0.5\n}}\n");
-        let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
-        ate_exato(&mut s, 0.2);
-        let meio = s.blooms()[0].tamanho;
-        assert!(meio > 24.0 && meio < 40.0, "meio {meio}");
-        ate_exato(&mut s, 0.7);
-        assert!((s.blooms()[0].tamanho - 40.0).abs() < 1e-9, "fim {}", s.blooms()[0].tamanho);
+    fn tween_size_of_bloom_reaches_end() {
+        let source = format!("{BLOOM}timeline {{\n0.10 tween b.Size 24 -> 40 0.5\n}}\n");
+        let mut s = Sim::new(&format::parse(&source).expect("reads"));
+        until_exact(&mut s, 0.2);
+        let middle = s.blooms()[0].size;
+        assert!(middle > 24.0 && middle < 40.0, "middle {middle}");
+        until_exact(&mut s, 0.7);
+        assert!((s.blooms()[0].size - 40.0).abs() < 1e-9, "end {}", s.blooms()[0].size);
     }
 }

@@ -10,7 +10,7 @@ use crate::format::{Effect, Object};
 use crate::image::Image;
 use crate::referencia;
 use crate::render::{self, Camera, Quadro, V3, cross, dot, escala, len, norm, soma, sub};
-use crate::sim::{self, Emissor, Feixe, Particula, Ponto, Rastro, Sim};
+use crate::sim::{self, Emitter, BeamDraw, Particle, Point, TrailMark, Sim};
 
 /// Quadros da prévia: imagem, tempo de cada um (s) e fração da tela coberta por partículas.
 /// `vivas` é a contagem de partículas vivas por quadro. `pico` é o índice do quadro de maior
@@ -58,14 +58,14 @@ pub fn simular(e: &Effect, texturas: &HashMap<String, Image>, dur: f64, fps: f64
     for aviso in nao_simulados(e) {
         println!("{aviso}");
     }
-    let mut sim = Sim::nova(e);
+    let mut sim = Sim::new(e);
     // Direção de emissão base de cada emissor (a prop não fica no Emissor de sim.rs).
     // Girada pelo Attachment pai, como a velocidade das partículas em sim.rs.
     let dirs: HashMap<String, V3> = e
         .objects
         .iter()
         .filter(|o| o.class_name == "ParticleEmitter")
-        .map(|o| (o.name.clone(), sim::girar(sim.emissor(&o.name).giro, direcao_base(o))))
+        .map(|o| (o.name.clone(), sim::rotate(sim.emitter(&o.name).rotation, direcao_base(o))))
         .collect();
     let dt = 1.0 / fps;
     let n = (dur * fps).round() as usize;
@@ -81,11 +81,11 @@ pub fn simular(e: &Effect, texturas: &HashMap<String, Image>, dur: f64, fps: f64
     let mut melhor = -1.0;
     for i in 0..n {
         if i > 0 {
-            sim.passo(dt);
+            sim.step(dt);
         }
-        s.vivas.push(sim.vivas().len());
+        s.vivas.push(sim.alive().len());
         let mut q = Quadro { w, h, cor: base.cor.clone(), prof: base.prof.clone() };
-        luzes(&mut q, &chao, &sim.luzes());
+        luzes(&mut q, &chao, &sim.lights());
         // Cobertura igual à de antes das Parts: só luzes, fitas e partículas sobre a cena base.
         // Quadro à parte, para Part parada não contar como efeito. Custa refazer fitas e partículas.
         let mut so_efeitos = q.clone();
@@ -123,7 +123,7 @@ fn nao_simulados(e: &Effect) -> Vec<&'static str> {
         avisos.push("🔴 Decal não simulado na prévia");
     }
     // Mesma leitura de MeshType que a Part usa em sim.rs: SpecialMesh filho da Part, com paleta.
-    let arquivo = e.objects.iter().filter(|o| o.class_name == "Part").any(|o| sim::tipo_malha(e, o).as_deref() == Some("FileMesh"));
+    let arquivo = e.objects.iter().filter(|o| o.class_name == "Part").any(|o| sim::mesh_type(e, o).as_deref() == Some("FileMesh"));
     if arquivo {
         avisos.push("🔴 FileMesh não simulado na prévia (desenhado como caixa)");
     }
@@ -134,18 +134,18 @@ fn nao_simulados(e: &Effect) -> Vec<&'static str> {
 /// Caixa, ou esfera com SpecialMesh Sphere. Material Neon fica sem sombra (🟡).
 fn partes(q: &mut Quadro, cam: &Camera, sim: &Sim) {
     let (frente, _, _) = eixos(cam);
-    let profundidade = |p: &sim::Parte| dot(sub(p.pos, cam.pos), frente);
-    let mut lista: Vec<&sim::Parte> = sim.partes().iter().collect();
-    lista.sort_by(|a, b| (a.transp > 0.0).cmp(&(b.transp > 0.0)).then(profundidade(b).total_cmp(&profundidade(a))));
+    let profundidade = |p: &sim::PartDraw| dot(sub(p.pos, cam.pos), frente);
+    let mut lista: Vec<&sim::PartDraw> = sim.parts().iter().collect();
+    lista.sort_by(|a, b| (a.transparency > 0.0).cmp(&(b.transparency > 0.0)).then(profundidade(b).total_cmp(&profundidade(a))));
     for p in lista {
-        let cor = p.cor.map(|c| c as f32 / 255.0);
-        let opacidade = (1.0 - p.transp).clamp(0.0, 1.0) as f32;
-        match p.forma {
-            sim::Forma::Caixa => render::caixa_material(q, cam, p.pos, p.tamanho, cor, opacidade, !p.neon),
-            sim::Forma::Esfera => {
+        let cor = p.color.map(|c| c as f32 / 255.0);
+        let opacidade = (1.0 - p.transparency).clamp(0.0, 1.0) as f32;
+        match p.shape {
+            sim::Shape::Box => render::caixa_material(q, cam, p.pos, p.size, cor, opacidade, !p.neon),
+            sim::Shape::Sphere => {
                 // Raio = menor lado do Size / 2, vezes a Scale do SpecialMesh (🟡).
-                let raio = p.tamanho.iter().fold(f64::INFINITY, |m, x| m.min(*x)) / 2.0;
-                render::esfera(q, cam, p.pos, p.escala.map(|s| raio * s), cor, opacidade, !p.neon);
+                let raio = p.size.iter().fold(f64::INFINITY, |m, x| m.min(*x)) / 2.0;
+                render::esfera(q, cam, p.pos, p.scale.map(|s| raio * s), cor, opacidade, !p.neon);
             }
         }
     }
@@ -156,7 +156,7 @@ fn partes(q: &mut Quadro, cam: &Camera, sim: &Sim) {
 /// DepthMode não é lido: vale sempre como AlwaysOnTop.
 fn destaques(q: &mut Quadro, cam: &Camera, sim: &Sim) {
     let (w, h) = (q.w as i64, q.h as i64);
-    for d in sim.destaques().iter().filter(|d| d.ativo) {
+    for d in sim.highlights().iter().filter(|d| d.active) {
         // Silhueta do alvo sozinho: onde ele aparece na tela.
         let mut silhueta = Quadro::novo(q.w, q.h, [0.0; 3]);
         render::caixa_material(&mut silhueta, cam, ALVO_CENTRO, ALVO_TAM, [0.0; 3], 1.0, false);
@@ -164,8 +164,8 @@ fn destaques(q: &mut Quadro, cam: &Camera, sim: &Sim) {
             x >= 0 && y >= 0 && x < w && y < h && silhueta.prof[(y * w + x) as usize].is_finite()
         };
         let cor_de = |c: [u8; 3]| c.map(|x| x as f32 / 255.0);
-        let (fundo, a_fundo) = (cor_de(d.cor_fundo), (1.0 - d.transp_fundo).clamp(0.0, 1.0) as f32);
-        let (contorno, a_contorno) = (cor_de(d.cor_contorno), (1.0 - d.transp_contorno).clamp(0.0, 1.0) as f32);
+        let (fundo, a_fundo) = (cor_de(d.fill_color), (1.0 - d.fill_transparency).clamp(0.0, 1.0) as f32);
+        let (contorno, a_contorno) = (cor_de(d.outline_color), (1.0 - d.outline_transparency).clamp(0.0, 1.0) as f32);
         for y in 0..h {
             for x in 0..w {
                 let i = (y * w + x) as usize;
@@ -185,13 +185,13 @@ fn destaques(q: &mut Quadro, cam: &Camera, sim: &Sim) {
 /// Efeitos de tela 🟡, depois do quadro pronto. Só valem com Enabled.
 /// ColorCorrection: cor + Brightness, contraste, saturação e TintColor. Bloom: raio = Size / 4 px.
 fn telas(q: &mut Quadro, sim: &Sim) {
-    for c in sim.cores().iter().filter(|c| c.ativo) {
-        let tom = c.tom.map(|x| x as f32 / 255.0);
-        render::correcao_cor(q, c.brilho as f32, c.contraste as f32, c.saturacao as f32, tom);
+    for c in sim.colors().iter().filter(|c| c.active) {
+        let tom = c.tint.map(|x| x as f32 / 255.0);
+        render::correcao_cor(q, c.brightness as f32, c.contrast as f32, c.saturation as f32, tom);
     }
-    for b in sim.blooms().iter().filter(|b| b.ativo) {
-        let raio = (b.tamanho / 4.0).round().max(0.0) as usize;
-        render::bloom(q, b.limiar as f32, raio, b.intensidade as f32);
+    for b in sim.blooms().iter().filter(|b| b.active) {
+        let raio = (b.size / 4.0).round().max(0.0) as usize;
+        render::bloom(q, b.threshold as f32, raio, b.intensity as f32);
     }
 }
 
@@ -283,10 +283,10 @@ fn direcao_base(o: &Object) -> V3 {
 
 /// Fitas: Beam (se Enabled) e Trail. Desenhadas antes das partículas.
 fn fitas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Image>) {
-    for f in sim.feixes().iter().filter(|f| f.ativo) {
+    for f in sim.beams().iter().filter(|f| f.active) {
         desenhar_feixe(q, cam, sim, f, texturas);
     }
-    for r in sim.rastros() {
+    for r in sim.trails() {
         desenhar_rastro(q, cam, r);
     }
 }
@@ -305,26 +305,26 @@ fn bezier(a0: V3, a1: V3, x0: V3, x1: V3, curva: [f64; 2], t: f64) -> V3 {
 /// Beam: `segmentos` quads ao longo da bézier de A0 a A1, com largura de Width0 a Width1.
 /// 🟡 O lado do quad é perpendicular à tangente e à direção da câmera (FaceCamera do banco).
 /// 🟡 Cor e transparência são as do ponto médio de cada quad.
-fn desenhar_feixe(q: &mut Quadro, cam: &Camera, sim: &Sim, f: &Feixe, texturas: &HashMap<String, Image>) {
-    let (a0, a1) = (sim.posicao(&f.att0), sim.posicao(&f.att1));
-    let (x0, x1) = (sim.eixo_x(&f.att0), sim.eixo_x(&f.att1));
-    let n = f.segmentos;
-    let pontos: Vec<V3> = (0..=n).map(|i| bezier(a0, a1, x0, x1, f.curva, i as f64 / n as f64)).collect();
+fn desenhar_feixe(q: &mut Quadro, cam: &Camera, sim: &Sim, f: &BeamDraw, texturas: &HashMap<String, Image>) {
+    let (a0, a1) = (sim.position(&f.att0), sim.position(&f.att1));
+    let (x0, x1) = (sim.axis_x(&f.att0), sim.axis_x(&f.att1));
+    let n = f.segments;
+    let pontos: Vec<V3> = (0..=n).map(|i| bezier(a0, a1, x0, x1, f.curve, i as f64 / n as f64)).collect();
     // Comprimento acumulado ao longo da curva, para o UV de Wrap e Static.
     let mut acumulado = vec![0.0; n + 1];
     for i in 0..n {
         acumulado[i + 1] = acumulado[i] + len(sub(pontos[i + 1], pontos[i]));
     }
-    let comp_tex = f.comprimento_textura.max(1e-9);
+    let comp_tex = f.texture_length.max(1e-9);
     // u ao longo do comprimento; Stretch leva t (0..1) a TextureLength. TextureSpeed vale em ciclos/s.
-    let deslocamento = f.vel_textura * sim.agora();
+    let deslocamento = f.texture_speed * sim.now();
     let u_de = |i: usize| -> f64 {
-        let base = if f.modo == "Stretch" { i as f64 / n as f64 * comp_tex } else { acumulado[i] / comp_tex };
+        let base = if f.mode == "Stretch" { i as f64 / n as f64 * comp_tex } else { acumulado[i] / comp_tex };
         base + deslocamento
     };
 
     // Sem textura, branco opaco (linha sólida na cor da fita). Com textura, u e v repetem, como o atlas das partículas.
-    let img = f.textura.as_ref().and_then(|k| texturas.get(k));
+    let img = f.texture.as_ref().and_then(|k| texturas.get(k));
     let texel = |u: f64, v: f64| -> [f32; 4] {
         match img {
             Some(im) => {
@@ -341,35 +341,35 @@ fn desenhar_feixe(q: &mut Quadro, cam: &Camera, sim: &Sim, f: &Feixe, texturas: 
         let tang = sub(s, p);
         let lado = |ponto: V3| perp(tang, sub(cam.pos, ponto));
         let (lp, ls) = (lado(p), lado(s));
-        let largura = |k: usize| f.largura[0] + (f.largura[1] - f.largura[0]) * k as f64 / n as f64;
+        let largura = |k: usize| f.width[0] + (f.width[1] - f.width[0]) * k as f64 / n as f64;
         let (wp, ws) = (largura(i) / 2.0, largura(i + 1) / 2.0);
         let cantos = [sub(p, escala(lp, wp)), soma(p, escala(lp, wp)), soma(s, escala(ls, ws)), sub(s, escala(ls, ws))];
         let (ua, ub) = (u_de(i), u_de(i + 1));
         let uv = [[ua, 0.0], [ua, 1.0], [ub, 1.0], [ub, 0.0]];
         let tm = (i as f64 + 0.5) / n as f64;
-        let (cor, emissao) = mistura_luz(f.emissao_luz, f.brilho, sim::avaliar_cor(&f.cor, tm));
-        let opacidade = (1.0 - sim::avaliar_seq(&f.transp, &[], tm)).clamp(0.0, 1.0) as f32;
+        let (cor, emissao) = mistura_luz(f.light_emission, f.brightness, sim::eval_color(&f.color, tm));
+        let opacidade = (1.0 - sim::eval_seq(&f.transparency, &[], tm)).clamp(0.0, 1.0) as f32;
         render::quad_texturizado(q, cam, cantos, uv, &texel, cor, opacidade, emissao);
     }
 }
 
 /// Trail 🟡: um quad por par de pontos seguidos. Cada ponto é a fita entre A0 e A1,
 /// centrada no meio, com largura |A1 - A0| * WidthScale (pela idade / Lifetime).
-fn desenhar_rastro(q: &mut Quadro, cam: &Camera, r: &Rastro) {
-    let vida = r.vida.max(1e-9);
-    let t_de = |p: &Ponto| (p.idade / vida).clamp(0.0, 1.0);
-    let borda = |p: &Ponto| -> (V3, V3) {
+fn desenhar_rastro(q: &mut Quadro, cam: &Camera, r: &TrailMark) {
+    let vida = r.life.max(1e-9);
+    let t_de = |p: &Point| (p.age / vida).clamp(0.0, 1.0);
+    let borda = |p: &Point| -> (V3, V3) {
         let meio = escala(soma(p.a0, p.a1), 0.5);
-        let meia = escala(sub(p.a1, p.a0), sim::avaliar_seq(&r.escala_largura, &[], t_de(p)) * 0.5);
+        let meia = escala(sub(p.a1, p.a0), sim::eval_seq(&r.width_scale, &[], t_de(p)) * 0.5);
         (sub(meio, meia), soma(meio, meia))
     };
-    for par in r.pontos.windows(2) {
+    for par in r.points.windows(2) {
         let (p, s) = (&par[0], &par[1]);
         let (lp, rp) = borda(p);
         let (ls, rs) = borda(s);
         let tm = (t_de(p) + t_de(s)) / 2.0;
-        let cor = sim::avaliar_cor(&r.cor, tm);
-        let opacidade = (1.0 - sim::avaliar_seq(&r.transp, &[], tm)).clamp(0.0, 1.0) as f32;
+        let cor = sim::eval_color(&r.color, tm);
+        let opacidade = (1.0 - sim::eval_seq(&r.transparency, &[], tm)).clamp(0.0, 1.0) as f32;
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         render::quad_texturizado(q, cam, [lp, rp, rs, ls], uv, &|_, _| [1.0; 4], cor, opacidade, 0.0);
     }
@@ -378,40 +378,40 @@ fn desenhar_rastro(q: &mut Quadro, cam: &Camera, r: &Rastro) {
 /// Desenha as partículas de trás para frente (maior profundidade primeiro).
 fn particulas(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, Image>, dirs: &HashMap<String, V3>) {
     let (frente, _, _) = eixos(cam);
-    let profundidade = |p: &Particula| dot(sub(p.pos, cam.pos), frente);
-    let mut vivas: Vec<&Particula> = sim.vivas().iter().collect();
+    let profundidade = |p: &Particle| dot(sub(p.pos, cam.pos), frente);
+    let mut vivas: Vec<&Particle> = sim.alive().iter().collect();
     vivas.sort_by(|a, b| profundidade(b).total_cmp(&profundidade(a)));
     for p in vivas {
-        let dir = dirs.get(&p.emissor).copied().expect("emissor da partícula");
-        desenhar_particula(q, cam, sim.emissor(&p.emissor), p, texturas, dir);
+        let dir = dirs.get(&p.emitter).copied().expect("emissor da partícula");
+        desenhar_particula(q, cam, sim.emitter(&p.emitter), p, texturas, dir);
     }
 }
 
 fn desenhar_particula(
     q: &mut Quadro,
     cam: &Camera,
-    em: &Emissor,
-    p: &Particula,
+    em: &Emitter,
+    p: &Particle,
     texturas: &HashMap<String, Image>,
     dir_base: V3,
 ) {
-    let t = (p.idade / p.vida).clamp(0.0, 1.0);
-    let tamanho = sim::avaliar_seq(&em.tamanho, &p.env_size, t);
-    let opacidade = (1.0 - sim::avaliar_seq(&em.transp, &p.env_transp, t)).clamp(0.0, 1.0) as f32;
-    let (cor, emissao) = mistura_luz(em.emissao_luz, em.brilho, sim::avaliar_cor(&em.cor, t));
+    let t = (p.age / p.life).clamp(0.0, 1.0);
+    let tamanho = sim::eval_seq(&em.size, &p.env_size, t);
+    let opacidade = (1.0 - sim::eval_seq(&em.transparency, &p.env_transparency, t)).clamp(0.0, 1.0) as f32;
+    let (cor, emissao) = mistura_luz(em.light_emission, em.brightness, sim::eval_color(&em.color, t));
     // 🟡 Squash ao longo da vida, com envelope como Size. s > 0 estreita a largura (×(1 - s)) e alonga a altura
     // (×(1 + 0.25 s)); s < 0 faz o contrário (largura ×(1 + 0.25|s|), altura ×(1 - |s|)). Medido: s = 0.5 deu largura
     // 0.44× e altura 1.12×. s é limitado a -1..1 para a altura não inverter.
-    let s = sim::avaliar_seq(&em.squash, &p.env_squash, t).clamp(-1.0, 1.0);
+    let s = sim::eval_seq(&em.squash, &p.env_squash, t).clamp(-1.0, 1.0);
     let (fw, fh) = if s >= 0.0 { (1.0 - s, 1.0 + 0.25 * s) } else { (1.0 + 0.25 * -s, 1.0 + s) };
 
     // Flipbook: grade (c, l), n quadros. OneShot para em t; Loop repete pela taxa mínima.
-    let (c, l) = (em.grade.0.max(1), em.grade.1.max(1));
+    let (c, l) = (em.grid.0.max(1), em.grid.1.max(1));
     let n = c * l;
-    let quadro = if em.modo_flip == "OneShot" {
+    let quadro = if em.flip_mode == "OneShot" {
         ((t * n as f64).floor() as u32).min(n - 1)
     } else {
-        ((p.idade * em.fps_flip.0).floor() as i64).rem_euclid(n as i64) as u32
+        ((p.age * em.flip_fps.0).floor() as i64).rem_euclid(n as i64) as u32
     };
     let (du, dv) = (1.0 / c as f64, 1.0 / l as f64);
     let (u0, v0) = ((quadro % c) as f64 * du, (quadro / c) as f64 * dv);
@@ -419,7 +419,7 @@ fn desenhar_particula(
     let uv = [[u0, v0 + dv], [u0 + du, v0 + dv], [u0 + du, v0], [u0, v0]];
 
     // Textura do emissor (atlas inteiro), RGBA; sem ela, círculo suave branco dentro da célula.
-    let img = em.textura.as_ref().and_then(|k| texturas.get(k));
+    let img = em.texture.as_ref().and_then(|k| texturas.get(k));
     let texel = |u: f64, v: f64| -> [f32; 4] {
         match img {
             Some(im) => {
@@ -441,11 +441,11 @@ fn desenhar_particula(
     let dir_vel = if velocidade > 1e-9 { escala(p.vel, 1.0 / velocidade) } else { dir_base };
     // 🟢 medido: lado = 2·Size (Size 4 mediu 8 studs de lado).
     let meio = tamanho;
-    let rot = (p.rot0 + p.rotvel * p.idade).to_radians();
+    let rot = (p.rot0 + p.rotvel * p.age).to_radians();
     let (_, direita, cima) = eixos(cam);
     // O squash age nos meios-lados antes da rotação: e1 é sempre a largura, e2 a altura.
     let (hw, hh) = (meio * fw, meio * fh);
-    let cantos = match em.orientacao.as_str() {
+    let cantos = match em.orientation.as_str() {
         "VelocityPerpendicular" => {
             let e1 = perp(dir_vel, [1.0, 0.0, 0.0]);
             quad(centro, e1, cross(dir_vel, e1), (hw, hh), rot)
