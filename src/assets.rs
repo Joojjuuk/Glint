@@ -99,6 +99,46 @@ fn key_name(key: &str) -> &str {
     key.split_once('.').map_or(key, |(n, _)| n)
 }
 
+/// Mesh names that MeshPart `Mesh` props use, without repeats, in the order they appear.
+fn used_meshes(effect: &format::Effect) -> Vec<&str> {
+    let mut names: Vec<&str> = Vec::new();
+    for o in effect.objects.iter().filter(|o| o.class_name == "MeshPart") {
+        for p in o.props.iter().filter(|p| p.name == "Mesh") {
+            let n = p.value.trim();
+            if effect.meshes.iter().any(|m| m.name == n) && !names.contains(&n) {
+                names.push(n);
+            }
+        }
+    }
+    names
+}
+
+/// Largest .glb that Open Cloud accepts for a Model (20 MB, create.roblox.com/docs/cloud/guides/usage-assets).
+const MAX_MODEL_BYTES: usize = 20_000_000;
+
+/// Refuses a .glb over the Model limit, with the source of the limit in the message.
+fn check_model_size(len: usize) -> Result<(), String> {
+    if len > MAX_MODEL_BYTES {
+        return Err(format!(
+            "the .glb is {len} bytes, over the 20 MB limit for a Model (create.roblox.com/docs/cloud/guides/usage-assets)"
+        ));
+    }
+    Ok(())
+}
+
+/// A mesh name is a file name and a key: the same rule as a key, and no dot (a dot would read as a layer).
+fn validate_mesh_name(name: &str) -> Result<(), String> {
+    if name.contains('.') {
+        return Err(format!("invalid mesh name `{name}`: use only letters, digits and _"));
+    }
+    validate_key(name)
+}
+
+/// The .glb of a declared mesh: its shape with the parameters it was declared with.
+fn mesh_glb(m: &format::MeshDecl) -> Result<Vec<u8>, String> {
+    crate::mesh::to_glb(&crate::mesh::shape(&m.shape, &m.params)?)
+}
+
 /// Texture keys that the effect uses in Content props (layers and variants; the variant already carries the props of
 /// the base), without repeats, in the order they appear.
 fn used_keys(effect: &format::Effect) -> Vec<&str> {
@@ -138,10 +178,11 @@ fn pair(line: &str) -> Option<(String, String)> {
     Some((key.trim().to_string(), value.trim().to_string()))
 }
 
-/// `glint assets upload <effect.glint> [--only <texture>] [--dry-run]`.
+/// `glint assets upload <effect.glint> [--only <texture or mesh>] [--dry-run]`.
 /// Each sheet goes through the validation of `glint tex` first; a sheet with an Error is not uploaded (the rest goes on).
-/// 0 = uploaded everything (or --dry-run), 1 = a texture that is not uploaded (not .glint, no sheet, sheet with an Error),
-/// key or creator missing, send or operation failed, 2 = usage or unreadable file.
+/// Each used mesh becomes a .glb (Model); a .glb over 20 MB is refused before it is sent.
+/// 0 = uploaded everything (or --dry-run), 1 = a texture or mesh that is not uploaded (not .glint, no sheet, sheet with an
+/// Error, mesh over 20 MB, mesh that fails to build), key or creator missing, send or operation failed, 2 = usage or unreadable file.
 pub fn upload(args: &[&str]) -> i32 {
     let Some((file, only, dry_run)) = upload_options(args) else {
         eprint!("{}", crate::USAGE);
@@ -171,13 +212,14 @@ pub fn upload(args: &[&str]) -> i32 {
         }
     };
     let used = used_keys(&effect);
+    let used_mesh = used_meshes(&effect);
     if let Some(t) = only {
-        if !effect.textures.iter().any(|d| d.name == t) {
-            println!("ERROR  {file}  texture `{t}` not declared");
+        if !effect.textures.iter().any(|d| d.name == t) && !effect.meshes.iter().any(|m| m.name == t) {
+            println!("ERROR  {file}  `{t}` not declared as a texture or mesh");
             return 1;
         }
-        if !used.iter().any(|k| key_name(k) == t) {
-            println!("ERROR  {file}  texture `{t}` is not used by any object");
+        if !used.iter().any(|k| key_name(k) == t) && !used_mesh.contains(&t) {
+            println!("ERROR  {file}  `{t}` is not used by any object");
             return 1;
         }
     }
@@ -200,9 +242,12 @@ pub fn upload(args: &[&str]) -> i32 {
     };
     let folder = Path::new(file).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let tex_dir = Path::new(".glint").join("tex");
-    if let Err(e) = std::fs::create_dir_all(&tex_dir) {
-        eprintln!("glint: could not create {}: {e}", tex_dir.display());
-        return 2;
+    let mesh_dir = Path::new(".glint").join("meshes");
+    for dir in [&tex_dir, &mesh_dir] {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            eprintln!("glint: could not create {}: {e}", dir.display());
+            return 2;
+        }
     }
 
     // Decision: a requested texture that does not upload counts as an error (exit 1); the others go on.
@@ -285,7 +330,7 @@ pub fn upload(args: &[&str]) -> i32 {
                 println!("would upload: {} as `{display}` (key {layer_key})", png.display());
                 continue;
             }
-            match send(&account, &display, png) {
+            match send(&account, &display, png, "Image", "image/png") {
                 Ok((id, state)) => {
                     if let Err(e) = link(folder, layer_key, &id) {
                         eprintln!("glint: {e}");
@@ -297,6 +342,55 @@ pub fn upload(args: &[&str]) -> i32 {
                     eprintln!("glint: {e}");
                     return 1;
                 }
+            }
+        }
+    }
+
+    // Meshes: the .glb is a Model; its id goes to assets.txt under the mesh name (no `.layer` keys).
+    for m in &effect.meshes {
+        if only.is_some_and(|s| s != m.name) || !used_mesh.contains(&m.name.as_str()) {
+            continue;
+        }
+        // The name becomes a file name and a key: validated before any path is built or file is written.
+        if let Err(msg) = validate_mesh_name(&m.name) {
+            println!("ERROR  {file}:{}  mesh `{}`: {msg}", m.line, m.name);
+            error = true;
+            continue;
+        }
+        let glb = match mesh_glb(m) {
+            Ok(b) => b,
+            Err(msg) => {
+                println!("ERROR  {file}:{}  mesh `{}`: {msg}", m.line, m.name);
+                error = true;
+                continue;
+            }
+        };
+        if let Err(msg) = check_model_size(glb.len()) {
+            println!("NOT UPLOADED  {}: {msg}", m.name);
+            error = true;
+            continue;
+        }
+        let path = mesh_dir.join(format!("{}.glb", m.name));
+        if let Err(e) = std::fs::write(&path, &glb) {
+            eprintln!("glint: could not write {}: {e}", path.display());
+            return 2;
+        }
+        let display = format!("{}_{}", effect.name, m.name);
+        if dry_run {
+            println!("would upload: {} (mesh) as `{display}` (key {})", m.name, m.name);
+            continue;
+        }
+        match send(&account, &display, &path, "Model", "model/gltf-binary") {
+            Ok((id, state)) => {
+                if let Err(e) = link(folder, &m.name, &id) {
+                    eprintln!("glint: {e}");
+                    return 1;
+                }
+                println!("{}: rbxassetid://{id} (moderation: {state})", m.name);
+            }
+            Err(e) => {
+                eprintln!("glint: {e}");
+                return 1;
             }
         }
     }
@@ -354,16 +448,17 @@ struct Account {
 }
 
 /// Creates the asset (multipart POST) and waits for the operation (1 s between checks, up to 30). Returns (id, moderation).
-fn send(account: &Account, display: &str, png: &Path) -> Result<(String, String), String> {
+/// `asset_type` and `mime` are `Image` and `image/png` for a texture, `Model` and `model/gltf-binary` for a mesh.
+fn send(account: &Account, display: &str, file: &Path, asset_type: &str, mime: &str) -> Result<(String, String), String> {
     let request = serde_json::json!({
-        "assetType": "Image",
+        "assetType": asset_type,
         "displayName": display,
         "description": "Glint",
         "creationContext": {"creator": {"userId": account.creator}}
     })
     .to_string();
     let url = format!("{}/assets/v1/assets", account.base);
-    let file = format!("fileContent=@{};type=image/png", png.display());
+    let file = format!("fileContent=@{};type={mime}", file.display());
     let body = curl(account, &["-X", "POST", &url, "--form-string", &format!("request={request}"), "-F", &file])?;
     let v: Value = serde_json::from_str(&body).map_err(|_| no_id(&body))?;
     let op_id = v["path"]
@@ -527,5 +622,20 @@ mod tests {
             std::fs::read_to_string(dir.join(FILE)).unwrap(),
             "wind = rbxassetid://5\nfire = rbxassetid://1\n"
         );
+    }
+
+    #[test]
+    fn model_size_limit_is_20_mb_with_source() {
+        assert!(check_model_size(MAX_MODEL_BYTES).is_ok());
+        let err = check_model_size(MAX_MODEL_BYTES + 1).unwrap_err();
+        assert!(err.contains("20 MB") && err.contains("usage-assets"), "{err}");
+    }
+
+    #[test]
+    fn mesh_name_rule_is_key_rule_without_dot() {
+        assert!(validate_mesh_name("wave_2").is_ok());
+        for bad in ["", "a.b", "../x", "..\\x", "a/b", "a b"] {
+            assert!(validate_mesh_name(bad).is_err(), "{bad} should be refused");
+        }
     }
 }

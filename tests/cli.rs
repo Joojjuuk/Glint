@@ -1121,7 +1121,8 @@ fn upload_in(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
 
 /// Minimal HTTP server: the creation POST answers an operation, and its GET answers done, with a new id
 /// on each GET (987, 988, ...). Serves two connections per send (POST and GET), then closes.
-fn fake_server(sends: usize) -> String {
+/// With `dump`, the body of each creation POST is written there (the last one wins).
+fn fake_server(sends: usize, dump: Option<PathBuf>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -1146,6 +1147,9 @@ fn fake_server(sends: usize) -> String {
             let mut request_body = vec![0u8; size];
             reader.read_exact(&mut request_body).unwrap();
             let response = if method == "POST" {
+                if let Some(path) = &dump {
+                    std::fs::write(path, &request_body).unwrap();
+                }
                 r#"{"path":"operations/abc"}"#.to_string()
             } else {
                 ids += 1;
@@ -1165,7 +1169,7 @@ fn fake_server(sends: usize) -> String {
 #[test]
 fn assets_upload_sends_waits_and_links_id() {
     let dir = upload_project("assets-upload-net");
-    let base = fake_server(1);
+    let base = fake_server(1, None);
     let o = upload_in(
         &dir,
         &["effect.glint"],
@@ -1236,6 +1240,86 @@ fn assets_upload_sheet_with_error_is_not_uploaded() {
     assert!(s.contains("NOT UPLOADED  cut"), "{s}");
     assert!(!s.contains("rbxassetid"), "{s}");
     assert!(!dir.join("assets.txt").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Effect with the texture `cut` (used by a layer) and the mesh `wave` (used by a MeshPart), in one folder.
+fn texture_and_mesh_project(name: &str) -> PathBuf {
+    let dir = upload_project(name);
+    std::fs::write(
+        dir.join("effect.glint"),
+        "effect test\ntexture cut = tex/cut.glint\nmesh wave = ring(radius = 1)\nAttachment a on root\nlayer c: ParticleEmitter in a { Texture = cut }\nMeshPart w on root at (0, 2, -5) { Mesh = wave, Material = Neon, Color = #7FD4FF, Size = (4, 0.8, 4), Transparency = 0 }\n",
+    )
+    .unwrap();
+    dir
+}
+
+fn has_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+#[test]
+fn assets_upload_mesh_sends_model_and_links_id() {
+    let dir = texture_and_mesh_project("assets-upload-mesh");
+    let dump = dir.join("post.bin");
+    let base = fake_server(1, Some(dump.clone()));
+    let o = upload_in(
+        &dir,
+        &["effect.glint", "--only", "wave"],
+        &[("ROBLOX_API_KEY", "test"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", &base)],
+    );
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+    assert!(stdout(&o).contains("wave: rbxassetid://987 (moderation: Approved)"), "{}", stdout(&o));
+    assert!(!stdout(&o).contains("cut"), "--only wave must not send the texture: {}", stdout(&o));
+    let ids = std::fs::read_to_string(dir.join("assets.txt")).unwrap();
+    assert!(ids.contains("wave = rbxassetid://987") && !ids.contains("cut ="), "{ids}");
+    let body = std::fs::read(&dump).unwrap();
+    assert!(has_bytes(&body, br#""assetType":"Model""#), "{}", String::from_utf8_lossy(&body));
+    assert!(has_bytes(&body, b"Content-Type: model/gltf-binary\r\n\r\nglTF"), "{}", String::from_utf8_lossy(&body));
+    let glb = std::fs::read(dir.join(".glint").join("meshes").join("wave.glb")).unwrap();
+    assert!(glb.starts_with(b"glTF"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn assets_upload_dry_run_lists_mesh_and_only_picks_one() {
+    let dir = texture_and_mesh_project("assets-upload-mesh-dry");
+    let creds = [("ROBLOX_API_KEY", "test"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", "http://127.0.0.1:9")];
+    let all = upload_in(&dir, &["effect.glint", "--dry-run"], &creds);
+    assert_eq!(code(&all), 0, "{}{}", stdout(&all), String::from_utf8_lossy(&all.stderr));
+    assert!(stdout(&all).contains("would upload: wave (mesh)"), "{}", stdout(&all));
+    assert!(stdout(&all).contains("as `test_cut_body` (key cut)"), "{}", stdout(&all));
+    let mesh = upload_in(&dir, &["effect.glint", "--dry-run", "--only", "wave"], &creds);
+    assert_eq!(code(&mesh), 0, "{}", stdout(&mesh));
+    assert!(stdout(&mesh).contains("would upload: wave (mesh)") && !stdout(&mesh).contains("test_cut_body"), "{}", stdout(&mesh));
+    let tex = upload_in(&dir, &["effect.glint", "--dry-run", "--only", "cut"], &creds);
+    assert_eq!(code(&tex), 0, "{}", stdout(&tex));
+    assert!(stdout(&tex).contains("test_cut_body") && !stdout(&tex).contains("(mesh)"), "{}", stdout(&tex));
+    assert!(!dir.join("assets.txt").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn assets_upload_mesh_bad_name_writes_nothing_and_exits_1() {
+    let dir = scratch_dir("assets-upload-mesh-name");
+    // The name would escape `.glint/meshes` if it became a path: it must be refused before any file is written.
+    std::fs::write(
+        dir.join("effect.glint"),
+        "effect test\nmesh ..\\..\\evil = ring(radius = 1)\nAttachment a on root\nMeshPart w on root at (0, 2, -5) { Mesh = ..\\..\\evil, Material = Neon, Size = (4, 0.8, 4) }\n",
+    )
+    .unwrap();
+    let base = "http://127.0.0.1:9";
+    let creds = [("ROBLOX_API_KEY", "test"), ("ROBLOX_CREATOR_ID", "1"), ("GLINT_API_BASE", base)];
+    for args in [&["effect.glint"][..], &["effect.glint", "--dry-run"][..]] {
+        let o = upload_in(&dir, args, &creds);
+        assert_eq!(code(&o), 1, "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+        assert!(stdout(&o).contains("invalid mesh name"), "{}", stdout(&o));
+        assert!(!stdout(&o).contains("would upload"), "{}", stdout(&o));
+    }
+    assert!(!dir.join("evil.glb").exists());
+    assert!(!dir.join(".glint").join("evil.glb").exists());
+    let meshes = dir.join(".glint").join("meshes");
+    assert!(!meshes.exists() || std::fs::read_dir(&meshes).unwrap().next().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1320,7 +1404,7 @@ fn assets_upload_sends_each_used_layer_and_links_key() {
     assert!(!dir.join("assets.txt").exists());
 
     // Two sends: `t` takes the first id (987) and `t.glow` the second (988).
-    let base = fake_server(2);
+    let base = fake_server(2, None);
     let mut envs = creds.to_vec();
     envs.push(("GLINT_API_BASE", base.as_str()));
     let o = upload_in(&dir, &["effect.glint"], &envs);
