@@ -13,7 +13,7 @@ mod previa;
 mod referencia;
 mod render;
 mod sim;
-mod textura;
+mod texture;
 mod track;
 mod validate;
 mod value;
@@ -138,7 +138,7 @@ fn gerar_tex(args: &[&str]) -> i32 {
             return 2;
         }
     };
-    let tex = match textura::ler(&fonte) {
+    let tex = match texture::parse(&fonte) {
         Ok(t) => t,
         Err(erros) => {
             for (linha, msg) in erros {
@@ -156,15 +156,15 @@ fn gerar_tex(args: &[&str]) -> i32 {
     };
     let mut erro = false;
     for (nome, img) in &folhas {
-        let png = Path::new(saida).join(format!("{}_{nome}.png", tex.nome));
+        let png = Path::new(saida).join(format!("{}_{nome}.png", tex.name));
         if let Err(e) = image::save_png(img, &png) {
             eprintln!("glint: {e}");
             return 2;
         }
         let rotulo = png.display().to_string();
-        let achados = validate::validate(img, tex.colunas, tex.linhas, tex.tingida(nome));
+        let achados = validate::validate(img, tex.columns, tex.rows, tex.tinted(nome));
         erro |= imprimir_achados(&rotulo, &achados);
-        let mudanca = validate::shape_change(img, tex.colunas, tex.linhas);
+        let mudanca = validate::shape_change(img, tex.columns, tex.rows);
         println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
     }
     if erro { 1 } else { 0 }
@@ -472,7 +472,7 @@ fn textura_glint(
     })?;
     // Caminho canônico: o mesmo arquivo, visto de pastas diferentes, tem a mesma origem.
     let origem = std::fs::canonicalize(caminho).unwrap_or_else(|_| caminho.to_path_buf()).display().to_string();
-    let tex = textura::ler(&fonte).map_err(|erros| {
+    let tex = texture::parse(&fonte).map_err(|erros| {
         for (linha, msg) in erros {
             println!("ERRO  {}:{linha}  {msg}", caminho.display());
         }
@@ -490,11 +490,11 @@ fn textura_glint(
             2
         })?;
         let rotulo = png.display().to_string();
-        let achados = validate::validate(img, tex.colunas, tex.linhas, tex.tingida(out));
+        let achados = validate::validate(img, tex.columns, tex.rows, tex.tinted(out));
         erro |= imprimir_achados(&rotulo, &achados);
-        let mudanca = validate::shape_change(img, tex.colunas, tex.linhas);
+        let mudanca = validate::shape_change(img, tex.columns, tex.rows);
         println!("folha: {rotulo} · mudança de forma {mudanca:.2}");
-        impressoes.push((impressao::chave_textura(&format!("{nome}.{out}")), impressao::da_textura(img, tex.colunas, tex.linhas, &origem)));
+        impressoes.push((impressao::chave_textura(&format!("{nome}.{out}")), impressao::da_textura(img, tex.columns, tex.rows, &origem)));
         mapa.insert(format!("{nome}.{out}"), img.clone());
         if k == 0 {
             mapa.insert(nome.to_string(), img.clone());

@@ -908,7 +908,7 @@ mod testes {
 mod rotulado {
     use super::*;
     use crate::desenho::quadro_alfa;
-    use crate::textura::{ler, Tex};
+    use crate::texture::{parse, Tex};
 
     /// Lado do quadro de alfa, em px (128: o fio do vento fica com 2 px ou mais).
     const N: usize = 128;
@@ -1003,7 +1003,7 @@ mod rotulado {
         ];
         let mut casos = Vec::new();
         for (nome, fonte, shape, trs) in fontes {
-            let t = ler(fonte).unwrap();
+            let t = parse(fonte).unwrap();
             let a0 = quadro_alfa(&t, shape, 0.0, N as u32);
             for tr in trs {
                 let quadros = (0..QUADROS).map(|k| forma_de(&aplica(&a0, tr, k))).collect();
@@ -1015,7 +1015,7 @@ mod rotulado {
 
     /// Os 16 quadros de `shape` em vida k/15.
     fn animado(fonte: &str, shape: &str) -> Vec<Vec<bool>> {
-        let t: Tex = ler(fonte).unwrap();
+        let t: Tex = parse(fonte).unwrap();
         (0..QUADROS)
             .map(|k| forma_de(&quadro_alfa(&t, shape, k as f64 / (QUADROS - 1) as f64, N as u32)))
             .collect()

@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::schema::{self, Type};
-use crate::{check, desenho, formato, image, textura, validate};
+use crate::{check, desenho, formato, image, texture, validate};
 
 const ARQUIVO: &str = "assets.txt";
 const API_PADRAO: &str = "https://apis.roblox.com";
@@ -230,7 +230,7 @@ pub fn subir(args: &[&str]) -> i32 {
                 continue;
             }
         };
-        let tex = match textura::ler(&fonte_tex) {
+        let tex = match texture::parse(&fonte_tex) {
             Ok(t) => t,
             Err(errs) => {
                 for (linha, msg) in errs {
@@ -253,13 +253,13 @@ pub fn subir(args: &[&str]) -> i32 {
         let mut com_erro = false;
         let mut pngs: Vec<(String, PathBuf)> = Vec::new();
         for (out, img) in &folhas {
-            let png = tex_dir.join(format!("{}_{out}.png", tex.nome));
+            let png = tex_dir.join(format!("{}_{out}.png", tex.name));
             if let Err(e) = image::save_png(img, &png) {
                 eprintln!("glint: {e}");
                 return 2;
             }
             let rotulo = png.display().to_string();
-            com_erro |= crate::imprimir_achados(&rotulo, &validate::validate(img, tex.colunas, tex.linhas, tex.tingida(out)));
+            com_erro |= crate::imprimir_achados(&rotulo, &validate::validate(img, tex.columns, tex.rows, tex.tinted(out)));
             pngs.push((out.clone(), png));
         }
         // A camada `nome` sem ponto é a primeira out.

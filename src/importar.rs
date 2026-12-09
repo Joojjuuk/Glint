@@ -125,7 +125,7 @@ pub fn glint(dom: &WeakDom, arquivo: &str) -> Result<(String, Vec<String>), Stri
     Ok((s, avisos))
 }
 
-/// Identificador do .glint: letras, dígitos e `_` (o mesmo critério de valor.rs e textura.rs).
+/// Identificador do .glint: letras, dígitos e `_` (o mesmo critério de valor.rs e texture.rs).
 fn nome_ok(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }

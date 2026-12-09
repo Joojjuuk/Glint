@@ -4,39 +4,39 @@
 use std::f64::consts::PI;
 
 use crate::image::{self, Image};
-use crate::textura::{Arg, Chamada, Expr, Num, Shape, Tex};
+use crate::texture::{Arg, Call, Expr, Num, Shape, Tex};
 
 /// Uma folha por `out`, de `tamanho` x `tamanho`. A alfa vem de cada quadro; em `color` a cor
 /// vem da rampa em cima dessa alfa, e nos outs brancos o RGB é branco.
 pub fn desenhar(t: &Tex) -> Result<Vec<(String, Image)>, String> {
     for sh in &t.shapes {
-        checar(&sh.forma)?;
+        checar(&sh.form)?;
         for m in &sh.mods {
             checar(m)?;
         }
     }
-    let n = t.colunas * t.linhas;
-    let (cw, ch) = (t.tamanho / t.colunas, t.tamanho / t.linhas);
+    let n = t.columns * t.rows;
+    let (cw, ch) = (t.size / t.columns, t.size / t.rows);
     let s = cw.min(ch);
     let mut folhas = Vec::new();
     for o in &t.outs {
         let (expr, rampa) = match &o.expr {
-            Expr::Color { expr, rampa } => (&**expr, Some(rampa)),
+            Expr::Color { expr, ramp: rampa } => (&**expr, Some(rampa)),
             e => (e, None),
         };
-        let total = (t.tamanho * t.tamanho) as usize;
+        let total = (t.size * t.size) as usize;
         let mut alfa = vec![0f32; total];
         let mut cores = vec![[1f32; 3]; total];
         for i in 0..n {
             let v = vida_do_quadro(t, i, n);
             let q = quadro_expr(t, expr, v, s);
             // Célula do quadro i; se a célula não for quadrada, centraliza o quadro s x s.
-            let x0 = (i % t.colunas) * cw + (cw - s) / 2;
-            let y0 = (i / t.colunas) * ch + (ch - s) / 2;
+            let x0 = (i % t.columns) * cw + (cw - s) / 2;
+            let y0 = (i / t.columns) * ch + (ch - s) / 2;
             for py in 0..s {
                 for px in 0..s {
                     let a = q[(py * s + px) as usize];
-                    let idx = ((y0 + py) * t.tamanho + x0 + px) as usize;
+                    let idx = ((y0 + py) * t.size + x0 + px) as usize;
                     alfa[idx] = a;
                     if let Some(r) = rampa {
                         cores[idx] = cor_em(r, a);
@@ -45,13 +45,13 @@ pub fn desenhar(t: &Tex) -> Result<Vec<(String, Image)>, String> {
             }
         }
         let img = match rampa {
-            None => image::from_alpha(t.tamanho, t.tamanho, &alfa),
+            None => image::from_alpha(t.size, t.size, &alfa),
             Some(_) => {
                 let px: Vec<[f32; 4]> = cores.iter().zip(&alfa).map(|(c, a)| [c[0], c[1], c[2], *a]).collect();
-                image::from_rgba(t.tamanho, t.tamanho, &px)
+                image::from_rgba(t.size, t.size, &px)
             }
         };
-        folhas.push((o.nome.clone(), img));
+        folhas.push((o.name.clone(), img));
     }
     Ok(folhas)
 }
@@ -75,12 +75,12 @@ fn cor_em(rampa: &[(f64, [u8; 3])], v: f32) -> [f32; 3] {
 /// Alfa de uma shape num quadro de `s` x `s` px, com a vida `vida`. Shape inexistente = vazio.
 /// Assume argumentos já validados por `desenhar`.
 pub fn quadro_alfa(t: &Tex, shape: &str, vida: f64, s: u32) -> Vec<f32> {
-    let Some(sh) = t.shapes.iter().find(|x| x.nome == shape) else {
+    let Some(sh) = t.shapes.iter().find(|x| x.name == shape) else {
         return vec![0.0; (s * s) as usize];
     };
     let mut out = Vec::with_capacity((s * s) as usize);
     // O brush sorteia os traços uma vez por quadro, não por pixel.
-    let pincel = (sh.forma.nome == "brush").then(|| monta_pincel(&sh.forma, vida));
+    let pincel = (sh.form.name == "brush").then(|| monta_pincel(&sh.form, vida));
     for py in 0..s {
         for px in 0..s {
             out.push(alfa_pixel(sh, pincel.as_ref(), vida, s, px, py));
@@ -122,7 +122,7 @@ fn combina(t: &Tex, a: &Expr, b: &Expr, v: f64, s: u32, f: impl Fn(f32, f32) -> 
 }
 
 fn vida_do_quadro(t: &Tex, i: u32, n: u32) -> f64 {
-    let (a, b) = t.vida;
+    let (a, b) = t.life;
     if n == 1 {
         a
     } else {
@@ -137,7 +137,7 @@ fn alfa_pixel(sh: &Shape, pincel: Option<&Pincel>, v: f64, s: u32, px: u32, py: 
 
     // 1. Coordenadas: sweep e grow, na ordem em que aparecem.
     for m in &sh.mods {
-        match m.nome.as_str() {
+        match m.name.as_str() {
             "sweep" => (x, y) = girar(x, y, ler(m, v, "angle", 0.0)),
             "grow" => {
                 let k = ler(m, v, "scale", 1.0);
@@ -160,7 +160,7 @@ fn alfa_pixel(sh: &Shape, pincel: Option<&Pincel>, v: f64, s: u32, px: u32, py: 
 
     // 5. Modificadores de alfa, na ordem.
     for m in &sh.mods {
-        match m.nome.as_str() {
+        match m.name.as_str() {
             "holes" => {
                 let scale = ler(m, v, "scale", 8.0);
                 let seed = ler(m, v, "seed", 0.0).round() as i64;
@@ -203,12 +203,12 @@ fn alfa_pixel(sh: &Shape, pincel: Option<&Pincel>, v: f64, s: u32, px: u32, py: 
 /// rasgo (rip) e, no arc, gaussiana e línguas de chama.
 fn alfa_forma(sh: &Shape, v: f64, x: f64, y: f64, sf: f64) -> f64 {
     // Distância com sinal da forma. No arc suave, é dr (positiva fora) e o alfa vem da gaussiana.
-    let geo = if sh.forma.nome == "arc" { arco_dr(&sh.forma, v, x, y) } else { None };
-    let suave = sh.forma.nome == "arc" && (tem(&sh.forma, "soft_out") || tem(&sh.forma, "soft_in"));
-    let mut d = if suave { geo.map_or(0.0, |(dr, _, _)| dr) } else { distancia(&sh.forma, v, x, y) };
+    let geo = if sh.form.name == "arc" { arco_dr(&sh.form, v, x, y) } else { None };
+    let suave = sh.form.name == "arc" && (tem(&sh.form, "soft_out") || tem(&sh.form, "soft_in"));
+    let mut d = if suave { geo.map_or(0.0, |(dr, _, _)| dr) } else { distancia(&sh.form, v, x, y) };
 
     // Rasgo da borda pelo ruído.
-    for m in sh.mods.iter().filter(|m| m.nome == "rip") {
+    for m in sh.mods.iter().filter(|m| m.name == "rip") {
         let amount = ler(m, v, "amount", 0.0);
         let scale = ler(m, v, "scale", 6.0);
         let seed = ler(m, v, "seed", 0.0).round() as i64;
@@ -218,7 +218,7 @@ fn alfa_forma(sh: &Shape, v: f64, x: f64, y: f64, sf: f64) -> f64 {
     // Distância em alfa; no arc suave, gaussiana assimétrica de dr vezes o afinamento.
     let mut alfa = if suave {
         let fu = geo.map_or(0.0, |(_, fu, _)| fu);
-        let (so, si) = (ler(&sh.forma, v, "soft_out", 0.012), ler(&sh.forma, v, "soft_in", 0.10));
+        let (so, si) = (ler(&sh.form, v, "soft_out", 0.012), ler(&sh.form, v, "soft_in", 0.10));
         gaussiana(d, so, si) * fu
     } else {
         (0.5 - d * sf).clamp(0.0, 1.0)
@@ -226,9 +226,9 @@ fn alfa_forma(sh: &Shape, v: f64, x: f64, y: f64, sf: f64) -> f64 {
 
     // Línguas de chama para fora do arc, por máximo com o alfa base.
     if let Some((dr, fu, u)) = geo {
-        let (tongues, tl) = (ler(&sh.forma, v, "tongues", 0.0), ler(&sh.forma, v, "tongue_len", 0.06));
+        let (tongues, tl) = (ler(&sh.form, v, "tongues", 0.0), ler(&sh.form, v, "tongue_len", 0.06));
         if dr > 0.0 && dr < tl {
-            let seed = ler(&sh.forma, v, "seed", 0.0).round() as i64;
+            let seed = ler(&sh.form, v, "seed", 0.0).round() as i64;
             let n = ruido3(x.hypot(y) * 25.0, u * 9.0 - v * 0.6, seed);
             let lingua = tongues * ((n - 0.55) * 5.0).clamp(0.0, 1.0) * (-(dr / (tl * 0.6)).powi(2)).exp();
             alfa = alfa.max(lingua * fu);
@@ -302,7 +302,7 @@ impl Sorteio {
 
 /// Monta o pincel na vida `v`. A ordem dos sorteios não depende da vida: entre quadros e
 /// pixels só mudam os valores, nunca a sequência.
-fn monta_pincel(f: &Chamada, v: f64) -> Pincel {
+fn monta_pincel(f: &Call, v: f64) -> Pincel {
     let n = |chave: &str, padrao: f64| ler(f, v, chave, padrao);
     let conta = |chave: &str, padrao: f64| n(chave, padrao).round().max(0.0) as usize;
     let mut g = Sorteio(n("seed", 0.0).round() as i64 as u64);
@@ -419,7 +419,7 @@ fn intensidade_pincel(p: &Pincel, x: f64, y: f64) -> f64 {
 
 /// Arc no ponto (x, y): (dr, fu, u). dr = rho - r (positiva fora), fu é o afinamento de `taper`
 /// e u a posição ao longo do arco, em [0, 1]. `None` fora do intervalo angular.
-fn arco_dr(f: &Chamada, v: f64, x: f64, y: f64) -> Option<(f64, f64, f64)> {
+fn arco_dr(f: &Call, v: f64, x: f64, y: f64) -> Option<(f64, f64, f64)> {
     let rho = x.hypot(y);
     let theta = y.atan2(x).to_degrees();
     let raio = ler(f, v, "r", 0.35);
@@ -449,10 +449,10 @@ fn gaussiana(dr: f64, so: f64, si: f64) -> f64 {
 }
 
 /// Distância com sinal (unidade de célula; negativa dentro) da forma no ponto (x, y).
-fn distancia(f: &Chamada, v: f64, x: f64, y: f64) -> f64 {
+fn distancia(f: &Call, v: f64, x: f64, y: f64) -> f64 {
     let rho = x.hypot(y);
     let theta = y.atan2(x).to_degrees();
-    match f.nome.as_str() {
+    match f.name.as_str() {
         "arc" => match arco_dr(f, v, x, y) {
             None => 1.0,
             Some((dr, fu, _)) => dr.abs() - ler(f, v, "width", 0.08) * fu / 2.0,
@@ -566,47 +566,47 @@ fn ruido3(x: f64, y: f64, seed: i64) -> f64 {
 }
 
 /// Se o argumento `chave` foi escrito na chamada.
-fn tem(c: &Chamada, chave: &str) -> bool {
+fn tem(c: &Call, chave: &str) -> bool {
     c.args.iter().any(|(k, _)| nome_arg(c, k) == chave)
 }
 
 /// Valor de um argumento numérico, avaliado na vida `v`; `padrao` se ausente.
-fn ler(c: &Chamada, v: f64, chave: &str, padrao: f64) -> f64 {
+fn ler(c: &Call, v: f64, chave: &str, padrao: f64) -> f64 {
     c.args
         .iter()
         .find(|(k, _)| nome_arg(c, k) == chave)
         .and_then(|(_, a)| match a {
             Arg::N(n) => Some(valor_em(n, v)),
-            Arg::Palavra(_) => None,
+            Arg::Word(_) => None,
         })
         .unwrap_or(padrao)
 }
 
 /// Texto de um argumento (só `taper`), se houver.
-fn texto<'a>(c: &'a Chamada, chave: &str) -> Option<&'a str> {
+fn texto<'a>(c: &'a Call, chave: &str) -> Option<&'a str> {
     c.args
         .iter()
         .find(|(k, _)| nome_arg(c, k) == chave)
         .and_then(|(_, a)| match a {
-            Arg::Palavra(p) => Some(p.as_str()),
+            Arg::Word(p) => Some(p.as_str()),
             Arg::N(_) => None,
         })
 }
 
 fn valor_em(n: &Num, v: f64) -> f64 {
     match *n {
-        Num::Fixo(c) => c,
-        Num::Vida { de, para } => de + (para - de) * v,
+        Num::Fixed(c) => c,
+        Num::Ramp { from: de, to: para } => de + (para - de) * v,
         Num::Life => v,
     }
 }
 
 /// Nome do argumento; sem chave (posicional, só o 1º), vale o primeiro parâmetro da chamada.
-fn nome_arg<'a>(c: &Chamada, k: &'a str) -> &'a str {
+fn nome_arg<'a>(c: &Call, k: &'a str) -> &'a str {
     if !k.is_empty() {
         return k;
     }
-    params(&c.nome).and_then(|p| p.first().copied()).unwrap_or("")
+    params(&c.name).and_then(|p| p.first().copied()).unwrap_or("")
 }
 
 /// Parâmetros aceitos de cada forma e modificador; o 1º é o posicional.
@@ -653,30 +653,30 @@ fn params(nome: &str) -> Option<&'static [&'static str]> {
 }
 
 /// Confere nomes, repetições e tipos dos argumentos de uma forma ou modificador.
-fn checar(c: &Chamada) -> Result<(), String> {
-    let aceitos = params(&c.nome).ok_or_else(|| format!("`{}` não é forma nem modificador", c.nome))?;
+fn checar(c: &Call) -> Result<(), String> {
+    let aceitos = params(&c.name).ok_or_else(|| format!("`{}` não é forma nem modificador", c.name))?;
     for (i, (k, a)) in c.args.iter().enumerate() {
         if k.is_empty() && i > 0 {
-            return Err(format!("`{}`: argumento {} sem nome; use nome = valor", c.nome, i + 1));
+            return Err(format!("`{}`: argumento {} sem nome; use nome = valor", c.name, i + 1));
         }
         let nk = nome_arg(c, k);
         if !aceitos.contains(&nk) {
             return Err(format!(
                 "`{}`: argumento desconhecido `{nk}`; conhecidos: {}",
-                c.nome,
+                c.name,
                 aceitos.join(", ")
             ));
         }
         if c.args.iter().filter(|(k2, _)| nome_arg(c, k2) == nk).count() > 1 {
-            return Err(format!("`{}`: `{nk}` repetido", c.nome));
+            return Err(format!("`{}`: `{nk}` repetido", c.name));
         }
         match (nk, a) {
-            ("taper", Arg::Palavra(p)) if ["none", "both", "start", "end"].contains(&p.as_str()) => {}
+            ("taper", Arg::Word(p)) if ["none", "both", "start", "end"].contains(&p.as_str()) => {}
             ("taper", _) => return Err("`taper` deve ser none, both, start ou end".into()),
-            ("axis", Arg::Palavra(p)) if p == "x" || p == "y" => {}
+            ("axis", Arg::Word(p)) if p == "x" || p == "y" => {}
             ("axis", _) => return Err("`axis` deve ser x ou y".into()),
             (_, Arg::N(_)) => {}
-            (_, Arg::Palavra(_)) => return Err(format!("`{}`: `{nk}` espera um número", c.nome)),
+            (_, Arg::Word(_)) => return Err(format!("`{}`: `{nk}` espera um número", c.name)),
         }
     }
     Ok(())
@@ -699,7 +699,7 @@ tex corte 256 grid 2x2 style anime
 ";
 
     fn tex(fonte: &str) -> Tex {
-        crate::textura::ler(fonte).unwrap_or_else(|e| panic!("{e:?}"))
+        crate::texture::parse(fonte).unwrap_or_else(|e| panic!("{e:?}"))
     }
 
     /// Alfa do pixel que cobre o ponto (x, y) da célula (y para cima).
@@ -813,7 +813,7 @@ tex corte 256 grid 2x2 style anime
             v.iter().map(|p| (p - m) * (p - m)).sum::<f32>() / v.len() as f32
         };
         let t = tex("tex a 64 grid 1x1\nshape x = ring(r = 0.3, width = 0.6) | streaks(radial = 60, along = 3, amount = 1)\nout c = x\n");
-        let sh = t.shapes.iter().find(|s| s.nome == "x").unwrap();
+        let sh = t.shapes.iter().find(|s| s.name == "x").unwrap();
         // Resolução alta: a 64 px, radial 60 passa de Nyquist e o círculo amostrado vira
         // ruído radial. Com 4096 px o arredondamento para o pixel fica desprezível.
         let s = 4096u32;
@@ -864,7 +864,7 @@ tex corte 256 grid 2x2 style anime
 
     /// Distância com sinal da forma (sem modificadores) da 1ª shape, na vida 0.
     fn dist(fonte: &str, x: f64, y: f64) -> f64 {
-        distancia(&tex(fonte).shapes[0].forma, 0.0, x, y)
+        distancia(&tex(fonte).shapes[0].form, 0.0, x, y)
     }
 
     #[test]
