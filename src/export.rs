@@ -266,7 +266,12 @@ impl Generator<'_> {
                     Some(Value::V3(v)) => v,
                     _ => [0.0; 3],
                 };
-                let m = match rot.as_ref().and_then(|t| self.value_of(&Type::Vector3, t, o.line)) {
+                // A Part's Orientation prop is its rotation (as in the Luau), in place of `rot`.
+                let turn = match o.props.iter().find(|p| p.name == "Orientation").filter(|_| is_part(&o.class_name)) {
+                    Some(p) => Some(p.value.clone()),
+                    None => rot.clone(),
+                };
+                let m = match turn.as_ref().and_then(|t| self.value_of(&Type::Vector3, t, o.line)) {
                     Some(Value::V3(r)) => matrix3(sim::rotation_matrix(r)),
                     _ => Matrix3::identity(),
                 };
@@ -281,7 +286,15 @@ impl Generator<'_> {
                     _ => {}
                 }
             }
-            for p in o.props.iter().filter(|p| !SEPARATE_PROPS.contains(&p.name.as_str()) && !is_reference(&o.class_name, &p.name)) {
+            // Attachment inside a Part: its Position is local to the Part and goes in the CFrame, like the anchored ones.
+            if let (Parent::Object(_), "Attachment") = (&o.parent, o.class_name.as_str()) {
+                if let Some(Value::V3(v)) = o.props.iter().find(|p| p.name == "Position").and_then(|p| self.value_of(&Type::Vector3, &p.value, p.line)) {
+                    let [x, y, z] = v.map(|c| c as f32);
+                    b = b.with_property("CFrame", CFrame::new(Vector3::new(x, y, z), Matrix3::identity()));
+                }
+            }
+            // A Part's Orientation is already in its CFrame (see above).
+            for p in o.props.iter().filter(|p| !SEPARATE_PROPS.contains(&p.name.as_str()) && !is_reference(&o.class_name, &p.name) && !(is_part(&o.class_name) && p.name == "Orientation")) {
                 let Some(prop) = schema::prop(&o.class_name, &p.name) else {
                     continue;
                 };
@@ -394,13 +407,23 @@ impl Generator<'_> {
                     _ => anchor_ref,
                 }
             }
-            Parent::Object(name) => format!("O[{}]", luau_str(name)),
+            Parent::Object(name) => {
+                // Attachment inside a Part: its Position is local to the Part, so it is set before Parent.
+                if let Some(p) = o.props.iter().find(|p| p.name == "Position").filter(|_| o.class_name == "Attachment") {
+                    if let Some(v) = self.value_of(&Type::Vector3, &p.value, p.line) {
+                        s += &format!("    o.Position = {}\n", luau(&v, &Type::Vector3));
+                    }
+                }
+                format!("O[{}]", luau_str(name))
+            }
         };
         for (prop, ty) in properties(&o.class_name) {
             let v = match o.props.iter().find(|p| p.name == prop) {
                 Some(p) => self.value_of(&ty, &p.value, p.line),
                 // A MeshPart keeps the template's values for what the .glint does not set (its Size is the mesh's).
                 None if mesh.is_some() => None,
+                // A Part keeps the rotation of its anchor (`rot`): Orientation is written only when the .glint sets it.
+                None if is_part(&o.class_name) && prop == "Orientation" => None,
                 None => default_value(&o.class_name, &prop, &ty),
             };
             if let Some(v) = v {
@@ -866,6 +889,37 @@ mod tests {
     fn part_with_rot_composes_with_anchor() {
         let l = luau_of("effect x\nPart p on root at (0, 1, 0) rot (10, 20, 30) { Size = (1, 1, 1) }");
         assert!(l.contains("o.CFrame = ctx[\"root\"].CFrame * CFrame.new(0, 1, 0) * CFrame.fromOrientation(math.rad(10), math.rad(20), math.rad(30))\n"), "{l}");
+        // The database default of Orientation (zero) would undo `rot`: it is not written.
+        assert!(!l.contains("o.Orientation"), "{l}");
+    }
+
+    #[test]
+    fn attachment_in_part_sets_position_and_part_orientation_tween() {
+        let l = luau_of("effect x\nPart pivot on root at (0, 2, 0) { Transparency = 1 }\nAttachment a in pivot { Position = (0, 0, -13.5) }\ntimeline {\n0.00 tween pivot.Orientation (0, -90, 0) -> (0, 90, 0) 0.2 Linear\n}\n");
+        assert!(l.contains("o.Position = Vector3.new(0, 0, -13.5)\n"), "{l}");
+        assert!(l.contains("O[\"pivot\"].Orientation = Vector3.new(0, -90, 0); TweenService:Create(O[\"pivot\"], TweenInfo.new(0.2, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), {Orientation = Vector3.new(0, 90, 0)}):Play()"), "{l}");
+    }
+
+    #[test]
+    fn rbxmx_attachment_in_part_keeps_its_position() {
+        let (_, p) = x_axis_of_rbxmx("effect x\nPart pivot on root at (0, 2, 0)\nAttachment a in pivot { Position = (0, 0, -13.5) }", "a");
+        assert_eq!(p, [0.0, 0.0, -13.5]);
+    }
+
+    #[test]
+    fn rbxmx_part_orientation_is_its_rotation() {
+        // Orientation (0, 90, 0) takes the X axis to -Z.
+        let e = format::parse("effect x\nPart p on root { Orientation = (0, 90, 0) }").expect("reads");
+        let bytes = generate_rbxmx(&e, &HashMap::new(), "x.glint").expect("generates");
+        let dom = rbx_xml::from_reader_default(bytes.as_slice()).expect("reads rbxmx");
+        let part = dom.descendants().find(|i| i.name == "p" && i.class == "Part").expect("part");
+        match part.properties.get(&"CFrame".into()) {
+            Some(rbx_dom_weak::types::Variant::CFrame(c)) => {
+                let x = [c.orientation.x.x, c.orientation.y.x, c.orientation.z.x];
+                assert!(x[0].abs() < 1e-6 && x[1].abs() < 1e-6 && (x[2] + 1.0).abs() < 1e-6, "X axis {x:?}");
+            }
+            other => panic!("CFrame expected, got {other:?}"),
+        }
     }
 
     /// Reads the .rbxmx back and returns the X axis (RightVector) and the position of the Attachment `name`.

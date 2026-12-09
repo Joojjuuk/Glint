@@ -69,6 +69,7 @@ pub fn angles(m: M3) -> [f64; 3] {
 #[derive(Debug, Clone)]
 pub struct Emitter {
     pub name: String,
+    /// Position and rotation at t = 0; the particles are born at the live frame of the parent.
     pub pos: [f64; 3],
     /// Rotation of the parent Attachment: rotates the emission direction and the SpreadAngle.
     pub rotation: M3,
@@ -105,11 +106,14 @@ struct Source {
     emitter: Emitter,
     settings: Settings,
     accum: f64,
+    /// Object the emitter is `in` (Attachment or Part); empty when it has none. Its frame moves the emitter.
+    parent: String,
 }
 
 struct Light {
     name: String,
-    pos: [f64; 3],
+    /// Object the light is `in`; its position follows that object (see `frame`).
+    parent: String,
     color: [u8; 3],
     brightness: f64,
     range: f64,
@@ -132,11 +136,13 @@ struct Tween {
     direction: String,
 }
 
-/// Attachment with its current position (changes with `set` and `tween` of Position).
+/// Attachment with its current position (changes with `set` and `tween` of Position). Inside a Part (`part` is
+/// set), `pos` is local to the Part; otherwise it is the world position.
 struct Attachment {
     name: String,
     pos: [f64; 3],
     rotation: M3,
+    part: Option<String>,
 }
 
 /// Position of an Attachment at an instant, given from outside (motion track). Works like a `set` of Position.
@@ -203,11 +209,13 @@ pub enum Shape {
     Sphere,
 }
 
-/// Part already read. `transparency` is animatable (tween and set). `scale` is the Scale of the child SpecialMesh (1, 1, 1 without one).
+/// Part already read. `transparency` and `orientation` are animatable (tween and set). `scale` is the Scale of the child SpecialMesh (1, 1, 1 without one).
 #[derive(Clone)]
 pub struct PartDraw {
     pub name: String,
     pub pos: [f64; 3],
+    /// Orientation in degrees, as Roblox's Orientation (Y·X·Z). Without the prop, the `rot` of its anchor.
+    pub orientation: [f64; 3],
     pub size: [f64; 3],
     pub transparency: f64,
     pub color: [u8; 3],
@@ -327,20 +335,26 @@ impl Sim {
         };
         for o in &e.objects {
             match o.class_name.as_str() {
-                "Attachment" => sim.attachments.push(Attachment { name: o.name.clone(), pos: attachment_pos(o), rotation: attachment_rotation(o) }),
+                "Attachment" => sim.attachments.push(Attachment {
+                    name: o.name.clone(),
+                    pos: attachment_pos(o, pal),
+                    rotation: attachment_rotation(o),
+                    part: match &o.parent {
+                        Parent::Object(part) => Some(part.clone()),
+                        Parent::Anchor { .. } => None,
+                    },
+                }),
                 "Beam" => sim.beams.push(beam(e, o)),
                 "Trail" => sim.trails.push(trail(e, o)),
-                "Part" => sim.parts.push(part(e, o)),
+                // MeshPart is placed like Part; its shape is not known yet, so the preview draws a box.
+                "Part" | "MeshPart" => sim.parts.push(part(e, o)),
                 "Highlight" => sim.highlights.push(highlight(e, o)),
                 "ColorCorrectionEffect" => sim.colors.push(screen_color(e, o)),
                 "BloomEffect" => sim.blooms.push(screen_bloom(e, o)),
-                "ParticleEmitter" => {
-                    let pos = parent_pos(e, o);
-                    sim.sources.push(source(e, o, pos));
-                }
+                "ParticleEmitter" => sim.sources.push(source(e, o)),
                 "PointLight" => sim.lights.push(Light {
                     name: o.name.clone(),
-                    pos: parent_pos(e, o),
+                    parent: parent_name(o),
                     color: color(read_prop(o, "Color", "#FFFFFF", pal)),
                     brightness: num(read_prop(o, "Brightness", "1", pal)),
                     range: num(read_prop(o, "Range", "8", pal)),
@@ -351,10 +365,14 @@ impl Sim {
         sim.events();
         sim.apply_track();
         sim.advance_tweens();
+        // Emitters start where their parent is at t = 0 (after set and tween of t <= 0).
+        let (attachments, parts) = (&sim.attachments, &sim.parts);
+        for f in sim.sources.iter_mut() {
+            (f.emitter.pos, f.emitter.rotation) = frame(attachments, parts, &f.parent);
+        }
         // Trail starts at the point where the Attachments are at t = 0 (after set and tween of t <= 0).
-        let attachments = &sim.attachments;
         for r in sim.trails.iter_mut() {
-            let (a0, a1) = (att_pos(attachments, &r.att0), att_pos(attachments, &r.att1));
+            let (a0, a1) = (att_pos(attachments, parts, &r.att0), att_pos(attachments, parts, &r.att1));
             r.points.push(Point { a0, a1, age: 0.0 });
             r.last = (a0, a1);
         }
@@ -372,8 +390,10 @@ impl Sim {
             f.accum += f.settings.rate * dt;
             let n = f.accum.floor();
             f.accum -= n;
+            // Born where the parent is now: an emitter in a swept Attachment leaves its particles along the arc.
+            let (pos, rot) = frame(&self.attachments, &self.parts, &f.parent);
             for _ in 0..n as usize {
-                self.alive.push(create(f, &mut self.rng));
+                self.alive.push(create(f, pos, rot, &mut self.rng));
             }
         }
         let sources = &self.sources;
@@ -413,7 +433,7 @@ impl Sim {
     pub fn lights(&self) -> Vec<([f64; 3], [f32; 3], f64, f64)> {
         self.lights
             .iter()
-            .map(|l| (l.pos, l.color.map(|c| c as f32 / 255.0), l.brightness, l.range))
+            .map(|l| (frame(&self.attachments, &self.parts, &l.parent).0, l.color.map(|c| c as f32 / 255.0), l.brightness, l.range))
             .collect()
     }
 
@@ -445,14 +465,14 @@ impl Sim {
         &self.blooms
     }
 
-    /// Current position of an Attachment (zero if it does not exist).
+    /// Current world position of an Attachment or Part (zero if it does not exist).
     pub fn position(&self, name: &str) -> [f64; 3] {
-        att_pos(&self.attachments, name)
+        att_pos(&self.attachments, &self.parts, name)
     }
 
     /// X axis (RightVector) of Attachment `name`, already rotated. Without rot, it is +X.
     pub fn axis_x(&self, name: &str) -> [f64; 3] {
-        self.attachments.iter().find(|a| a.name == name).map_or([1.0, 0.0, 0.0], |a| rotate(a.rotation, [1.0, 0.0, 0.0]))
+        rotate(frame(&self.attachments, &self.parts, name).1, [1.0, 0.0, 0.0])
     }
 
     /// Fires each event with t <= now once, in file order.
@@ -466,8 +486,9 @@ impl Sim {
             match self.timeline[i].action.clone() {
                 Action::Emit { obj, n } => {
                     if let Some(f) = self.sources.iter().find(|f| f.emitter.name == obj) {
+                        let (pos, rot) = frame(&self.attachments, &self.parts, &f.parent);
                         for _ in 0..n.max(0) {
-                            self.alive.push(create(f, &mut self.rng));
+                            self.alive.push(create(f, pos, rot, &mut self.rng));
                         }
                     }
                 }
@@ -521,16 +542,9 @@ impl Sim {
             if let Some(b) = self.blooms.iter_mut().find(|b| b.name == target) {
                 b.active = active;
             }
-        } else if prop == "Position" {
+        } else if self.prop_is_vector(target, prop) {
             let v = v3(parse_value(&Type::Vector3, txt, &self.palettes));
-            if let Some(p) = self.pos_mut(target) {
-                *p = v;
-            }
-        } else if prop == "Size" && self.prop_is_vector(target, prop) {
-            let v = v3(parse_value(&Type::Vector3, txt, &self.palettes));
-            if let Some(p) = self.part_mut(target) {
-                p.size = v;
-            }
+            self.set_vector(target, prop, v);
         } else if prop == "Color" {
             if let Some(l) = self.lights.iter_mut().find(|l| l.name == target) {
                 l.color = color(parse_value(&Type::Color3, txt, &self.palettes));
@@ -540,9 +554,30 @@ impl Sim {
         }
     }
 
-    /// Position (Attachment) and Size of Part are Vector3; the rest, including BloomEffect.Size, is a number.
+    /// Position (Attachment or Part) is a Vector3; so are Size and Orientation of a Part. The rest, including BloomEffect.Size, is a number.
     fn prop_is_vector(&self, target: &str, prop: &str) -> bool {
-        prop == "Position" || (prop == "Size" && self.parts.iter().any(|p| p.name == target))
+        prop == "Position" || (matches!(prop, "Size" | "Orientation") && self.parts.iter().any(|p| p.name == target))
+    }
+
+    /// Writes a Vector3 prop: Size and Orientation of a Part, Position of an Attachment or a Part.
+    fn set_vector(&mut self, target: &str, prop: &str, v: [f64; 3]) {
+        match prop {
+            "Size" => {
+                if let Some(p) = self.part_mut(target) {
+                    p.size = v;
+                }
+            }
+            "Orientation" => {
+                if let Some(p) = self.part_mut(target) {
+                    p.orientation = v;
+                }
+            }
+            _ => {
+                if let Some(pos) = self.pos_mut(target) {
+                    *pos = v;
+                }
+            }
+        }
     }
 
     /// Animatable numeric field: Brightness and Range of PointLight, Rate of ParticleEmitter,
@@ -595,13 +630,7 @@ impl Sim {
                 }
                 Values::Vector(a, b) => {
                     let v: [f64; 3] = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k);
-                    if tw.prop == "Size" {
-                        if let Some(p) = self.part_mut(&tw.target) {
-                            p.size = v;
-                        }
-                    } else if let Some(pos) = self.pos_mut(&tw.target) {
-                        *pos = v;
-                    }
+                    self.set_vector(&tw.target, &tw.prop, v);
                 }
             }
             p < 1.0
@@ -638,12 +667,12 @@ impl Sim {
     /// Trail: records a point when some Attachment moved >= MinLength since the last recorded point.
     /// Ages the points, removes those past Lifetime and cuts the oldest by MaxLength.
     fn update_trails(&mut self, dt: f64) {
-        let attachments = &self.attachments;
+        let (attachments, parts) = (&self.attachments, &self.parts);
         for r in self.trails.iter_mut() {
             for p in r.points.iter_mut() {
                 p.age += dt;
             }
-            let (a0, a1) = (att_pos(attachments, &r.att0), att_pos(attachments, &r.att1));
+            let (a0, a1) = (att_pos(attachments, parts, &r.att0), att_pos(attachments, parts, &r.att1));
             if dist(a0, r.last.0).max(dist(a1, r.last.1)) >= r.min_length {
                 r.points.push(Point { a0, a1, age: 0.0 });
                 r.last = (a0, a1);
@@ -675,7 +704,7 @@ pub fn with_track(e: &mut Effect, movs: &[Motion]) {
         let children: Vec<(String, [f64; 3])> = e
             .objects
             .iter()
-            .filter(|o| matches!(o.class_name.as_str(), "Attachment" | "Part"))
+            .filter(|o| matches!(o.class_name.as_str(), "Attachment" | "Part" | "MeshPart"))
             .filter(|o| matches!(&o.parent, Parent::Anchor { name, .. } if *name == m.anchor))
             .map(|o| (o.name.clone(), offset(o)))
             .collect();
@@ -776,7 +805,7 @@ pub fn eval_color(seq: &[(f64, [u8; 3])], t: f64) -> [f32; 3] {
 
 /// Creates a particle from `f`, drawing life, speed, spread, rotation and envelopes.
 /// 🟡 Emission: approximation, to calibrate in Studio (uniform draws, spread at ±half the angle).
-fn create(f: &Source, rng: &mut Rng) -> Particle {
+fn create(f: &Source, pos: [f64; 3], rot: M3, rng: &mut Rng) -> Particle {
     let settings = &f.settings;
     // 🟡 approximation, to calibrate in Studio: life, speed and direction drawn uniformly within the ranges.
     let life = rng.uniform(settings.life.0, settings.life.1);
@@ -784,13 +813,13 @@ fn create(f: &Source, rng: &mut Rng) -> Particle {
     // 🟢 measured: SpreadAngle in degrees is ±value, angles uniform in [-s, s] on each axis.
     let ax = rng.uniform(-settings.spread[0], settings.spread[0]).to_radians();
     let ay = rng.uniform(-settings.spread[1], settings.spread[1]).to_radians();
-    let d = rotate(f.emitter.rotation, deflect(settings.direction, ax, ay));
+    let d = rotate(rot, deflect(settings.direction, ax, ay));
     // 🟡 initial rotation and rotation speed uniform within the ranges; the preview only keeps the value.
     let rot0 = rng.uniform(settings.rot.0, settings.rot.1);
     let rotvel = rng.uniform(settings.rotvel.0, settings.rotvel.1);
     Particle {
         emitter: f.emitter.name.clone(),
-        pos: f.emitter.pos,
+        pos,
         vel: d.map(|x| x * speed),
         age: 0.0,
         life,
@@ -832,35 +861,59 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// Position of `o`'s parent Attachment.
-fn parent_pos(e: &Effect, o: &Object) -> [f64; 3] {
-    let Parent::Object(att) = &o.parent else {
-        return [0.0; 3];
-    };
-    match e.objects.iter().find(|x| x.name == *att) {
-        Some(a) => attachment_pos(a),
-        None => [0.0; 3],
+/// Position and rotation of the Attachment or Part `name` now. An Attachment inside a Part is in the Part's
+/// CFrame: its Position is local to the Part. Unknown name: origin and identity.
+fn frame(attachments: &[Attachment], parts: &[PartDraw], name: &str) -> ([f64; 3], M3) {
+    if let Some(a) = attachments.iter().find(|a| a.name == name) {
+        let Some(part) = &a.part else {
+            return (a.pos, a.rotation);
+        };
+        return match parts.iter().find(|p| p.name == *part) {
+            Some(p) => {
+                let r = rotation_matrix(p.orientation);
+                let local = rotate(r, a.pos);
+                (std::array::from_fn(|i| p.pos[i] + local[i]), r)
+            }
+            None => ([0.0; 3], rotation_matrix([0.0; 3])),
+        };
+    }
+    match parts.iter().find(|p| p.name == name) {
+        Some(p) => (p.pos, rotation_matrix(p.orientation)),
+        None => ([0.0; 3], rotation_matrix([0.0; 3])),
     }
 }
 
-/// Position of an Attachment: anchor + offset. No rotation. Attachment inside a Part stays at the origin.
-fn attachment_pos(a: &Object) -> [f64; 3] {
+/// Name of the object an emitter or light is `in`; empty when it is on an anchor.
+fn parent_name(o: &Object) -> String {
+    match &o.parent {
+        Parent::Object(name) => name.clone(),
+        Parent::Anchor { .. } => String::new(),
+    }
+}
+
+/// Position of an Attachment: anchor + offset (world). Inside a Part, its Position prop (local to the Part).
+fn attachment_pos(a: &Object, pal: &[Palette]) -> [f64; 3] {
     match &a.parent {
         Parent::Anchor { name, .. } => {
             let base = anchor(name);
             let d = offset(a);
             std::array::from_fn(|i| base[i] + d[i])
         }
-        Parent::Object(_) => [0.0; 3],
+        Parent::Object(_) => v3(read_prop(a, "Position", "(0, 0, 0)", pal)),
+    }
+}
+
+/// Rotation degrees of an anchored object (`rot`); zero if it has none.
+fn anchor_rot(a: &Object) -> [f64; 3] {
+    match &a.parent {
+        Parent::Anchor { rot: Some(t), .. } => v3(parse_value(&Type::Vector3, t, &[])),
+        _ => [0.0; 3],
     }
 }
 
 /// Rotation of Attachment `a` (`rot`); identity if it has none.
 fn attachment_rotation(a: &Object) -> M3 {
-    match &a.parent {
-        Parent::Anchor { rot: Some(t), .. } => rotation_matrix(v3(parse_value(&Type::Vector3, t, &[]))),
-        _ => rotation_matrix([0.0; 3]),
-    }
+    rotation_matrix(anchor_rot(a))
 }
 
 /// `at (x,y,z)` offset of an anchor child; zero if it has none.
@@ -871,8 +924,8 @@ fn offset(a: &Object) -> [f64; 3] {
     }
 }
 
-fn att_pos(attachments: &[Attachment], name: &str) -> [f64; 3] {
-    attachments.iter().find(|a| a.name == name).map_or([0.0; 3], |a| a.pos)
+fn att_pos(attachments: &[Attachment], parts: &[PartDraw], name: &str) -> [f64; 3] {
+    frame(attachments, parts, name).0
 }
 
 fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -936,9 +989,12 @@ fn part(e: &Effect, o: &Object) -> PartDraw {
         _ => Shape::Box,
     };
     let scale = mesh_of(e, o).map_or([1.0; 3], |m| v3(read_prop(m, "Scale", "(1, 1, 1)", pal)));
+    // An Orientation prop is absolute (as Roblox's); without it, the Part keeps the `rot` of its anchor.
+    let orientation = if o.props.iter().any(|x| x.name == "Orientation") { v3(p("Orientation", "(0, 0, 0)")) } else { anchor_rot(o) };
     PartDraw {
         name: o.name.clone(),
-        pos: attachment_pos(o),
+        pos: attachment_pos(o, pal),
+        orientation,
         size: v3(p("Size", "(4, 1.2, 2)")),
         transparency: num(p("Transparency", "0")),
         color: color(p("Color", "#A3A2A5")),
@@ -1017,7 +1073,7 @@ fn anchor(name: &str) -> [f64; 3] {
 
 /// Builds the emitter and its settings, with the bank defaults when the prop is missing.
 /// Squash (bank default `[0:0, 1:0]`, no deformation) is read as a sequence, like Size.
-fn source(e: &Effect, o: &Object, pos: [f64; 3]) -> Source {
+fn source(e: &Effect, o: &Object) -> Source {
     let pal = &e.palettes;
     let p = |name: &str, default: &str| read_prop(o, name, default, pal);
     let direction = match text(p("EmissionDirection", "Top")).as_str() {
@@ -1029,16 +1085,12 @@ fn source(e: &Effect, o: &Object, pos: [f64; 3]) -> Source {
         _ => [0.0, 1.0, 0.0], // Top
     };
     let spread = v2(p("SpreadAngle", "(0, 0)"));
-    // Parent Attachment with rot rotates the emission. Without an Attachment parent, identity.
-    let parent_rotation = match &o.parent {
-        Parent::Object(att) => e.objects.iter().find(|x| x.name == *att).map_or(rotation_matrix([0.0; 3]), attachment_rotation),
-        Parent::Anchor { .. } => rotation_matrix([0.0; 3]),
-    };
     Source {
         emitter: Emitter {
             name: o.name.clone(),
-            pos,
-            rotation: parent_rotation,
+            // Position and rotation come from the parent in `new_with_track` (t = 0) and then at each emission.
+            pos: [0.0; 3],
+            rotation: rotation_matrix([0.0; 3]),
             size: seq_num(p("Size", "[0:1, 1:1]")),
             transparency: seq_num(p("Transparency", "[0:0, 1:0]")),
             squash: seq_num(p("Squash", "[0:0, 1:0]")),
@@ -1066,6 +1118,7 @@ fn source(e: &Effect, o: &Object, pos: [f64; 3]) -> Source {
             time_scale: num(p("TimeScale", "1")),
         },
         accum: 0.0,
+        parent: parent_name(o),
     }
 }
 
@@ -1474,5 +1527,60 @@ timeline {
         assert!(middle > 24.0 && middle < 40.0, "middle {middle}");
         until_exact(&mut s, 0.7);
         assert!((s.blooms()[0].size - 40.0).abs() < 1e-9, "end {}", s.blooms()[0].size);
+    }
+
+    /// Invisible pivot Part at (0, 2, 0) with an Attachment 13.5 studs out in it (Position is local to the Part).
+    const SWEEP: &str = "effect t\nPart pivot on root at (0, 2, 0) { Transparency = 1 }\nAttachment a in pivot { Position = (0, 0, -13.5) }\n";
+
+    /// The task's line as written (no style: Quad Out, the default of the .glint).
+    const TURN: &str = "timeline {\n0.00 tween pivot.Orientation (0, -90, 0) -> (0, 90, 0) 0.2\n}\n";
+
+    #[test]
+    fn attachment_in_part_turns_around_the_pivot() {
+        let mut s = Sim::new(&format::parse(&format!("{SWEEP}{TURN}")).expect("reads"));
+        until_exact(&mut s, 0.0);
+        assert!((dist(s.position("a"), [0.0, 2.0, 0.0]) - 13.5).abs() < 1e-6, "t 0 {:?}", s.position("a"));
+        // Quad Out at half the time is 3/4 of the turn: -90 + 135 = 45 degrees.
+        until_exact(&mut s, 0.1);
+        let r = 13.5 * std::f64::consts::FRAC_1_SQRT_2;
+        let middle = s.position("a");
+        assert!((dist(middle, [0.0, 2.0, 0.0]) - 13.5).abs() < 1e-6, "t 0.1 {middle:?}");
+        assert!((middle[0] + r).abs() < 1e-6 && (middle[1] - 2.0).abs() < 1e-9 && (middle[2] + r).abs() < 1e-6, "t 0.1 {middle:?}");
+        until_exact(&mut s, 0.2);
+        assert!((dist(s.position("a"), [0.0, 2.0, 0.0]) - 13.5).abs() < 1e-6, "t 0.2 {:?}", s.position("a"));
+    }
+
+    #[test]
+    fn attachment_in_part_turns_linearly_through_the_front() {
+        // Linear: at t = 0.1 the turn is half way, at 0 degrees, so the Attachment is straight out in -Z.
+        let source = format!("{SWEEP}timeline {{\n0.00 tween pivot.Orientation (0, -90, 0) -> (0, 90, 0) 0.2 Linear\n}}\n");
+        let mut s = Sim::new(&format::parse(&source).expect("reads"));
+        until_exact(&mut s, 0.1);
+        let middle = s.position("a");
+        assert!((0..3).all(|i| (middle[i] - [0.0, 2.0, -13.5][i]).abs() < 1e-6), "t 0.1 {middle:?}");
+    }
+
+    #[test]
+    fn set_orientation_turns_attachment_in_part() {
+        let source = format!("{SWEEP}timeline {{\n0.00 set pivot.Orientation = (0, 90, 0)\n}}\n");
+        let s = Sim::new(&format::parse(&source).expect("reads"));
+        // Ry(90°) takes (0, 0, -13.5) to (-13.5, 0, 0).
+        let p = s.position("a");
+        assert!((p[0] + 13.5).abs() < 1e-6 && (p[1] - 2.0).abs() < 1e-9 && p[2].abs() < 1e-6, "{p:?}");
+    }
+
+    #[test]
+    fn particles_of_swept_attachment_lie_on_the_arc() {
+        let source = format!("{SWEEP}layer s: ParticleEmitter in a {{ Rate = 300, Speed = 0..0, Lifetime = 1..1 }}\n{TURN}");
+        let mut s = Sim::new(&format::parse(&source).expect("reads"));
+        until_exact(&mut s, 0.2);
+        let alive = s.alive();
+        assert!(alive.len() > 50, "alive {}", alive.len());
+        for p in alive {
+            assert!((dist(p.pos, [0.0, 2.0, 0.0]) - 13.5).abs() < 1e-6, "{:?}", p.pos);
+        }
+        // Born all along the turn: from one end of the arc (x = +13.5) to the other (x = -13.5).
+        let (lo, hi) = alive.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.pos[0]), hi.max(p.pos[0])));
+        assert!(hi - lo > 20.0, "spread {}", hi - lo);
     }
 }
