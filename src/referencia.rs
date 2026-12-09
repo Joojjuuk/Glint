@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 use serde_json::{json, Value};
 
 use crate::image::Image;
-use crate::previa::Saida;
+use crate::preview::PreviewOutput;
 
 /// Tamanho dos quadros e taxa. `FILTRO` pede exatamente isso ao ffmpeg.
 pub const W: usize = 256;
@@ -580,14 +580,14 @@ fn mais_perto(tempos: &[f64], t: f64) -> usize {
 /// Grade de `COLUNAS_LADO` colunas (W x H cada, 2 px de separação): `refs` (tempo, RGB) em cima e,
 /// embaixo, a prévia no tempo `t - desloc`, que é quando ela casa com a referência em `t`.
 /// A prévia é reamostrada por vizinho mais próximo. `s` não pode estar sem quadros.
-pub fn lado_a_lado(refs: &[(f64, &[u8])], s: &Saida, desloc: f64) -> Image {
+pub fn lado_a_lado(refs: &[(f64, &[u8])], s: &PreviewOutput, desloc: f64) -> Image {
     let (cw, ch) = (W, H);
     let k = refs.len();
     let (w, h) = (k * cw + k.saturating_sub(1) * 2, 2 * ch + 2);
     let mut out = Image { w: w as u32, h: h as u32, rgba: [0, 0, 0, 255].repeat(w * h) };
     for (c, (t, rgb)) in refs.iter().enumerate() {
         let x0 = c * (cw + 2);
-        let quadro = &s.quadros[mais_perto(&s.tempos, t - desloc)];
+        let quadro = &s.frames[mais_perto(&s.times, t - desloc)];
         for p in 0..cw * ch {
             let (x, y) = (p % cw, p / cw);
             let (xo, yo) = ((x0 + x) as u32, y as u32);

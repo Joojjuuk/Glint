@@ -9,8 +9,12 @@ mod impressao;
 mod importar;
 mod image;
 mod mcp;
-mod previa;
+mod preview;
 mod referencia;
+// Temporary bridge until referencia.rs is translated (F07): remove it when that file becomes reference.rs.
+mod reference {
+    pub use crate::referencia::{QuadroRef as RefFrame, quadro_ref as ref_frame};
+}
 mod render;
 mod sim;
 mod texture;
@@ -302,20 +306,20 @@ fn rodar(args: &[&str]) -> i32 {
         eprintln!("ERRO  duração da prévia {dur:.1} s passa do teto de 30 s");
         return 1;
     }
-    let s = previa::simular(&ef, &mapa, dur, 30.0, 640, 360, enq);
+    let s = preview::simulate(&ef, &mapa, dur, 30.0, 640, 360, enq);
 
     // Folha: até 24 quadros, igualmente espaçados. Densa: todos os quadros dos primeiros 0.3 s.
-    let n = s.quadros.len();
+    let n = s.frames.len();
     let folha_idx: Vec<usize> =
         if n <= 24 { (0..n).collect() } else { (0..24).map(|k| k * (n - 1) / 23).collect() };
-    let densa_idx: Vec<usize> = (0..n).filter(|&i| s.tempos[i] < 0.3 - 1e-9).collect();
-    let arq_folha = pasta.join("folha.png");
-    let arq_densa = pasta.join("densa.png");
-    let arq_gif = pasta.join("previa.gif");
+    let densa_idx: Vec<usize> = (0..n).filter(|&i| s.times[i] < 0.3 - 1e-9).collect();
+    let arq_folha = pasta.join("sheet.png");
+    let arq_densa = pasta.join("dense.png");
+    let arq_gif = pasta.join("preview.gif");
     let gravar = || -> Result<(), String> {
-        image::save_png(&previa::folha(&sub(&s, &folha_idx), 6, 0.5), &arq_folha)?;
-        image::save_png(&previa::folha(&sub(&s, &densa_idx), 5, 0.5), &arq_densa)?;
-        previa::gif(&s, &arq_gif, 30.0)
+        image::save_png(&preview::sheet(&sub(&s, &folha_idx), 6, 0.5), &arq_folha)?;
+        image::save_png(&preview::sheet(&sub(&s, &densa_idx), 5, 0.5), &arq_densa)?;
+        preview::gif(&s, &arq_gif, 30.0)
     };
     if let Err(e) = gravar() {
         eprintln!("glint: {e}");
@@ -330,13 +334,13 @@ fn rodar(args: &[&str]) -> i32 {
             return 2;
         }
     };
-    let pico_vivas = s.vivas.iter().copied().max().unwrap_or(0);
+    let pico_vivas = s.live.iter().copied().max().unwrap_or(0);
     for aviso in avisos.iter().chain(&impressao::custo(&ef, pico_vivas)) {
         println!("{aviso}");
     }
     println!("---");
     println!("prévia: {} · {} · {}", arq_folha.display(), arq_densa.display(), arq_gif.display());
-    println!("efeito: {}", previa::numeros(&s));
+    println!("efeito: {}", preview::numbers(&s));
     if let Some((quadros_ref, rgb_ref)) = &ref_carregada {
         let nome = ref_nome.unwrap_or_default();
         if let Err(e) = comparar_ref(nome, &efeito.name, &s, quadros_ref, rgb_ref, &pasta) {
@@ -369,16 +373,16 @@ fn carregar_ref(nome: &str) -> Result<(Vec<referencia::QuadroRef>, Vec<Vec<u8>>)
 fn comparar_ref(
     nome: &str,
     efeito: &str,
-    s: &previa::Saida,
+    s: &preview::PreviewOutput,
     quadros_ref: &[referencia::QuadroRef],
     rgb_ref: &[Vec<u8>],
     pasta: &Path,
 ) -> Result<(), String> {
-    if s.quadros.is_empty() {
+    if s.frames.is_empty() {
         return Err("sem quadros na prévia para comparar".into());
     }
     let fps = 30.0;
-    let medidos = previa::medir(s, fps);
+    let medidos = preview::measure(s, fps);
     let (ev_ref, ev_previa) = (referencia::eventos_de(quadros_ref, referencia::FPS), referencia::eventos_de(&medidos, fps));
     // Prévia atrasada por `desloc`: o pico dela cai no do primeiro evento da referência.
     let desloc = match (ev_ref.first(), ev_previa.first()) {
@@ -408,9 +412,9 @@ fn comparar_ref(
 
 /// `--saida <pasta>`, `--dur <s>`, `--trilha <t.csv>`, `--ref <nome>`, `--fundo claro|escuro` e
 /// `--camera <px,py,pz>:<ax,ay,az>[:fov]`, em qualquer ordem. None = uso errado.
-fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Option<&'a str>, Option<&'a str>, previa::Enquadre)> {
+fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Option<&'a str>, Option<&'a str>, preview::Framing)> {
     let (mut saida, mut dur, mut trilha, mut referencia) = (None, None, None, None);
-    let mut enq = previa::Enquadre::default();
+    let mut enq = preview::Framing::default();
     let mut it = args.iter();
     while let Some(&flag) = it.next() {
         let valor = *it.next()?;
@@ -422,13 +426,13 @@ fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Opt
             "--trilha" => trilha = Some(valor),
             "--ref" => referencia = Some(valor),
             "--fundo" => {
-                enq.escuro = match valor {
+                enq.dark = match valor {
                     "claro" => false,
                     "escuro" => true,
                     _ => return None,
                 }
             }
-            "--camera" => enq = previa::Enquadre { escuro: enq.escuro, ..ler_camera(valor)? },
+            "--camera" => enq = preview::Framing { dark: enq.dark, ..ler_camera(valor)? },
             _ => return None,
         }
     }
@@ -437,7 +441,7 @@ fn opcoes_run<'a>(args: &[&'a str]) -> Option<(Option<&'a str>, Option<f64>, Opt
 
 /// `<px,py,pz>:<ax,ay,az>[:fov]`: posição da câmera, alvo e fov vertical (padrão 70). None = mal formado.
 /// Câmera sem direção (alvo na própria posição ou em linha vertical) também é mal formada.
-fn ler_camera(valor: &str) -> Option<previa::Enquadre> {
+fn ler_camera(valor: &str) -> Option<preview::Framing> {
     fn ler_ponto(s: &str) -> Option<[f64; 3]> {
         let v = s.split(',').map(|x| x.parse::<f64>().ok().filter(|x| x.is_finite())).collect::<Option<Vec<f64>>>()?;
         <[f64; 3]>::try_from(v).ok()
@@ -445,7 +449,7 @@ fn ler_camera(valor: &str) -> Option<previa::Enquadre> {
     let mut partes = valor.split(':');
     let pos = ler_ponto(partes.next()?)?;
     let alvo = ler_ponto(partes.next()?)?;
-    let mut enq = previa::Enquadre { pos, alvo, ..previa::Enquadre::default() };
+    let mut enq = preview::Framing { pos, target: alvo, ..preview::Framing::default() };
     if let Some(fov) = partes.next() {
         enq.fov_y = fov.parse::<f64>().ok().filter(|f| *f > 0. && *f < 180.)?;
     }
@@ -504,14 +508,14 @@ fn textura_glint(
 }
 
 /// Só os quadros de `idx`, na ordem dada.
-fn sub(s: &previa::Saida, idx: &[usize]) -> previa::Saida {
-    previa::Saida {
-        quadros: idx.iter().map(|&i| s.quadros[i].clone()).collect(),
-        tempos: idx.iter().map(|&i| s.tempos[i]).collect(),
-        cobertura: idx.iter().map(|&i| s.cobertura[i]).collect(),
-        vivas: idx.iter().map(|&i| s.vivas[i]).collect(),
-        pico: 0,
-        mascara_pico: Vec::new(),
+fn sub(s: &preview::PreviewOutput, idx: &[usize]) -> preview::PreviewOutput {
+    preview::PreviewOutput {
+        frames: idx.iter().map(|&i| s.frames[i].clone()).collect(),
+        times: idx.iter().map(|&i| s.times[i]).collect(),
+        coverage: idx.iter().map(|&i| s.coverage[i]).collect(),
+        live: idx.iter().map(|&i| s.live[i]).collect(),
+        peak: 0,
+        peak_mask: Vec::new(),
         base: s.base.clone(),
     }
 }

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use crate::format::Effect;
 use crate::image::Image;
-use crate::previa::Saida;
+use crate::preview::PreviewOutput;
 use crate::validate;
 
 pub const ARQUIVO: &str = ".glint/impressoes.json";
@@ -43,13 +43,13 @@ pub struct Entrada {
 }
 
 /// Impressão do efeito, a partir do quadro de pico da prévia.
-pub fn do_efeito(s: &Saida) -> Entrada {
-    let (w, h, paleta) = match s.quadros.get(s.pico) {
-        Some(q) => (q.w as usize, q.h as usize, paleta(q, &s.mascara_pico)),
+pub fn do_efeito(s: &PreviewOutput) -> Entrada {
+    let (w, h, paleta) = match s.frames.get(s.peak) {
+        Some(q) => (q.w as usize, q.h as usize, paleta(q, &s.peak_mask)),
         None => (0, 0, Vec::new()),
     };
-    let cobertura: Vec<f64> = s.mascara_pico.iter().map(|&m| f64::from(u8::from(m))).collect();
-    Entrada { silhueta: grade(&cobertura, w, h), paleta, mov: curva(&s.cobertura), forma: None, origem: None }
+    let cobertura: Vec<f64> = s.peak_mask.iter().map(|&m| f64::from(u8::from(m))).collect();
+    Entrada { silhueta: grade(&cobertura, w, h), paleta, mov: curva(&s.coverage), forma: None, origem: None }
 }
 
 /// Impressão de uma folha de textura de `origem`: silhueta média dos quadros e mudança de forma.

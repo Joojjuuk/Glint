@@ -345,10 +345,10 @@ fn run_slash_m0_gera_previa_e_numeros() {
     let saida = dir.join("saida");
     let o = glint(&["run", "examples/slash_m0.glint", "--saida", texto(&saida)]);
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
-    for arq in ["folha.png", "densa.png", "previa.gif"] {
+    for arq in ["sheet.png", "dense.png", "preview.gif"] {
         assert!(saida.join(arq).exists(), "falta {arq}");
     }
-    assert!(stdout(&o).contains("pico"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("peak"), "{}", stdout(&o));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -424,7 +424,7 @@ fn run_trilha_move_o_braco_e_gera_cobertura() {
     assert_eq!(codigo(&o), 0, "{}", stdout(&o));
     // Sem a trilha a mão fica parada e o Trail não grava nada; o pico só aparece se ela andou.
     let fala = stdout(&o);
-    let pico = fala.split("pico ").nth(1).and_then(|r| r.split('%').next()).and_then(|n| n.trim().parse::<f64>().ok());
+    let pico = fala.split("peak ").nth(1).and_then(|r| r.split('%').next()).and_then(|n| n.trim().parse::<f64>().ok());
     assert!(pico.is_some_and(|p| p > 0.0), "{fala}");
 
     let _ = std::fs::remove_dir_all(&dir);
