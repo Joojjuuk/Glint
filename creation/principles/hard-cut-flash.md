@@ -1,5 +1,5 @@
 # hard-cut-flash
-enunciado: estilizado começa com um clarão cheio no 1º quadro e some com corte seco, sem esmaecer devagar.
-por quê: dá peso ao golpe; fade longo deixa o efeito mole.
-checagem: nenhuma automática (gosto).
-fonte: vídeo 4 do estudo · confiança: comunidade
+statement: a stylized effect starts with a full flash on frame 1 and ends with a hard cut, without fading out slowly.
+why: gives weight to the hit; a long fade makes the effect feel soft.
+check: none automatic (taste).
+source: video 4 of the study · confidence: community

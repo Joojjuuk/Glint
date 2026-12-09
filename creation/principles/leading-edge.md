@@ -1,5 +1,5 @@
 # leading-edge
-enunciado: a borda que vai na frente do movimento é a mais clara e mais fina; a de trás se desfaz.
-por quê: mostra a direção do golpe.
-checagem: nenhuma automática (na textura: taper e holes do lado de trás).
-fonte: vídeo 5 do estudo (camadas borda/corpo/núcleo) · confiança: comunidade
+statement: the edge that leads the movement is the brightest and thinnest; the trailing one falls apart.
+why: shows the direction of the hit.
+check: none automatic (in the texture: taper and holes on the trailing side).
+source: video 5 of the study (edge/body/core layers) · confidence: community

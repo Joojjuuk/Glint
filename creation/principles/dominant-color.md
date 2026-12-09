@@ -1,5 +1,5 @@
 # dominant-color
-enunciado: uma cor dominante e um acento pequeno; núcleo branco. Não mais que 3 cores fortes.
-por quê: paleta longa vira ruído e mistura com o cenário.
-checagem: nenhuma automática ainda (marco 3 mede paleta contra referência).
-fonte: guia de VFX do LoL; vídeos 1 e 5 do estudo · confiança: indústria
+statement: one dominant color and a small accent; white core. No more than 3 strong colors.
+why: a long palette turns into noise and mixes with the scene.
+check: no automatic check yet (milestone 3 measures the palette against a reference).
+source: LoL VFX guide; videos 1 and 5 of the study · confidence: industry

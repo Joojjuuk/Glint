@@ -1,7 +1,7 @@
-# estilo anime
-fonte: PLANO §4 (estudo de 5 vídeos + council) · confiança: comunidade
-texturas: formas chapadas em 3 tons (posterize levels = 3), borda dura, rasgos (rip), furos no fim (holes).
-tempo: clarão cheio no 1º quadro e corte seco; vidas curtas (0.2 a 0.6 s).
-cor: paleta curta, núcleo branco, LightEmission 1.
-padrões: FlipbookBlendFrames = false, LightInfluence = 0.
-avisos do check: FlipbookBlendFrames = true (anime pede troca seca de quadro).
+# anime style
+source: internal plan §4 (study of 5 videos + council) · confidence: community
+textures: flat shapes in 3 tones (posterize levels = 3), hard edge, tears (rip), holes at the end (holes).
+timing: full flash on frame 1 and a hard cut; short lives (0.2 to 0.6 s).
+color: short palette, white core, LightEmission 1.
+defaults: FlipbookBlendFrames = false, LightInfluence = 0.
+check warnings: FlipbookBlendFrames = true (anime wants a hard frame swap).
