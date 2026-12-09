@@ -25,7 +25,7 @@ use rbx_reflection_database::get_bundled;
 
 use crate::assets;
 use crate::schema::{self, Type};
-use crate::formato::{Acao, Efeito, Objeto, Pai, Paleta};
+use crate::format::{Action, Effect, Object, Parent, Palette};
 use crate::sim::{self, M3};
 use crate::value::{self, Value};
 
@@ -39,7 +39,7 @@ const INICIO: &str = "  local marcas = ctx.marks or {0}\n  local O = {}\n  local
 /// Gera o ModuleScript. `ids` é o mapa de `assets.txt`; `arquivo` vai no cabeçalho.
 /// Erros são (linha, mensagem), por exemplo textura sem id.
 pub fn gerar(
-    efeito: &Efeito,
+    efeito: &Effect,
     ids: &HashMap<String, String>,
     arquivo: &str,
 ) -> Result<String, Vec<(usize, String)>> {
@@ -61,9 +61,9 @@ pub fn gerar(
 
 /// Parts, depois Attachments, depois o resto: cada objeto só aponta para quem já foi criado
 /// (Attachment `in` Part, Beam/Trail/SpecialMesh/Decal/PointLight para Attachment ou Part).
-fn ordem_de(objetos: &[Objeto]) -> Vec<&Objeto> {
-    let mut ordem: Vec<&Objeto> = objetos.iter().collect();
-    ordem.sort_by_key(|o| match o.classe.as_str() {
+fn ordem_de(objetos: &[Object]) -> Vec<&Object> {
+    let mut ordem: Vec<&Object> = objetos.iter().collect();
+    ordem.sort_by_key(|o| match o.class_name.as_str() {
         "Part" => 0,
         "Attachment" => 1,
         _ => 2,
@@ -74,7 +74,7 @@ fn ordem_de(objetos: &[Objeto]) -> Vec<&Objeto> {
 /// Gera o .rbxmx (XML do banco de Roblox, abre no Studio por Inserir do arquivo). Mesmos erros de
 /// `gerar`; o Source é exatamente o texto de `gerar`.
 pub fn gerar_rbxmx(
-    efeito: &Efeito,
+    efeito: &Effect,
     ids: &HashMap<String, String>,
     arquivo: &str,
 ) -> Result<Vec<u8>, Vec<(usize, String)>> {
@@ -91,7 +91,7 @@ pub fn gerar_rbxmx(
 }
 
 struct Gerador<'a> {
-    efeito: &'a Efeito,
+    efeito: &'a Effect,
     ids: &'a HashMap<String, String>,
     erros: Vec<(usize, String)>,
 }
@@ -103,7 +103,7 @@ impl Gerador<'_> {
         let efeito = self.efeito;
         let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
         let raiz = dom.root_ref();
-        let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name(efeito.nome.as_str()));
+        let pasta = dom.insert(raiz, InstanceBuilder::new("Folder").with_name(efeito.name.as_str()));
         let script = InstanceBuilder::new("ModuleScript")
             .with_name("Efeito")
             .with_property("Source", luau.to_string());
@@ -111,17 +111,17 @@ impl Gerador<'_> {
         let modelo = dom.insert(pasta, InstanceBuilder::new("Folder").with_name("Modelo"));
 
         // Efeito de tela (on camera) não usa âncora: vai para a pasta Camera.
-        let eh_camera = |o: &Objeto| {
-            !matches!(o.classe.as_str(), "Part" | "Attachment")
-                && matches!(&o.pai, Pai::Ancora { nome, .. } if nome == "camera")
+        let eh_camera = |o: &Object| {
+            !matches!(o.class_name.as_str(), "Part" | "Attachment")
+                && matches!(&o.parent, Parent::Anchor { name: nome, .. } if nome == "camera")
         };
         let nomes: BTreeSet<&str> = efeito
-            .objetos
+            .objects
             .iter()
             .filter(|o| !eh_camera(o))
-            .filter_map(|o| match &o.pai {
-                Pai::Ancora { nome, .. } => Some(nome.as_str()),
-                Pai::Objeto(_) => None,
+            .filter_map(|o| match &o.parent {
+                Parent::Anchor { name: nome, .. } => Some(nome.as_str()),
+                Parent::Object(_) => None,
             })
             .collect();
         let mut ancoras: HashMap<&str, Ref> = HashMap::new();
@@ -135,60 +135,60 @@ impl Gerador<'_> {
             ancoras.insert(nome, dom.insert(modelo, b));
         }
         let camera = efeito
-            .objetos
+            .objects
             .iter()
             .any(eh_camera)
             .then(|| dom.insert(modelo, InstanceBuilder::new("Folder").with_name("Camera")));
 
         let mut refs: HashMap<&str, Ref> = HashMap::new();
-        let mut criados: Vec<(&Objeto, Ref)> = Vec::new();
-        for o in ordem_de(&efeito.objetos) {
-            let pai = match &o.pai {
-                Pai::Ancora { nome, .. } => match (o.classe.as_str(), camera) {
+        let mut criados: Vec<(&Object, Ref)> = Vec::new();
+        for o in ordem_de(&efeito.objects) {
+            let pai = match &o.parent {
+                Parent::Anchor { name: nome, .. } => match (o.class_name.as_str(), camera) {
                     ("Part", _) => Some(modelo),
                     (_, Some(c)) if eh_camera(o) => Some(c),
                     _ => ancoras.get(nome.as_str()).copied(),
                 },
-                Pai::Objeto(n) => refs.get(n.as_str()).copied(),
+                Parent::Object(n) => refs.get(n.as_str()).copied(),
             };
             let Some(pai) = pai else {
-                self.erros.push((o.linha, format!("pai de `{}` não existe no modelo", o.nome)));
+                self.erros.push((o.line, format!("pai de `{}` não existe no modelo", o.name)));
                 continue;
             };
-            let mut b = InstanceBuilder::new(o.classe.as_str()).with_name(o.nome.as_str());
-            if let Pai::Ancora { pos, rot, .. } = &o.pai {
-                let p = match pos.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.linha)) {
+            let mut b = InstanceBuilder::new(o.class_name.as_str()).with_name(o.name.as_str());
+            if let Parent::Anchor { pos, rot, .. } = &o.parent {
+                let p = match pos.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.line)) {
                     Some(Value::V3(v)) => v,
                     _ => [0.0; 3],
                 };
-                let m = match rot.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.linha)) {
+                let m = match rot.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.line)) {
                     Some(Value::V3(r)) => matriz3(sim::giro(r)),
                     _ => Matrix3::identity(),
                 };
                 let [x, y, z] = p.map(|c| c as f32);
                 // Part e Attachment gravam CFrame: é a propriedade que o rbx_xml serializa (Position de
                 // Attachment some do .rbxmx). Âncoras ficam na origem, então a posição é a do `at`.
-                match o.classe.as_str() {
+                match o.class_name.as_str() {
                     "Part" | "Attachment" => {
                         b = b.with_property("CFrame", CFrame::new(Vector3::new(x, y, z), m));
                     }
                     _ => {}
                 }
             }
-            for p in o.props.iter().filter(|p| !A_PARTE.contains(&p.nome.as_str()) && !e_referencia(&o.classe, &p.nome)) {
-                let Some(prop) = schema::prop(&o.classe, &p.nome) else {
+            for p in o.props.iter().filter(|p| !A_PARTE.contains(&p.name.as_str()) && !e_referencia(&o.class_name, &p.name)) {
+                let Some(prop) = schema::prop(&o.class_name, &p.name) else {
                     continue;
                 };
-                let Some(v) = self.valor_de(&prop.ty, &p.valor, p.linha) else {
+                let Some(v) = self.valor_de(&prop.ty, &p.value, p.line) else {
                     continue;
                 };
-                match variante(&o.classe, &p.nome, &v) {
-                    Some(x) => b = b.with_property(p.nome.as_str(), x),
-                    None => self.erros.push((p.linha, format!("{} não tem conversão para o tipo do banco", p.nome))),
+                match variante(&o.class_name, &p.name, &v) {
+                    Some(x) => b = b.with_property(p.name.as_str(), x),
+                    None => self.erros.push((p.line, format!("{} não tem conversão para o tipo do banco", p.name))),
                 }
             }
             // Mesmas travas de `objeto`, depois das props do .glint.
-            if o.classe == "Part" {
+            if o.class_name == "Part" {
                 b = b
                     .with_property("Anchored", true)
                     .with_property("CanCollide", false)
@@ -196,7 +196,7 @@ impl Gerador<'_> {
                     .with_property("CanTouch", false);
             }
             let r = dom.insert(pai, b);
-            refs.insert(o.nome.as_str(), r);
+            refs.insert(o.name.as_str(), r);
             criados.push((o, r));
         }
 
@@ -204,15 +204,15 @@ impl Gerador<'_> {
         // aponta para a própria âncora (o alvo), como no Luau.
         for (o, r) in criados {
             let mut ligar: Vec<(&str, Ref)> = Vec::new();
-            for p in o.props.iter().filter(|p| e_referencia(&o.classe, &p.nome)) {
-                match refs.get(p.valor.trim()) {
-                    Some(alvo) => ligar.push((p.nome.as_str(), *alvo)),
-                    None => self.erros.push((p.linha, format!("`{}` não é um objeto do efeito", p.valor.trim()))),
+            for p in o.props.iter().filter(|p| e_referencia(&o.class_name, &p.name)) {
+                match refs.get(p.value.trim()) {
+                    Some(alvo) => ligar.push((p.name.as_str(), *alvo)),
+                    None => self.erros.push((p.line, format!("`{}` não é um objeto do efeito", p.value.trim()))),
                 }
             }
-            let sem_adornee = !o.props.iter().any(|p| p.nome == "Adornee");
-            if let Pai::Ancora { nome, .. } = &o.pai {
-                if o.classe == "Highlight" && sem_adornee {
+            let sem_adornee = !o.props.iter().any(|p| p.name == "Adornee");
+            if let Parent::Anchor { name: nome, .. } = &o.parent {
+                if o.class_name == "Highlight" && sem_adornee {
                     if let Some(a) = ancoras.get(nome.as_str()) {
                         ligar.push(("Adornee", *a));
                     }
@@ -228,7 +228,7 @@ impl Gerador<'_> {
     fn corpo(&mut self) -> String {
         let efeito = self.efeito;
         let mut s = String::from(INICIO);
-        for o in ordem_de(&efeito.objetos) {
+        for o in ordem_de(&efeito.objects) {
             s += &self.objeto(o);
         }
         let (linhas, fim) = self.linha_do_tempo();
@@ -240,27 +240,27 @@ impl Gerador<'_> {
 
     /// Cria um objeto: posição (Attachment ou Part), props (com padrão do banco quando faltam),
     /// referências, e por último Parent. Tudo vai para `criados`, para a limpeza.
-    fn objeto(&mut self, o: &Objeto) -> String {
+    fn objeto(&mut self, o: &Object) -> String {
         let mut s = format!(
             "  do\n    local o = Instance.new({})\n    o.Name = {}\n",
-            luau_str(&o.classe),
-            luau_str(&o.nome)
+            luau_str(&o.class_name),
+            luau_str(&o.name)
         );
         // Comentário antes do Parent, quando o pai pede explicação.
         let mut cabeca = "";
-        let pai = match &o.pai {
-            Pai::Ancora { nome, pos, rot } => {
-                let p = match pos.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.linha)) {
+        let pai = match &o.parent {
+            Parent::Anchor { name: nome, pos, rot } => {
+                let p = match pos.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.line)) {
                     Some(Value::V3(v)) => v,
                     _ => [0.0; 3],
                 };
                 // Rotação só quando o `rot` existe: sem ele, a saída é a de antes.
-                let orient = match rot.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.linha)) {
+                let orient = match rot.as_ref().and_then(|t| self.valor_de(&Type::Vector3, t, o.line)) {
                     Some(Value::V3(r)) => format!(" * {}", orientacao_luau(r)),
                     _ => String::new(),
                 };
                 let ancora = format!("ctx[{}]", luau_str(nome));
-                match o.classe.as_str() {
+                match o.class_name.as_str() {
                     "Part" => {
                         let [x, y, z] = p.map(num);
                         s += &format!("    o.CFrame = {ancora}.CFrame * CFrame.new({x}, {y}, {z}){orient}\n");
@@ -283,31 +283,31 @@ impl Gerador<'_> {
                     _ => ancora,
                 }
             }
-            Pai::Objeto(nome) => format!("O[{}]", luau_str(nome)),
+            Parent::Object(nome) => format!("O[{}]", luau_str(nome)),
         };
-        for (nome, tipo) in propriedades(&o.classe) {
-            let v = match o.props.iter().find(|p| p.nome == nome) {
-                Some(p) => self.valor_de(&tipo, &p.valor, p.linha),
-                None => padrao(&o.classe, &nome, &tipo),
+        for (nome, tipo) in propriedades(&o.class_name) {
+            let v = match o.props.iter().find(|p| p.name == nome) {
+                Some(p) => self.valor_de(&tipo, &p.value, p.line),
+                None => padrao(&o.class_name, &nome, &tipo),
             };
             if let Some(v) = v {
                 s += &format!("    o.{nome} = {}\n", luau(&v, &tipo));
             }
         }
         // Part do efeito: não colide, não é alvo de raio e não cai. Vem depois das props do .glint.
-        if o.classe == "Part" {
+        if o.class_name == "Part" {
             s += "    o.Anchored = true\n    o.CanCollide = false\n    o.CanQuery = false\n    o.CanTouch = false\n";
         }
-        for p in o.props.iter().filter(|p| e_referencia(&o.classe, &p.nome)) {
-            s += &format!("    o.{} = O[{}]\n", p.nome, luau_str(p.valor.trim()));
+        for p in o.props.iter().filter(|p| e_referencia(&o.class_name, &p.name)) {
+            s += &format!("    o.{} = O[{}]\n", p.name, luau_str(p.value.trim()));
         }
         // Highlight sem Adornee grava aponta para a própria âncora (o alvo).
-        let sem_adornee = !o.props.iter().any(|p| p.nome == "Adornee");
-        if o.classe == "Highlight" && sem_adornee && matches!(o.pai, Pai::Ancora { .. }) {
+        let sem_adornee = !o.props.iter().any(|p| p.name == "Adornee");
+        if o.class_name == "Highlight" && sem_adornee && matches!(o.parent, Parent::Anchor { .. }) {
             s += &format!("    o.Adornee = {pai}\n");
         }
         s += cabeca;
-        s += &format!("    o.Parent = {pai}\n    O[{}] = o\n", luau_str(&o.nome));
+        s += &format!("    o.Parent = {pai}\n    O[{}] = o\n", luau_str(&o.name));
         s += "    criados[#criados + 1] = o\n  end\n";
         s
     }
@@ -322,19 +322,19 @@ impl Gerador<'_> {
         let mut s = String::from("  for _, m in ipairs(marcas) do\n");
         let mut fim: Option<f64> = None;
         for ev in &efeito.timeline {
-            let (corpo, fim_ev) = match &ev.acao {
-                Acao::Emit { obj, n } => (format!("O[{}]:Emit({n})", luau_str(obj)), None),
-                Acao::Set { obj, prop, valor: txt } => {
+            let (corpo, fim_ev) = match &ev.action {
+                Action::Emit { obj, n } => (format!("O[{}]:Emit({n})", luau_str(obj)), None),
+                Action::Set { obj, prop, value: txt } => {
                     let tipo = tipo_da_prop(efeito, obj, prop);
-                    let Some(v) = self.valor_de(&tipo, txt, ev.linha) else {
+                    let Some(v) = self.valor_de(&tipo, txt, ev.line) else {
                         continue;
                     };
                     (format!("O[{}].{prop} = {}", luau_str(obj), luau(&v, &tipo)), None)
                 }
-                Acao::Tween { obj, prop, de, para, dur, estilo, direcao } => {
+                Action::Tween { obj, prop, from: de, to: para, dur, style: estilo, direction: direcao } => {
                     let tipo = tipo_da_prop(efeito, obj, prop);
                     let (Some(a), Some(b)) =
-                        (self.valor_de(&tipo, de, ev.linha), self.valor_de(&tipo, para, ev.linha))
+                        (self.valor_de(&tipo, de, ev.line), self.valor_de(&tipo, para, ev.line))
                     else {
                         continue;
                     };
@@ -365,9 +365,9 @@ impl Gerador<'_> {
     fn limpeza(&self, fim_eventos: Option<f64>) -> String {
         let efeito = self.efeito;
         let vida = efeito
-            .objetos
+            .objects
             .iter()
-            .filter(|o| o.classe == "ParticleEmitter")
+            .filter(|o| o.class_name == "ParticleEmitter")
             .map(|o| self.vida_max(o))
             .fold(0.0, f64::max);
         let fim = fim_eventos.unwrap_or(0.0) + vida + 0.1;
@@ -377,10 +377,10 @@ impl Gerador<'_> {
         )
     }
 
-    fn vida_max(&self, o: &Objeto) -> f64 {
-        let v = match o.props.iter().find(|p| p.nome == "Lifetime") {
-            Some(p) => value::parse(&Type::NumberRange, &com_paleta(&p.valor, &self.efeito.paletas)).ok(),
-            None => padrao(&o.classe, "Lifetime", &Type::NumberRange),
+    fn vida_max(&self, o: &Object) -> f64 {
+        let v = match o.props.iter().find(|p| p.name == "Lifetime") {
+            Some(p) => value::parse(&Type::NumberRange, &com_paleta(&p.value, &self.efeito.palettes)).ok(),
+            None => padrao(&o.class_name, "Lifetime", &Type::NumberRange),
         };
         match v {
             Some(Value::Range(_, max)) => max,
@@ -398,7 +398,7 @@ impl Gerador<'_> {
                 None => Err(format!("textura `{t}` sem id: rode glint assets ligar")),
             }
         } else {
-            value::parse(tipo, &com_paleta(t, &self.efeito.paletas))
+            value::parse(tipo, &com_paleta(t, &self.efeito.palettes))
         };
         match lido {
             Ok(v) => Some(v),
@@ -503,9 +503,9 @@ fn rgb(x: f64) -> u8 {
     (x * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-fn tipo_da_prop(e: &Efeito, obj: &str, prop: &str) -> Type {
-    let o = e.objetos.iter().find(|o| o.nome == obj).expect("objeto checado pelo check");
-    schema::prop(&o.classe, prop).expect("prop checada pelo check").ty
+fn tipo_da_prop(e: &Effect, obj: &str, prop: &str) -> Type {
+    let o = e.objects.iter().find(|o| o.name == obj).expect("objeto checado pelo check");
+    schema::prop(&o.class_name, prop).expect("prop checada pelo check").ty
 }
 
 /// `Value` como `Variant` do tipo que o banco declara para `classe.prop` (Float32 e Float64 são
@@ -622,7 +622,7 @@ fn luau_str(s: &str) -> String {
 }
 
 /// Troca `paleta.n` pela cor. Cópia de `sim::com_paleta` (privada lá).
-fn com_paleta(txt: &str, pal: &[Paleta]) -> String {
+fn com_paleta(txt: &str, pal: &[Palette]) -> String {
     let mut out = String::new();
     let mut palavra = String::new();
     for ch in txt.chars() {
@@ -639,11 +639,11 @@ fn com_paleta(txt: &str, pal: &[Paleta]) -> String {
 }
 
 /// Cópia de `sim::troca`: `nome.n` vira a cor n da paleta; outra palavra fica como está.
-fn troca(p: &str, pal: &[Paleta]) -> String {
+fn troca(p: &str, pal: &[Palette]) -> String {
     let cor = p.split_once('.').and_then(|(nome, n)| {
-        let paleta = pal.iter().find(|x| x.nome == nome)?;
+        let paleta = pal.iter().find(|x| x.name == nome)?;
         let i = n.parse::<usize>().ok()?.checked_sub(1)?;
-        paleta.cores.get(i)
+        paleta.colors.get(i)
     });
     cor.cloned().unwrap_or_else(|| p.to_string())
 }
@@ -651,13 +651,13 @@ fn troca(p: &str, pal: &[Paleta]) -> String {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::formato;
+    use crate::format;
 
     const SLASH_M0: &str = include_str!("../examples/slash_m0.glint");
     const SLASH: &str = include_str!("../examples/slash.glint");
 
     fn luau_de(fonte: &str) -> String {
-        let e = formato::ler(fonte).expect("lê");
+        let e = format::parse(fonte).expect("lê");
         gerar(&e, &HashMap::new(), "x.glint").expect("sem erro de id")
     }
 
@@ -709,9 +709,9 @@ mod testes {
 
     #[test]
     fn timeline_por_marca_com_tween_e_limpeza() {
-        let e = formato::ler(SLASH).unwrap();
+        let e = format::parse(SLASH).unwrap();
         let ids: HashMap<String, String> =
-            e.texturas.iter().map(|t| (t.nome.clone(), "rbxassetid://1".to_string())).collect();
+            e.textures.iter().map(|t| (t.name.clone(), "rbxassetid://1".to_string())).collect();
         let l = gerar(&e, &ids, "slash.glint").expect("sem erro");
         assert!(l.contains("for _, m in ipairs(marcas) do"));
         assert!(l.contains("task.delay(m + 0, function() O[\"core\"]:Emit(1) end)"));
@@ -739,7 +739,7 @@ mod testes {
 
     /// Lê o .rbxmx de volta e devolve o eixo X (RightVector) e a posição do Attachment `nome`.
     fn eixo_x_do_rbxmx(fonte: &str, nome: &str) -> ([f32; 3], [f32; 3]) {
-        let e = formato::ler(fonte).expect("lê");
+        let e = format::parse(fonte).expect("lê");
         let bytes = gerar_rbxmx(&e, &HashMap::new(), "x.glint").expect("gera");
         let dom = rbx_xml::from_reader_default(bytes.as_slice()).expect("lê rbxmx");
         let att = dom.descendants().find(|i| i.name == nome && i.class == "Attachment").expect("attachment");
@@ -803,7 +803,7 @@ mod testes {
 
     #[test]
     fn textura_sem_id_recusa() {
-        let e = formato::ler(SLASH).unwrap();
+        let e = format::parse(SLASH).unwrap();
         let erros = gerar(&e, &HashMap::new(), "slash.glint").unwrap_err();
         assert!(erros.iter().any(|(_, m)| m == "textura `corte` sem id: rode glint assets ligar"), "{erros:?}");
     }

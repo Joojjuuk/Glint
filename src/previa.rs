@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::formato::{Efeito, Objeto};
+use crate::format::{Effect, Object};
 use crate::image::Image;
 use crate::referencia;
 use crate::render::{self, Camera, Quadro, V3, cross, dot, escala, len, norm, soma, sub};
@@ -52,7 +52,7 @@ impl Default for Enquadre {
     }
 }
 
-pub fn simular(e: &Efeito, texturas: &HashMap<String, Image>, dur: f64, fps: f64, w: u32, h: u32, enq: Enquadre) -> Saida {
+pub fn simular(e: &Effect, texturas: &HashMap<String, Image>, dur: f64, fps: f64, w: u32, h: u32, enq: Enquadre) -> Saida {
     let cam = Camera { pos: enq.pos, alvo: enq.alvo, fov_y: enq.fov_y, w, h };
     let (base, chao) = cena_base(&cam, enq.escuro);
     for aviso in nao_simulados(e) {
@@ -62,10 +62,10 @@ pub fn simular(e: &Efeito, texturas: &HashMap<String, Image>, dur: f64, fps: f64
     // Direção de emissão base de cada emissor (a prop não fica no Emissor de sim.rs).
     // Girada pelo Attachment pai, como a velocidade das partículas em sim.rs.
     let dirs: HashMap<String, V3> = e
-        .objetos
+        .objects
         .iter()
-        .filter(|o| o.classe == "ParticleEmitter")
-        .map(|o| (o.nome.clone(), sim::girar(sim.emissor(&o.nome).giro, direcao_base(o))))
+        .filter(|o| o.class_name == "ParticleEmitter")
+        .map(|o| (o.name.clone(), sim::girar(sim.emissor(&o.name).giro, direcao_base(o))))
         .collect();
     let dt = 1.0 / fps;
     let n = (dur * fps).round() as usize;
@@ -117,13 +117,13 @@ fn efeitos(q: &mut Quadro, cam: &Camera, sim: &Sim, texturas: &HashMap<String, I
 }
 
 /// 🔴 Decal e FileMesh não são simulados: a prévia avisa no stdout uma vez por chamada e segue.
-fn nao_simulados(e: &Efeito) -> Vec<&'static str> {
+fn nao_simulados(e: &Effect) -> Vec<&'static str> {
     let mut avisos = Vec::new();
-    if e.objetos.iter().any(|o| o.classe == "Decal") {
+    if e.objects.iter().any(|o| o.class_name == "Decal") {
         avisos.push("🔴 Decal não simulado na prévia");
     }
     // Mesma leitura de MeshType que a Part usa em sim.rs: SpecialMesh filho da Part, com paleta.
-    let arquivo = e.objetos.iter().filter(|o| o.classe == "Part").any(|o| sim::tipo_malha(e, o).as_deref() == Some("FileMesh"));
+    let arquivo = e.objects.iter().filter(|o| o.class_name == "Part").any(|o| sim::tipo_malha(e, o).as_deref() == Some("FileMesh"));
     if arquivo {
         avisos.push("🔴 FileMesh não simulado na prévia (desenhado como caixa)");
     }
@@ -269,8 +269,8 @@ fn luzes(q: &mut Quadro, chao: &[(usize, V3)], luzes: &[(V3, [f32; 3], f64, f64)
 }
 
 /// Vetor unitário da prop `EmissionDirection` (padrão Top), como o match de `sim::fonte`.
-fn direcao_base(o: &Objeto) -> V3 {
-    let txt = o.props.iter().find(|p| p.nome == "EmissionDirection").map_or("Top", |p| p.valor.trim());
+fn direcao_base(o: &Object) -> V3 {
+    let txt = o.props.iter().find(|p| p.name == "EmissionDirection").map_or("Top", |p| p.value.trim());
     match txt {
         "Bottom" => [0.0, -1.0, 0.0],
         "Front" => [0.0, 0.0, -1.0],
@@ -604,7 +604,7 @@ mod testes {
     const SLASH: &str = include_str!("../examples/slash.glint");
 
     fn saida_slash() -> Saida {
-        let e = crate::formato::ler(SLASH).expect("slash.glint lê");
+        let e = crate::format::parse(SLASH).expect("slash.glint lê");
         simular(&e, &HashMap::new(), 0.6, 30.0, 160, 90, Enquadre::default())
     }
 
@@ -643,7 +643,7 @@ mod testes {
     const FEIXE: &str = "effect t\nAttachment a on root at (0, 1.5, -3)\nAttachment b on root at (0, 1.5, -8)\nBeam f in a { Attachment0 = a, Attachment1 = b }\n";
 
     fn cobertura_max(fonte: &str) -> f64 {
-        let e = crate::formato::ler(fonte).expect("lê");
+        let e = crate::format::parse(fonte).expect("lê");
         simular(&e, &HashMap::new(), 0.1, 30.0, 160, 90, Enquadre::default()).cobertura.iter().copied().fold(0.0, f64::max)
     }
 
@@ -655,7 +655,7 @@ mod testes {
     }
 
     fn quadros(fonte: &str) -> Saida {
-        simular(&crate::formato::ler(fonte).expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90, Enquadre::default())
+        simular(&crate::format::parse(fonte).expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90, Enquadre::default())
     }
 
     fn pixels_iguais(s: &Saida, cor: [u8; 4]) -> usize {
@@ -674,7 +674,7 @@ mod testes {
         let fonte = "effect t\nAttachment a on root at (0, 1.5, -3)\nParticleEmitter p in a { Texture = \"red\", Rate = 50, Lifetime = 1, Color = #FFFFFF, Size = 2 }\n";
         let mut texturas = HashMap::new();
         texturas.insert("red".to_string(), Image { w: 8, h: 8, rgba: [255, 0, 0, 255].repeat(64) });
-        let s = simular(&crate::formato::ler(fonte).expect("lê"), &texturas, 0.3, 30.0, 160, 90, Enquadre::default());
+        let s = simular(&crate::format::parse(fonte).expect("lê"), &texturas, 0.3, 30.0, 160, 90, Enquadre::default());
         let vermelho = s.quadros.iter().flat_map(|q| q.rgba.chunks(4)).any(|p| p[0] > 127 && p[1] < 51);
         assert!(vermelho, "nenhum pixel vermelho na prévia");
     }
@@ -701,7 +701,7 @@ mod testes {
     }
 
     fn avisos(fonte: &str) -> Vec<&'static str> {
-        nao_simulados(&crate::formato::ler(fonte).expect("lê"))
+        nao_simulados(&crate::format::parse(fonte).expect("lê"))
     }
 
     #[test]
@@ -785,7 +785,7 @@ mod testes {
         let fonte = format!("effect t\nAttachment a on root at (0, 1.5, 3)\nParticleEmitter p in a {{ Texture = \"red\", Rate = 50, Lifetime = 1, Speed = 0, Color = #FFFFFF, Size = 2{extra} }}\n");
         let mut texturas = HashMap::new();
         texturas.insert("red".to_string(), Image { w: 8, h: 8, rgba: [255, 0, 0, 255].repeat(64) });
-        let s = simular(&crate::formato::ler(&fonte).expect("lê"), &texturas, 0.1, 30.0, 160, 90, Enquadre::default());
+        let s = simular(&crate::format::parse(&fonte).expect("lê"), &texturas, 0.1, 30.0, 160, 90, Enquadre::default());
         let (w, h) = caixa_da_cor(&s, [255, 0, 0, 255]);
         (s, w, h)
     }
@@ -807,7 +807,7 @@ mod testes {
 
     /// Luminância média da cena base (sem efeito), de 0 a 1.
     fn luminancia_base(enq: Enquadre) -> f64 {
-        let s = simular(&crate::formato::ler("effect t\n").expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90, enq);
+        let s = simular(&crate::format::parse("effect t\n").expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90, enq);
         let soma: f64 = s.base.rgba.chunks(4).map(|p| 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64).sum();
         soma / (s.base.rgba.len() / 4) as f64 / 255.0
     }
@@ -822,9 +822,9 @@ mod testes {
 
     #[test]
     fn camera_diferente_muda_a_cena_base() {
-        let padrao = simular(&crate::formato::ler("effect t\n").expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90, Enquadre::default());
+        let padrao = simular(&crate::format::parse("effect t\n").expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90, Enquadre::default());
         let outra = Enquadre { pos: [0.0, 3.0, 8.0], alvo: [0.0, 1.5, -3.0], fov_y: 60.0, ..Enquadre::default() };
-        let s = simular(&crate::formato::ler("effect t\n").expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90, outra);
+        let s = simular(&crate::format::parse("effect t\n").expect("lê"), &HashMap::new(), 0.1, 30.0, 160, 90, outra);
         assert_ne!(padrao.base.rgba, s.base.rgba);
     }
 }

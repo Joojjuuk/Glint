@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use crate::formato::Efeito;
+use crate::format::Effect;
 use crate::image::Image;
 use crate::previa::Saida;
 use crate::validate;
@@ -135,8 +135,8 @@ pub fn registrar(
 }
 
 /// Avisos de custo do perfil padrão: pico de partículas vivas, PointLight e Highlight.
-pub fn custo(e: &Efeito, pico_vivas: usize) -> Vec<String> {
-    let conta = |classe: &str| e.objetos.iter().filter(|o| o.classe == classe).count();
+pub fn custo(e: &Effect, pico_vivas: usize) -> Vec<String> {
+    let conta = |classe: &str| e.objects.iter().filter(|o| o.class_name == classe).count();
     let mut avisos = Vec::new();
     if pico_vivas > MAX_VIVAS {
         avisos.push(format!("AVISO custo: pico de {pico_vivas} partículas vivas (limite {MAX_VIVAS})"));
@@ -497,7 +497,7 @@ impl Leitor<'_> {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::formato;
+    use crate::format;
 
     fn tudo(w: usize, h: usize, v: f64) -> Vec<f64> {
         vec![v; w * h]
@@ -625,7 +625,7 @@ mod testes {
             for k in 0..n {
                 f.push_str(&format!("PointLight l{k} in a {{ Brightness = 1 }}\n"));
             }
-            formato::ler(&f).expect("lê")
+            format::parse(&f).expect("lê")
         };
         assert!(custo(&com_luzes(4), 500).is_empty());
         assert_eq!(custo(&com_luzes(5), 501).len(), 2);

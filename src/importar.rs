@@ -419,7 +419,7 @@ mod tests {
 Attachment a on root at (1, 2, 3) rot (10, 20, 90)
 Attachment b on root at (0, 0, 0)
 ";
-        let e = crate::formato::ler(fonte).expect("lê");
+        let e = crate::format::parse(fonte).expect("lê");
         let bytes = exportar::gerar_rbxmx(&e, &HashMap::new(), "x.glint").expect("gera");
         let dom = rbx_xml::from_reader_default(bytes.as_slice()).expect("lê rbxmx");
         let (glint, _) = glint(&dom, "x").expect("importa");

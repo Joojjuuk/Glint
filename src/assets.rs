@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::schema::{self, Type};
-use crate::{check, drawing, formato, image, texture, validate};
+use crate::{check, drawing, format, image, texture, validate};
 
 const ARQUIVO: &str = "assets.txt";
 const API_PADRAO: &str = "https://apis.roblox.com";
@@ -89,9 +89,9 @@ pub fn id_de(mapa: &HashMap<String, String>, chave: &str) -> Option<String> {
 
 /// `Texture` (ou outra prop Conteudo) que aponta para textura declarada: `nome` ou `nome.camada`, com no
 /// máximo um ponto. Caminho, rbxassetid e texto entre aspas não passam. Quem resolve o id é `id_de`.
-pub fn e_textura(efeito: &formato::Efeito, valor: &str) -> bool {
+pub fn e_textura(efeito: &format::Effect, valor: &str) -> bool {
     let t = valor.trim();
-    t.matches('.').count() <= 1 && efeito.texturas.iter().any(|d| d.nome == nome_da_chave(t))
+    t.matches('.').count() <= 1 && efeito.textures.iter().any(|d| d.name == nome_da_chave(t))
 }
 
 /// Parte antes do ponto: o nome da textura de `nome` ou `nome.camada`.
@@ -101,12 +101,12 @@ fn nome_da_chave(chave: &str) -> &str {
 
 /// Chaves de textura que o efeito usa em props Conteudo (layers e variantes; a variante já traz as props da
 /// base), sem repetir, na ordem em que aparecem.
-fn chaves_usadas(efeito: &formato::Efeito) -> Vec<&str> {
+fn chaves_usadas(efeito: &format::Effect) -> Vec<&str> {
     let mut chaves: Vec<&str> = Vec::new();
-    for o in &efeito.objetos {
+    for o in &efeito.objects {
         for p in &o.props {
-            let conteudo = schema::prop(&o.classe, &p.nome).is_some_and(|x| x.ty == Type::Content);
-            let k = p.valor.trim();
+            let conteudo = schema::prop(&o.class_name, &p.name).is_some_and(|x| x.ty == Type::Content);
+            let k = p.value.trim();
             if conteudo && e_textura(efeito, k) && !chaves.contains(&k) {
                 chaves.push(k);
             }
@@ -161,18 +161,18 @@ pub fn subir(args: &[&str]) -> i32 {
     if msgs.iter().any(|m| m.nivel == check::Nivel::Erro) {
         return 1;
     }
-    let efeito = match formato::ler(&fonte) {
+    let efeito = match format::parse(&fonte) {
         Ok(e) => e,
         Err(erros) => {
             for e in erros {
-                println!("ERRO  {arquivo}:{}  {}", e.linha, e.msg);
+                println!("ERRO  {arquivo}:{}  {}", e.line, e.msg);
             }
             return 1;
         }
     };
     let usadas = chaves_usadas(&efeito);
     if let Some(t) = so {
-        if !efeito.texturas.iter().any(|d| d.nome == t) {
+        if !efeito.textures.iter().any(|d| d.name == t) {
             println!("ERRO  {arquivo}  textura `{t}` não declarada");
             return 1;
         }
@@ -208,24 +208,24 @@ pub fn subir(args: &[&str]) -> i32 {
     // Decisão: textura pedida que não sobe conta como erro (saída 1); as outras continuam.
     // Só sobe o que o efeito usa: cada chave (`nome` ou `nome.camada`) vira uma folha e um envio.
     let mut erro = false;
-    for d in &efeito.texturas {
-        if so.is_some_and(|s| s != d.nome) {
+    for d in &efeito.textures {
+        if so.is_some_and(|s| s != d.name) {
             continue;
         }
-        let chaves: Vec<&str> = usadas.iter().copied().filter(|k| nome_da_chave(k) == d.nome).collect();
+        let chaves: Vec<&str> = usadas.iter().copied().filter(|k| nome_da_chave(k) == d.name).collect();
         if chaves.is_empty() {
             continue;
         }
-        if !d.caminho.ends_with(".glint") {
-            println!("NÃO SUBIU  {}: só textura .glint gera folha para subir", d.nome);
+        if !d.path.ends_with(".glint") {
+            println!("NÃO SUBIU  {}: só textura .glint gera folha para subir", d.name);
             erro = true;
             continue;
         }
-        let caminho = pasta.join(&d.caminho);
+        let caminho = pasta.join(&d.path);
         let fonte_tex = match std::fs::read_to_string(&caminho) {
             Ok(f) => f,
             Err(e) => {
-                println!("ERRO  {}  textura `{}`: {e}", caminho.display(), d.nome);
+                println!("ERRO  {}  textura `{}`: {e}", caminho.display(), d.name);
                 erro = true;
                 continue;
             }
@@ -264,23 +264,23 @@ pub fn subir(args: &[&str]) -> i32 {
         }
         // A camada `nome` sem ponto é a primeira out.
         let Some(primeira) = pngs.first().map(|(o, _)| o.as_str()) else {
-            println!("NÃO SUBIU  {}: a textura não tem folha", d.nome);
+            println!("NÃO SUBIU  {}: a textura não tem folha", d.name);
             erro = true;
             continue;
         };
         if com_erro {
-            println!("NÃO SUBIU  {}: a folha tem Erro (veja acima)", d.nome);
+            println!("NÃO SUBIU  {}: a folha tem Erro (veja acima)", d.name);
             erro = true;
             continue;
         }
         for chave in chaves {
             let camada = chave.split_once('.').map_or(primeira, |(_, c)| c);
             let Some((_, png)) = pngs.iter().find(|(o, _)| o.as_str() == camada) else {
-                println!("NÃO SUBIU  {chave}: a textura `{}` não tem a camada `{camada}`", d.nome);
+                println!("NÃO SUBIU  {chave}: a textura `{}` não tem a camada `{camada}`", d.name);
                 erro = true;
                 continue;
             };
-            let display = format!("{}_{}_{camada}", efeito.nome, d.nome);
+            let display = format!("{}_{}_{camada}", efeito.name, d.name);
             if seco {
                 println!("subiria: {} como `{display}` (chave {chave})", png.display());
                 continue;

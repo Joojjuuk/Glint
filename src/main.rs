@@ -4,7 +4,7 @@ mod criacao;
 mod drawing;
 mod schema;
 mod exportar;
-mod formato;
+mod format;
 mod impressao;
 mod importar;
 mod image;
@@ -204,44 +204,44 @@ fn rodar(args: &[&str]) -> i32 {
     if msgs.iter().any(|m| m.nivel == check::Nivel::Erro) {
         return 1;
     }
-    let efeito = match formato::ler(&fonte) {
+    let efeito = match format::parse(&fonte) {
         Ok(e) => e,
         Err(erros) => {
             for e in erros {
-                println!("ERRO  {arquivo}:{}  {}", e.linha, e.msg);
+                println!("ERRO  {arquivo}:{}  {}", e.line, e.msg);
             }
             return 1;
         }
     };
 
-    let pasta = saida.map(PathBuf::from).unwrap_or_else(|| Path::new(".glint").join(&efeito.nome));
+    let pasta = saida.map(PathBuf::from).unwrap_or_else(|| Path::new(".glint").join(&efeito.name));
     let base = Path::new(arquivo).parent().unwrap_or(Path::new(""));
     let mut mapa: Mapa = HashMap::new();
     let mut impressoes_tex = Vec::new();
     let mut erro = false;
-    for t in &efeito.texturas {
-        let caminho = base.join(&t.caminho);
+    for t in &efeito.textures {
+        let caminho = base.join(&t.path);
         if !caminho.exists() {
-            println!("ERRO  {arquivo}:{}  textura `{}`: arquivo {} não existe", t.linha, t.nome, caminho.display());
+            println!("ERRO  {arquivo}:{}  textura `{}`: arquivo {} não existe", t.line, t.name, caminho.display());
             return 1;
         }
-        if t.caminho.ends_with(".glint") {
-            match textura_glint(&caminho, &t.nome, &pasta, &mut mapa, &mut impressoes_tex) {
+        if t.path.ends_with(".glint") {
+            match textura_glint(&caminho, &t.name, &pasta, &mut mapa, &mut impressoes_tex) {
                 Ok(achou) => erro |= achou,
                 Err(codigo) => return codigo,
             }
-        } else if t.caminho.ends_with(".png") {
+        } else if t.path.ends_with(".png") {
             match image::open_png(&caminho) {
                 Ok(img) => {
-                    mapa.insert(t.nome.clone(), img);
+                    mapa.insert(t.name.clone(), img);
                 }
                 Err(e) => {
-                    println!("ERRO  {arquivo}:{}  textura `{}`: {e}", t.linha, t.nome);
+                    println!("ERRO  {arquivo}:{}  textura `{}`: {e}", t.line, t.name);
                     return 1;
                 }
             }
         } else {
-            println!("ERRO  {arquivo}:{}  textura `{}`: use .glint ou .png", t.linha, t.nome);
+            println!("ERRO  {arquivo}:{}  textura `{}`: use .glint ou .png", t.line, t.name);
             return 1;
         }
     }
@@ -252,19 +252,19 @@ fn rodar(args: &[&str]) -> i32 {
     // A sim só lê `Texture` como nome declarado ou texto entre aspas. Aqui cada referência
     // vira texto entre aspas com a chave do mapa (`corte` ou `corte.glow`).
     let mut ef = efeito.clone();
-    for o in ef.objetos.iter_mut().filter(|o| o.classe == "ParticleEmitter") {
-        for p in o.props.iter_mut().filter(|p| p.nome == "Texture") {
-            let chave = p.valor.trim().to_string();
+    for o in ef.objects.iter_mut().filter(|o| o.class_name == "ParticleEmitter") {
+        for p in o.props.iter_mut().filter(|p| p.name == "Texture") {
+            let chave = p.value.trim().to_string();
             let nome = chave.split('.').next().unwrap_or("");
-            if !efeito.texturas.iter().any(|t| t.nome == nome) {
+            if !efeito.textures.iter().any(|t| t.name == nome) {
                 continue;
             }
             if !mapa.contains_key(&chave) {
                 let camada = chave.split_once('.').map_or("", |(_, c)| c);
-                println!("ERRO  {arquivo}:{}  textura `{chave}`: camada `{camada}` não existe em `{nome}`", p.linha);
+                println!("ERRO  {arquivo}:{}  textura `{chave}`: camada `{camada}` não existe em `{nome}`", p.line);
                 return 1;
             }
-            p.valor = format!("\"{chave}\"");
+            p.value = format!("\"{chave}\"");
         }
     }
 
@@ -323,7 +323,7 @@ fn rodar(args: &[&str]) -> i32 {
     }
 
     let nova = impressao::do_efeito(&s);
-    let avisos = match impressao::registrar(Path::new(impressao::ARQUIVO), &efeito.nome, nova, impressoes_tex) {
+    let avisos = match impressao::registrar(Path::new(impressao::ARQUIVO), &efeito.name, nova, impressoes_tex) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("glint: {e}");
@@ -339,7 +339,7 @@ fn rodar(args: &[&str]) -> i32 {
     println!("efeito: {}", previa::numeros(&s));
     if let Some((quadros_ref, rgb_ref)) = &ref_carregada {
         let nome = ref_nome.unwrap_or_default();
-        if let Err(e) = comparar_ref(nome, &efeito.nome, &s, quadros_ref, rgb_ref, &pasta) {
+        if let Err(e) = comparar_ref(nome, &efeito.name, &s, quadros_ref, rgb_ref, &pasta) {
             eprintln!("glint: {e}");
             return 2;
         }
@@ -639,17 +639,17 @@ fn ligar_asset(args: &[&str]) -> i32 {
             return 2;
         }
     };
-    let efeito = match formato::ler(&fonte) {
+    let efeito = match format::parse(&fonte) {
         Ok(e) => e,
         Err(erros) => {
             for e in erros {
-                println!("ERRO  {arquivo}:{}  {}", e.linha, e.msg);
+                println!("ERRO  {arquivo}:{}  {}", e.line, e.msg);
             }
             return 1;
         }
     };
     let base = textura.split_once('.').map_or(textura, |(b, _)| b);
-    if !efeito.texturas.iter().any(|t| t.nome == base) {
+    if !efeito.textures.iter().any(|t| t.name == base) {
         println!("ERRO  {arquivo}  textura `{base}` não declarada");
         return 1;
     }
@@ -880,7 +880,7 @@ fn gravar_export(
     arquivo: &str,
     saida: &str,
     rotulo: &str,
-    gerar: fn(&formato::Efeito, &HashMap<String, String>, &str) -> Result<Vec<u8>, Vec<(usize, String)>>,
+    gerar: fn(&format::Effect, &HashMap<String, String>, &str) -> Result<Vec<u8>, Vec<(usize, String)>>,
 ) -> i32 {
     let fonte = match std::fs::read_to_string(arquivo) {
         Ok(f) => f,
@@ -897,7 +897,7 @@ fn gravar_export(
         return 1;
     }
     // Sem Erro do check, o formato lê: check já devolve os erros de sintaxe como Erro.
-    let Ok(efeito) = formato::ler(&fonte) else {
+    let Ok(efeito) = format::parse(&fonte) else {
         return 1;
     };
     let pasta = Path::new(arquivo).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));

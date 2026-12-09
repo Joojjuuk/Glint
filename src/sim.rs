@@ -9,7 +9,7 @@
 use std::f64::consts::PI;
 
 use crate::schema::{self, Type};
-use crate::formato::{Acao, Efeito, Evento, Objeto, Pai, Paleta};
+use crate::format::{Action, Effect, Event, Object, Parent, Palette};
 use crate::track::Motion;
 use crate::value::{self, Value};
 
@@ -274,11 +274,11 @@ pub struct Sim {
     /// Lido do formato: `per hit` (um golpe por vez; marcas ficam para o export, m1-13).
     pub por_golpe: bool,
     rng: Rng,
-    paletas: Vec<Paleta>,
+    paletas: Vec<Palette>,
     fontes: Vec<Fonte>,
     luzes: Vec<Luz>,
     vivas: Vec<Particula>,
-    linha: Vec<Evento>,
+    linha: Vec<Event>,
     feitos: Vec<bool>,
     tweens: Vec<Tween>,
     atts: Vec<Att>,
@@ -296,19 +296,19 @@ impl Sim {
     /// Cria a simulação em t = 0 e já dispara os eventos com t <= 0.
     /// A linha do tempo roda uma vez a partir de t = 0, com ou sem `per hit`.
     /// Com `per hit` (`por_golpe`), isso é um golpe; as marcas (vários golpes) ficam para o export (m1-13).
-    pub fn nova(e: &Efeito) -> Sim {
+    pub fn nova(e: &Effect) -> Sim {
         Sim::nova_com(e, None)
     }
 
     /// Como `nova`, com uma trilha opcional de posições de Attachments por instante.
-    pub fn nova_com(e: &Efeito, trilha: Option<&[Posicao]>) -> Sim {
-        let pal = &e.paletas;
+    pub fn nova_com(e: &Effect, trilha: Option<&[Posicao]>) -> Sim {
+        let pal = &e.palettes;
         let trilha = trilha.unwrap_or(&[]).to_vec();
         let mut sim = Sim {
             agora: 0.0,
-            por_golpe: e.por_golpe,
+            por_golpe: e.per_hit,
             rng: Rng(SEMENTE),
-            paletas: e.paletas.clone(),
+            paletas: e.palettes.clone(),
             fontes: Vec::new(),
             luzes: Vec::new(),
             vivas: Vec::new(),
@@ -325,9 +325,9 @@ impl Sim {
             trilha_feita: vec![false; trilha.len()],
             trilha,
         };
-        for o in &e.objetos {
-            match o.classe.as_str() {
-                "Attachment" => sim.atts.push(Att { nome: o.nome.clone(), pos: pos_attachment(o), giro: giro_attachment(o) }),
+        for o in &e.objects {
+            match o.class_name.as_str() {
+                "Attachment" => sim.atts.push(Att { nome: o.name.clone(), pos: pos_attachment(o), giro: giro_attachment(o) }),
                 "Beam" => sim.feixes.push(feixe(e, o)),
                 "Trail" => sim.rastros.push(rastro(e, o)),
                 "Part" => sim.partes.push(parte(e, o)),
@@ -339,7 +339,7 @@ impl Sim {
                     sim.fontes.push(fonte(e, o, pos));
                 }
                 "PointLight" => sim.luzes.push(Luz {
-                    nome: o.nome.clone(),
+                    nome: o.name.clone(),
                     pos: pos_do_pai(e, o),
                     cor: cor(ler_prop(o, "Color", "#FFFFFF", pal)),
                     brilho: num(ler_prop(o, "Brightness", "1", pal)),
@@ -463,16 +463,16 @@ impl Sim {
             }
             self.feitos[i] = true;
             let t = self.linha[i].t;
-            match self.linha[i].acao.clone() {
-                Acao::Emit { obj, n } => {
+            match self.linha[i].action.clone() {
+                Action::Emit { obj, n } => {
                     if let Some(f) = self.fontes.iter().find(|f| f.em.nome == obj) {
                         for _ in 0..n.max(0) {
                             self.vivas.push(criar(f, &mut self.rng));
                         }
                     }
                 }
-                Acao::Set { obj, prop, valor: txt } => self.set(&obj, &prop, &txt),
-                Acao::Tween { obj, prop, de, para, dur, estilo, direcao } => {
+                Action::Set { obj, prop, value: txt } => self.set(&obj, &prop, &txt),
+                Action::Tween { obj, prop, from: de, to: para, dur, style: estilo, direction: direcao } => {
                     // 🟡 só números (Brightness, Range, Rate, Transparency...) e vetores (Position, Size); tween de cor é ignorado aqui.
                     let valores = if self.prop_vetor(&obj, &prop) {
                         let (Ok(Value::V3(de)), Ok(Value::V3(para))) =
@@ -664,7 +664,7 @@ impl Sim {
 /// Acrescenta à linha do tempo um `set` de Position em t = 0 (primeira posição) e um `tween` linear
 /// entre cada par de linhas. O `at (...)` de cada filho é somado. Antes da primeira linha vale a
 /// primeira posição; depois da última, a última (o último tween termina nela).
-pub fn com_trilha(e: &mut Efeito, movs: &[Motion]) {
+pub fn com_trilha(e: &mut Effect, movs: &[Motion]) {
     let mut feitas: Vec<&str> = Vec::new();
     for m in movs {
         if feitas.contains(&m.anchor.as_str()) {
@@ -673,31 +673,31 @@ pub fn com_trilha(e: &mut Efeito, movs: &[Motion]) {
         feitas.push(&m.anchor);
         let linhas: Vec<&Motion> = movs.iter().filter(|x| x.anchor == m.anchor).collect();
         let filhos: Vec<(String, [f64; 3])> = e
-            .objetos
+            .objects
             .iter()
-            .filter(|o| matches!(o.classe.as_str(), "Attachment" | "Part"))
-            .filter(|o| matches!(&o.pai, Pai::Ancora { nome, .. } if *nome == m.anchor))
-            .map(|o| (o.nome.clone(), deslocamento(o)))
+            .filter(|o| matches!(o.class_name.as_str(), "Attachment" | "Part"))
+            .filter(|o| matches!(&o.parent, Parent::Anchor { name: nome, .. } if *nome == m.anchor))
+            .map(|o| (o.name.clone(), deslocamento(o)))
             .collect();
         for (nome, d) in filhos {
             let txt = |p: [f64; 3]| format!("({}, {}, {})", p[0] + d[0], p[1] + d[1], p[2] + d[2]);
-            let mut novos = vec![Evento {
-                linha: 0,
+            let mut novos = vec![Event {
+                line: 0,
                 t: 0.0,
-                acao: Acao::Set { obj: nome.clone(), prop: "Position".into(), valor: txt(linhas[0].pos) },
+                action: Action::Set { obj: nome.clone(), prop: "Position".into(), value: txt(linhas[0].pos) },
             }];
             for w in linhas.windows(2) {
-                novos.push(Evento {
-                    linha: 0,
+                novos.push(Event {
+                    line: 0,
                     t: w[0].t,
-                    acao: Acao::Tween {
+                    action: Action::Tween {
                         obj: nome.clone(),
                         prop: "Position".into(),
-                        de: txt(w[0].pos),
-                        para: txt(w[1].pos),
+                        from: txt(w[0].pos),
+                        to: txt(w[1].pos),
                         dur: w[1].t - w[0].t,
-                        estilo: Some("Linear".into()),
-                        direcao: None,
+                        style: Some("Linear".into()),
+                        direction: None,
                     },
                 });
             }
@@ -833,40 +833,40 @@ fn produto(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 /// Posição do pai Attachment de `o`.
-fn pos_do_pai(e: &Efeito, o: &Objeto) -> [f64; 3] {
-    let Pai::Objeto(att) = &o.pai else {
+fn pos_do_pai(e: &Effect, o: &Object) -> [f64; 3] {
+    let Parent::Object(att) = &o.parent else {
         return [0.0; 3];
     };
-    match e.objetos.iter().find(|x| x.nome == *att) {
+    match e.objects.iter().find(|x| x.name == *att) {
         Some(a) => pos_attachment(a),
         None => [0.0; 3],
     }
 }
 
 /// Posição de um Attachment: âncora + offset. Sem rotação. Attachment dentro de Part fica na origem.
-fn pos_attachment(a: &Objeto) -> [f64; 3] {
-    match &a.pai {
-        Pai::Ancora { nome, .. } => {
+fn pos_attachment(a: &Object) -> [f64; 3] {
+    match &a.parent {
+        Parent::Anchor { name: nome, .. } => {
             let base = ancora(nome);
             let d = deslocamento(a);
             std::array::from_fn(|i| base[i] + d[i])
         }
-        Pai::Objeto(_) => [0.0; 3],
+        Parent::Object(_) => [0.0; 3],
     }
 }
 
 /// Rotação do Attachment `a` (`rot`); identidade se não tem.
-fn giro_attachment(a: &Objeto) -> M3 {
-    match &a.pai {
-        Pai::Ancora { rot: Some(t), .. } => giro(v3(lerv(&Type::Vector3, t, &[]))),
+fn giro_attachment(a: &Object) -> M3 {
+    match &a.parent {
+        Parent::Anchor { rot: Some(t), .. } => giro(v3(lerv(&Type::Vector3, t, &[]))),
         _ => giro([0.0; 3]),
     }
 }
 
 /// Offset `at (x,y,z)` de um filho de âncora; zero se não tem.
-fn deslocamento(a: &Objeto) -> [f64; 3] {
-    match &a.pai {
-        Pai::Ancora { pos: Some(t), .. } => v3(lerv(&Type::Vector3, t, &[])),
+fn deslocamento(a: &Object) -> [f64; 3] {
+    match &a.parent {
+        Parent::Anchor { pos: Some(t), .. } => v3(lerv(&Type::Vector3, t, &[])),
         _ => [0.0; 3],
     }
 }
@@ -885,11 +885,11 @@ fn comprimento(pontos: &[Ponto]) -> f64 {
 }
 
 /// Beam com os padrões do banco quando a prop falta. Attachment0 e Attachment1 vêm do texto cru.
-fn feixe(e: &Efeito, o: &Objeto) -> Feixe {
-    let pal = &e.paletas;
+fn feixe(e: &Effect, o: &Object) -> Feixe {
+    let pal = &e.palettes;
     let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
     Feixe {
-        nome: o.nome.clone(),
+        nome: o.name.clone(),
         att0: att_prop(o, "Attachment0"),
         att1: att_prop(o, "Attachment1"),
         ativo: matches!(p("Enabled", "true"), Value::Bool(true)),
@@ -908,11 +908,11 @@ fn feixe(e: &Efeito, o: &Objeto) -> Feixe {
 }
 
 /// Trail com os padrões do banco (Lifetime 2 e MinLength 0.1 são os da prévia).
-fn rastro(e: &Efeito, o: &Objeto) -> Rastro {
-    let pal = &e.paletas;
+fn rastro(e: &Effect, o: &Object) -> Rastro {
+    let pal = &e.palettes;
     let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
     Rastro {
-        nome: o.nome.clone(),
+        nome: o.name.clone(),
         att0: att_prop(o, "Attachment0"),
         att1: att_prop(o, "Attachment1"),
         cor: seq_cor(p("Color", "#FFFFFF")),
@@ -928,8 +928,8 @@ fn rastro(e: &Efeito, o: &Objeto) -> Rastro {
 
 /// Part com os padrões do banco (Roblox 741): Size (4, 1.2, 2), Color #A3A2A5, Transparency 0, Material Plastic.
 /// O SpecialMesh filho decide a forma: Sphere é esfera; o resto (Brick, Cylinder, FileMesh, ...) vira caixa (🟡).
-fn parte(e: &Efeito, o: &Objeto) -> Parte {
-    let pal = &e.paletas;
+fn parte(e: &Effect, o: &Object) -> Parte {
+    let pal = &e.palettes;
     let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
     let forma = match tipo_malha(e, o).as_deref() {
         Some("Sphere") => Forma::Esfera,
@@ -937,7 +937,7 @@ fn parte(e: &Efeito, o: &Objeto) -> Parte {
     };
     let escala = malha_da(e, o).map_or([1.0; 3], |m| v3(ler_prop(m, "Scale", "(1, 1, 1)", pal)));
     Parte {
-        nome: o.nome.clone(),
+        nome: o.name.clone(),
         pos: pos_attachment(o),
         tamanho: v3(p("Size", "(4, 1.2, 2)")),
         transp: num(p("Transparency", "0")),
@@ -949,22 +949,22 @@ fn parte(e: &Efeito, o: &Objeto) -> Parte {
 }
 
 /// SpecialMesh filho direto da Part, se houver.
-fn malha_da<'a>(e: &'a Efeito, parte: &Objeto) -> Option<&'a Objeto> {
-    e.objetos.iter().find(|m| m.classe == "SpecialMesh" && m.pai == Pai::Objeto(parte.nome.clone()))
+fn malha_da<'a>(e: &'a Effect, parte: &Object) -> Option<&'a Object> {
+    e.objects.iter().find(|m| m.class_name == "SpecialMesh" && m.parent == Parent::Object(parte.name.clone()))
 }
 
 /// MeshType do SpecialMesh filho da Part, lido com paleta (padrão Head). None se a Part não tem SpecialMesh.
 /// Fonte única para a forma na prévia e para o aviso de FileMesh.
-pub fn tipo_malha(e: &Efeito, parte: &Objeto) -> Option<String> {
-    malha_da(e, parte).map(|m| texto(ler_prop(m, "MeshType", "Head", &e.paletas)))
+pub fn tipo_malha(e: &Effect, parte: &Object) -> Option<String> {
+    malha_da(e, parte).map(|m| texto(ler_prop(m, "MeshType", "Head", &e.palettes)))
 }
 
 /// Highlight com os padrões do banco: FillColor vermelho, FillTransparency 0.5, OutlineColor branco, OutlineTransparency 0.
-fn destaque(e: &Efeito, o: &Objeto) -> Destaque {
-    let pal = &e.paletas;
+fn destaque(e: &Effect, o: &Object) -> Destaque {
+    let pal = &e.palettes;
     let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
     Destaque {
-        nome: o.nome.clone(),
+        nome: o.name.clone(),
         ativo: matches!(p("Enabled", "true"), Value::Bool(true)),
         cor_fundo: cor(p("FillColor", "#FF0000")),
         transp_fundo: num(p("FillTransparency", "0.5")),
@@ -974,11 +974,11 @@ fn destaque(e: &Efeito, o: &Objeto) -> Destaque {
 }
 
 /// ColorCorrectionEffect com os padrões do banco: Brightness, Contrast e Saturation 0, TintColor branco.
-fn cor_tela(e: &Efeito, o: &Objeto) -> CorTela {
-    let pal = &e.paletas;
+fn cor_tela(e: &Effect, o: &Object) -> CorTela {
+    let pal = &e.palettes;
     let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
     CorTela {
-        nome: o.nome.clone(),
+        nome: o.name.clone(),
         ativo: matches!(p("Enabled", "true"), Value::Bool(true)),
         brilho: num(p("Brightness", "0")),
         contraste: num(p("Contrast", "0")),
@@ -988,11 +988,11 @@ fn cor_tela(e: &Efeito, o: &Objeto) -> CorTela {
 }
 
 /// BloomEffect com os padrões do banco: Intensity 0.4, Size 24, Threshold 0.95.
-fn bloom_tela(e: &Efeito, o: &Objeto) -> BloomTela {
-    let pal = &e.paletas;
+fn bloom_tela(e: &Effect, o: &Object) -> BloomTela {
+    let pal = &e.palettes;
     let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
     BloomTela {
-        nome: o.nome.clone(),
+        nome: o.name.clone(),
         ativo: matches!(p("Enabled", "true"), Value::Bool(true)),
         limiar: num(p("Threshold", "0.95")),
         tamanho: num(p("Size", "24")),
@@ -1001,8 +1001,8 @@ fn bloom_tela(e: &Efeito, o: &Objeto) -> BloomTela {
 }
 
 /// Nome do Attachment ligado por `prop` (Attachment0 ou Attachment1).
-fn att_prop(o: &Objeto, prop: &str) -> String {
-    o.props.iter().find(|p| p.nome == prop).map_or(String::new(), |p| p.valor.trim().to_string())
+fn att_prop(o: &Object, prop: &str) -> String {
+    o.props.iter().find(|p| p.name == prop).map_or(String::new(), |p| p.value.trim().to_string())
 }
 
 /// Âncoras da cena de prévia (genérica, não é medida do Roblox).
@@ -1017,8 +1017,8 @@ fn ancora(nome: &str) -> [f64; 3] {
 
 /// Monta o emissor e seus ajustes, com os padrões do banco quando a prop falta.
 /// Squash (padrão `[0:0, 1:0]` do banco, sem deformação) é lido como sequência, como Size.
-fn fonte(e: &Efeito, o: &Objeto, pos: [f64; 3]) -> Fonte {
-    let pal = &e.paletas;
+fn fonte(e: &Effect, o: &Object, pos: [f64; 3]) -> Fonte {
+    let pal = &e.palettes;
     let p = |nome: &str, padrao: &str| ler_prop(o, nome, padrao, pal);
     let direcao = match texto(p("EmissionDirection", "Top")).as_str() {
         "Bottom" => [0.0, -1.0, 0.0],
@@ -1030,13 +1030,13 @@ fn fonte(e: &Efeito, o: &Objeto, pos: [f64; 3]) -> Fonte {
     };
     let spread = v2(p("SpreadAngle", "(0, 0)"));
     // Attachment pai com rot gira a emissão. Sem pai Attachment, a identidade.
-    let giro_pai = match &o.pai {
-        Pai::Objeto(att) => e.objetos.iter().find(|x| x.nome == *att).map_or(giro([0.0; 3]), giro_attachment),
-        Pai::Ancora { .. } => giro([0.0; 3]),
+    let giro_pai = match &o.parent {
+        Parent::Object(att) => e.objects.iter().find(|x| x.name == *att).map_or(giro([0.0; 3]), giro_attachment),
+        Parent::Anchor { .. } => giro([0.0; 3]),
     };
     Fonte {
         em: Emissor {
-            nome: o.nome.clone(),
+            nome: o.name.clone(),
             pos,
             giro: giro_pai,
             tamanho: seq_num(p("Size", "[0:1, 1:1]")),
@@ -1070,18 +1070,18 @@ fn fonte(e: &Efeito, o: &Objeto, pos: [f64; 3]) -> Fonte {
 }
 
 /// Texto da prop, ou o padrão, lido como o tipo do banco (com paleta).
-fn ler_prop(o: &Objeto, nome: &str, padrao: &str, pal: &[Paleta]) -> Value {
-    let txt = o.props.iter().find(|p| p.nome == nome).map_or(padrao, |p| p.valor.as_str());
-    let tipo = schema::prop(&o.classe, nome).expect("prop checada pelo check").ty;
+fn ler_prop(o: &Object, nome: &str, padrao: &str, pal: &[Palette]) -> Value {
+    let txt = o.props.iter().find(|p| p.name == nome).map_or(padrao, |p| p.value.as_str());
+    let tipo = schema::prop(&o.class_name, nome).expect("prop checada pelo check").ty;
     lerv(&tipo, txt, pal)
 }
 
-fn lerv(tipo: &Type, txt: &str, pal: &[Paleta]) -> Value {
+fn lerv(tipo: &Type, txt: &str, pal: &[Palette]) -> Value {
     value::parse(tipo, &com_paleta(txt, pal)).expect("valor checado pelo check")
 }
 
 /// Troca `paleta.n` pela cor. Mesma regra de `resolver_paletas` do check.rs (privada lá).
-fn com_paleta(txt: &str, pal: &[Paleta]) -> String {
+fn com_paleta(txt: &str, pal: &[Palette]) -> String {
     let mut out = String::new();
     let mut palavra = String::new();
     for ch in txt.chars() {
@@ -1097,20 +1097,20 @@ fn com_paleta(txt: &str, pal: &[Paleta]) -> String {
     out
 }
 
-fn troca(p: &str, pal: &[Paleta]) -> String {
+fn troca(p: &str, pal: &[Palette]) -> String {
     let cor = p.split_once('.').and_then(|(nome, n)| {
-        let paleta = pal.iter().find(|x| x.nome == nome)?;
+        let paleta = pal.iter().find(|x| x.name == nome)?;
         let i = n.parse::<usize>().ok()?.checked_sub(1)?;
-        paleta.cores.get(i)
+        paleta.colors.get(i)
     });
     cor.cloned().unwrap_or_else(|| p.to_string())
 }
 
 /// Textura: nome declarado (`texture x = ...`) ou texto entre aspas / rbxassetid.
-fn textura(e: &Efeito, o: &Objeto) -> Option<String> {
-    let txt = o.props.iter().find(|p| p.nome == "Texture")?.valor.trim();
-    if let Some(t) = e.texturas.iter().find(|t| t.nome == txt) {
-        return Some(t.caminho.clone());
+fn textura(e: &Effect, o: &Object) -> Option<String> {
+    let txt = o.props.iter().find(|p| p.name == "Texture")?.value.trim();
+    if let Some(t) = e.textures.iter().find(|t| t.name == txt) {
+        return Some(t.path.clone());
     }
     match value::parse(&Type::Content, txt) {
         Ok(Value::Text(s)) => Some(s),
@@ -1186,12 +1186,12 @@ fn texto(v: Value) -> String {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::formato;
+    use crate::format;
 
     const SLASH: &str = include_str!("../examples/slash.glint");
 
     fn slash() -> Sim {
-        Sim::nova(&formato::ler(SLASH).expect("slash.glint lê"))
+        Sim::nova(&format::parse(SLASH).expect("slash.glint lê"))
     }
 
     #[test]
@@ -1233,7 +1233,7 @@ mod testes {
     }
 
     fn soma_faiscas(fonte: &str) -> f64 {
-        let mut s = Sim::nova(&formato::ler(fonte).expect("lê"));
+        let mut s = Sim::nova(&format::parse(fonte).expect("lê"));
         ate(&mut s, 0.3);
         s.vivas()
             .iter()
@@ -1263,7 +1263,7 @@ mod testes {
     #[test]
     fn set_muda_brilho_e_cor_no_tempo_certo() {
         let fonte = format!("{BASE}timeline {{\n0.10 set f.Brightness = 3\n0.20 set f.Color = #FF0000\n}}\n");
-        let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
         ate_exato(&mut s, 0.09);
         assert_eq!(s.luzes()[0].2, 1.0);
         ate_exato(&mut s, 0.11);
@@ -1276,7 +1276,7 @@ mod testes {
     fn set_enabled_e_rate_cortam_emissao() {
         let vivas_em_meio_segundo = |linha: &str| {
             let fonte = format!("{BASE}timeline {{\n{linha}\n}}\n");
-            let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+            let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
             ate_exato(&mut s, 0.5);
             s.vivas().len()
         };
@@ -1294,7 +1294,7 @@ mod testes {
     #[test]
     fn lifetime_sorteado_cai_no_intervalo() {
         let fonte = "effect t\nAttachment a on root\nlayer c: ParticleEmitter in a { Rate = 0, Lifetime = 0.25..0.3 }\ntimeline {\n0.00 emit c 50\n}\n";
-        let s = Sim::nova(&formato::ler(fonte).expect("lê"));
+        let s = Sim::nova(&format::parse(fonte).expect("lê"));
         assert_eq!(s.vivas().len(), 50);
         assert!(s.vivas().iter().all(|p| (0.25..=0.3).contains(&p.vida)));
         assert!(s.vivas().iter().any(|p| p.vida != s.vivas()[0].vida));
@@ -1303,7 +1303,7 @@ mod testes {
     /// Velocidades unitárias de 500 partículas emitidas com `SpreadAngle = spread`, direção Top.
     fn sorteios(spread: &str) -> Vec<[f64; 3]> {
         let fonte = format!("effect t\nAttachment a on root\nlayer c: ParticleEmitter in a {{ Rate = 0, EmissionDirection = Top, SpreadAngle = {spread}, Speed = 10..10 }}\ntimeline {{\n0.00 emit c 500\n}}\n");
-        let s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        let s = Sim::nova(&format::parse(&fonte).expect("lê"));
         assert_eq!(s.vivas().len(), 500);
         s.vivas().iter().map(|p| p.vel.map(|x| x / 10.0)).collect()
     }
@@ -1331,7 +1331,7 @@ timeline {
 0.00 emit c 5
 }
 ";
-        let s = Sim::nova(&formato::ler(fonte).expect("lê"));
+        let s = Sim::nova(&format::parse(fonte).expect("lê"));
         assert_eq!(s.vivas().len(), 5);
         for p in s.vivas() {
             let v = p.vel.map(|x| x / 10.0);
@@ -1359,7 +1359,7 @@ timeline {
     #[test]
     fn set_position_move_attachment() {
         let fonte = format!("{ATT}timeline {{\n0.00 set a.Position = (1, 2, 3)\n}}\n");
-        let s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        let s = Sim::nova(&format::parse(&fonte).expect("lê"));
         assert_eq!(s.posicao("a"), [1.0, 2.0, 3.0]);
         assert_eq!(s.posicao("b"), [0.0, 0.0, -5.0]);
     }
@@ -1367,7 +1367,7 @@ timeline {
     #[test]
     fn tween_position_move_attachment() {
         let fonte = format!("{ATT}timeline {{\n0.10 tween a.Position (0, 0, 0) -> (2, 0, 0) 0.2\n}}\n");
-        let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
         ate_exato(&mut s, 0.05);
         assert_eq!(s.posicao("a")[0], 0.0);
         ate_exato(&mut s, 0.2);
@@ -1382,7 +1382,7 @@ timeline {
     #[test]
     fn trail_cria_pontos_e_expira_depois_do_lifetime() {
         let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, Lifetime = 0.5 }}{TRAIL_MOVIDO}");
-        let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
         ate_exato(&mut s, 0.25);
         let pontos = &s.rastros()[0].pontos;
         assert!(pontos.len() > 1, "pontos {}", pontos.len());
@@ -1394,7 +1394,7 @@ timeline {
     #[test]
     fn trail_min_length_nao_grava_movimento_pequeno() {
         let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, MinLength = 100 }}{TRAIL_MOVIDO}");
-        let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
         ate_exato(&mut s, 0.3);
         assert_eq!(s.rastros()[0].pontos.len(), 1);
     }
@@ -1403,7 +1403,7 @@ timeline {
     fn trilha_move_attachment_e_trail_reage() {
         let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, Lifetime = 0.5 }}\n");
         let trilha = [Posicao { t: 0.1, att: "a".into(), pos: [2.0, 0.0, 0.0] }];
-        let mut s = Sim::nova_com(&formato::ler(&fonte).expect("lê"), Some(&trilha));
+        let mut s = Sim::nova_com(&format::parse(&fonte).expect("lê"), Some(&trilha));
         ate_exato(&mut s, 0.05);
         assert_eq!(s.posicao("a"), [0.0; 3]);
         ate_exato(&mut s, 0.2);
@@ -1416,7 +1416,7 @@ timeline {
     #[test]
     fn tween_size_e_transparency_de_part() {
         let fonte = "effect t\nAttachment a on root\nPart p on root { Size = (2, 2, 2), Transparency = 0 }\ntimeline {\n0.10 tween p.Size (2, 2, 2) -> (4, 4, 4) 0.2\n0.10 tween p.Transparency 0 -> 0.5 0.2\n}\n";
-        let mut s = Sim::nova(&formato::ler(fonte).expect("lê"));
+        let mut s = Sim::nova(&format::parse(fonte).expect("lê"));
         ate_exato(&mut s, 0.2);
         let meio = &s.partes()[0];
         assert!(meio.tamanho[0] > 2.0 && meio.tamanho[0] < 4.0 && meio.transp > 0.0 && meio.transp < 0.5);
@@ -1429,7 +1429,7 @@ timeline {
     #[test]
     fn trail_max_length_corta_os_mais_velhos() {
         let fonte = format!("{ATT}Trail r in a {{ Attachment0 = a, Attachment1 = b, MaxLength = 0.5 }}{TRAIL_MOVIDO}");
-        let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
         ate_exato(&mut s, 0.3);
         let pontos = &s.rastros()[0].pontos;
         assert!(comprimento(pontos) <= 0.5 + 1e-9, "comprimento {}", comprimento(pontos));
@@ -1441,13 +1441,13 @@ timeline {
     #[test]
     fn set_size_de_bloom_muda_raio() {
         let fonte = format!("{BLOOM}timeline {{\n0.00 set b.Size = 10\n}}\n");
-        let s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        let s = Sim::nova(&format::parse(&fonte).expect("lê"));
         assert_eq!(s.blooms()[0].tamanho, 10.0);
     }
 
     #[test]
     fn trilha_de_ancora_move_attachment_e_part_por_interpolacao() {
-        let mut e = formato::ler("effect t\nAttachment a on hand at (0, 0, -1)\nPart p on hand\n").expect("lê");
+        let mut e = format::parse("effect t\nAttachment a on hand at (0, 0, -1)\nPart p on hand\n").expect("lê");
         let movs = crate::track::parse("t,anchor,x,y,z\n0.1,hand,0,0,0\n0.3,hand,2,0,0\n").expect("trilha lê");
         com_trilha(&mut e, &movs);
         let mut s = Sim::nova(&e);
@@ -1468,7 +1468,7 @@ timeline {
     #[test]
     fn tween_size_de_bloom_chega_ao_fim() {
         let fonte = format!("{BLOOM}timeline {{\n0.10 tween b.Size 24 -> 40 0.5\n}}\n");
-        let mut s = Sim::nova(&formato::ler(&fonte).expect("lê"));
+        let mut s = Sim::nova(&format::parse(&fonte).expect("lê"));
         ate_exato(&mut s, 0.2);
         let meio = s.blooms()[0].tamanho;
         assert!(meio > 24.0 && meio < 40.0, "meio {meio}");
