@@ -36,6 +36,15 @@ pub struct TextureDecl {
     pub path: String,
 }
 
+/// `mesh <name> = <shape>(<param> = <number>, ...)`. The shape and its parameters are checked by `check`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeshDecl {
+    pub line: usize,
+    pub name: String,
+    pub shape: String,
+    pub params: Vec<(String, f64)>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Emit { obj: String, n: i64 },
@@ -65,6 +74,7 @@ pub struct Effect {
     pub style: Option<(String, usize)>,
     pub palettes: Vec<Palette>,
     pub textures: Vec<TextureDecl>,
+    pub meshes: Vec<MeshDecl>,
     pub per_hit: bool,
     pub timeline: Vec<Event>,
 }
@@ -88,6 +98,7 @@ pub fn parse(source: &str) -> Result<Effect, Vec<SyntaxError>> {
     let mut style: Option<(String, usize)> = None;
     let mut palettes: Vec<Palette> = Vec::new();
     let mut textures: Vec<TextureDecl> = Vec::new();
+    let mut meshes: Vec<MeshDecl> = Vec::new();
     let mut per_hit = false;
     let mut timeline: Vec<Event> = Vec::new();
     let mut timeline_seen = false;
@@ -239,6 +250,12 @@ pub fn parse(source: &str) -> Result<Effect, Vec<SyntaxError>> {
                 }),
             }
             Vec::new()
+        } else if keyword == "mesh" {
+            match parse_mesh(head) {
+                Ok((name, shape, params)) => meshes.push(MeshDecl { line: line_no, name, shape, params }),
+                Err(msg) => errors.push(SyntaxError { line: line_no, msg }),
+            }
+            Vec::new()
         } else if is_class(keyword) && head.contains(" along ") {
             match parse_arc(head) {
                 Ok((group, parents)) => {
@@ -328,6 +345,7 @@ pub fn parse(source: &str) -> Result<Effect, Vec<SyntaxError>> {
             style,
             palettes,
             textures,
+            meshes,
             per_hit,
             timeline,
         }),
@@ -733,6 +751,30 @@ fn parse_texture(head: &str) -> Option<(String, String)> {
     } else {
         Some((name.to_string(), path.to_string()))
     }
+}
+
+/// `mesh <name> = <shape>(<param> = <number>, ...)`; `ring()` with no parameters is also valid.
+fn parse_mesh(head: &str) -> Result<(String, String, Vec<(String, f64)>), String> {
+    const FORM: &str = "expected `mesh <name> = <shape>(<param> = <number>, ...)`";
+    let (name, rhs) = head.strip_prefix("mesh").and_then(|h| h.split_once('=')).ok_or(FORM)?;
+    let (shape, args) = rhs.trim().split_once('(').ok_or(FORM)?;
+    let args = args.trim().strip_suffix(')').ok_or(FORM)?;
+    let (name, shape) = (name.trim(), shape.trim());
+    if name.is_empty() || name.contains(char::is_whitespace) || shape.is_empty() || shape.contains(char::is_whitespace) {
+        return Err(FORM.into());
+    }
+    let mut params = Vec::new();
+    if !args.trim().is_empty() {
+        for arg in args.split(',') {
+            let (key, value) = arg.split_once('=').ok_or(FORM)?;
+            let key = key.trim();
+            if key.is_empty() || key.contains(char::is_whitespace) {
+                return Err(FORM.into());
+            }
+            params.push((key.to_string(), parse_finite(value.trim(), key)?));
+        }
+    }
+    Ok((name.to_string(), shape.to_string(), params))
 }
 
 /// Removes `# ...` when the `#` is followed by a space, tab or end of line.
@@ -1388,5 +1430,39 @@ Attachment a on root rot (0, 0, 90)").unwrap_err();
     fn sweep_only_on_replicated_layer() {
         let errors = parse("effect x\nParticleEmitter core in r\ntimeline {\n  0 emit core 2 sweep 0.01\n}").unwrap_err();
         assert!(errors.iter().any(|e| e.line == 4 && e.msg.contains("sweep only applies to a replicated layer")));
+    }
+
+    #[test]
+    fn mesh_declaration_is_read_with_its_line() {
+        let source = "effect x\nmesh wave = ring(radius = 1, thickness = 0.2)\n\
+            MeshPart w on root at (0, 2, -5) { Mesh = wave, Material = Neon, Color = #7FD4FF, Size = (4, 0.8, 4), Transparency = 0 }";
+        let e = parse(source).unwrap();
+        assert_eq!(
+            e.meshes,
+            vec![MeshDecl {
+                line: 2,
+                name: "wave".into(),
+                shape: "ring".into(),
+                params: vec![("radius".into(), 1.0), ("thickness".into(), 0.2)],
+            }]
+        );
+        assert_eq!(e.objects[0].class_name, "MeshPart");
+        assert_eq!(e.objects[0].props.len(), 5);
+        assert_eq!(e.objects[0].props[0], RawProp { line: 3, name: "Mesh".into(), value: "wave".into() });
+    }
+
+    #[test]
+    fn mesh_without_parameters() {
+        let e = parse("effect x\nmesh ring1 = ring()").unwrap();
+        assert_eq!(e.meshes[0].shape, "ring");
+        assert!(e.meshes[0].params.is_empty());
+    }
+
+    #[test]
+    fn mesh_malformed_errors_on_its_line() {
+        for bad in ["mesh wave ring(radius = 1)", "mesh wave = ring radius", "mesh wave = ring(radius)", "mesh wave = ring(radius = abc)"] {
+            let errors = parse(&format!("effect x\n{bad}")).unwrap_err();
+            assert!(errors.iter().any(|e| e.line == 2), "{bad}: {errors:?}");
+        }
     }
 }

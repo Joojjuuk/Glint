@@ -1,11 +1,12 @@
 //! Check layer 1 (what would not export to Roblox). Milestone 1: also timeline and palettes.
 //! Milestone 2: Beam, Trail, Highlight, Part, SpecialMesh, Decal and screen effects.
+//! F08: MeshPart (solid effect) and `mesh` declarations.
 
 use crate::schema::{self, Limit, Type};
 use crate::format::{self, Action, Effect, Object, Parent, Palette, RawProp};
 use crate::value::{self, Value};
 
-const ACCEPTED: [&str; 11] = [
+const ACCEPTED: [&str; 12] = [
     "ParticleEmitter",
     "Attachment",
     "PointLight",
@@ -13,6 +14,7 @@ const ACCEPTED: [&str; 11] = [
     "Trail",
     "Highlight",
     "Part",
+    "MeshPart",
     "SpecialMesh",
     "Decal",
     "ColorCorrectionEffect",
@@ -64,6 +66,12 @@ pub fn check_with(source: &str, creation: bool) -> Vec<Msg> {
                 let fix = "use anime, realistic, cartoon, pixel or free".to_string();
                 msgs.push(error(*line, format!("style `{name}` does not exist"), Some(fix)));
             }
+        }
+    }
+    for d in &effect.meshes {
+        // The shape builder names the unknown shape or parameter and lists the accepted ones.
+        if let Err(err) = crate::mesh::shape(&d.shape, &d.params) {
+            msgs.push(error(d.line, err, None));
         }
     }
     for o in &effect.objects {
@@ -128,6 +136,12 @@ fn rule(class: &str) -> Option<Rule> {
             OBJECT_ANCHORS,
             "Glint decision; camera only receives screen effects (data/doc_m2.md, ColorCorrectionEffect)",
         ),
+        // Same placement as Part (planning F08, B1): on an anchor, never `in` another object.
+        "MeshPart" => (
+            &[],
+            OBJECT_ANCHORS,
+            "Glint decision (F08 B1): MeshPart is placed exactly like Part",
+        ),
         "PointLight" => (
             &["Attachment", "Part"],
             &[],
@@ -176,14 +190,14 @@ fn check_parent(e: &Effect, o: &Object, msgs: &mut Vec<Msg>) {
                 msgs.push(error(o.line, format!("{c} is not on `{name}`"), Some(fix)));
             }
             if let Some(p) = pos {
-                if !matches!(c, "Attachment" | "Part") {
+                if !matches!(c, "Attachment" | "Part" | "MeshPart") {
                     msgs.push(error(o.line, format!("{c} does not use `at (x, y, z)`"), None));
                 } else if let Err(err) = value::parse(&Type::Vector3, p) {
                     msgs.push(error(o.line, format!("position of {}: {err}", o.name), None));
                 }
             }
             if let Some(r) = rot {
-                if !matches!(c, "Attachment" | "Part") {
+                if !matches!(c, "Attachment" | "Part" | "MeshPart") {
                     msgs.push(error(o.line, format!("{c} does not use `rot (rx, ry, rz)`"), None));
                 } else if let Err(err) = value::parse(&Type::Vector3, r) {
                     msgs.push(error(o.line, format!("rotation of {}: {err}", o.name), None));
@@ -222,8 +236,12 @@ fn ref_class(c: &str, prop: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Beam and Trail need Attachment0 and Attachment1 set.
+/// MeshPart needs its `Mesh`; Beam and Trail need Attachment0 and Attachment1 set.
 fn check_required(o: &Object, msgs: &mut Vec<Msg>) {
+    if o.class_name == "MeshPart" && !o.props.iter().any(|x| x.name == "Mesh") {
+        let fix = "set Mesh = <declared mesh>, e.g. `mesh wave = ring(radius = 1)`".to_string();
+        msgs.push(error(o.line, format!("MeshPart {} without Mesh", o.name), Some(fix)));
+    }
     for p in ["Attachment0", "Attachment1"] {
         let Some((expected, source)) = ref_class(&o.class_name, p) else {
             continue;
@@ -290,6 +308,15 @@ fn check_props(e: &Effect, o: &Object, creation: bool, msgs: &mut Vec<Msg>) {
 /// as its type (with palette and texture), is an enum item and is within the limit.
 /// Returns the parsed value, if it worked.
 fn check_prop(e: &Effect, c: &str, name: &str, txt: &str, line: usize, msgs: &mut Vec<Msg>) -> Option<Value> {
+    // `Mesh` is not a Roblox property: it names a declared `mesh` and Glint uploads that shape.
+    if c == "MeshPart" && name == "Mesh" {
+        let mesh = txt.trim();
+        if e.meshes.iter().any(|m| m.name == mesh) {
+            return Some(Value::Text(mesh.into()));
+        }
+        msgs.push(error(line, format!("mesh `{mesh}` is not declared"), None));
+        return None;
+    }
     let Some(info) = schema::prop(c, name) else {
         let all = schema::props(c);
         let suggestion = closest(name, all.iter().map(|(n, _)| n.as_str()))
@@ -1225,5 +1252,51 @@ Highlight h on root at (0, 1, 0) rot (0, 0, 90)");
     fn scope_says_milestone2() {
         let m = check("effect x\nFire f in a");
         assert!(has(&m, Level::Error, 2, "(milestone 2: ParticleEmitter, Attachment, PointLight, Beam"));
+    }
+
+    const SOLID: &str = "effect x\nmesh wave = ring(radius = 1, thickness = 0.2)\n\
+        MeshPart w on root at (0, 2, -5) { Mesh = wave, Material = Neon, Color = #7FD4FF, Size = (4, 0.8, 4), Transparency = 0 }";
+
+    #[test]
+    fn solid_mesh_example_is_clean() {
+        assert!(check(SOLID).is_empty(), "{:?}", check(SOLID));
+    }
+
+    #[test]
+    fn meshpart_in_follows_part_rule() {
+        let m = check("effect x\nmesh wave = ring()\nPart p on root\nMeshPart w in p { Mesh = wave }");
+        assert!(has(&m, Level::Error, 4, "MeshPart is not `in` p"), "{m:?}");
+        let p = check("effect x\nPart q on root\nPart r in q");
+        assert!(has(&p, Level::Error, 3, "Part is not `in` q"), "{p:?}");
+    }
+
+    #[test]
+    fn mesh_shape_and_parameter_checked_on_its_line() {
+        let m = check("effect x\nmesh cube = box(radius = 1)");
+        assert!(has(&m, Level::Error, 2, "unknown shape 'box'"), "{m:?}");
+        let m = check("effect x\nmesh wave = ring(depth = 1)");
+        assert!(has(&m, Level::Error, 2, "unknown parameter 'depth' for ring"), "{m:?}");
+    }
+
+    #[test]
+    fn meshpart_mesh_must_be_declared_and_present() {
+        let m = check(&SOLID.replace("Mesh = wave", "Mesh = nope"));
+        assert!(has(&m, Level::Error, 3, "mesh `nope` is not declared"), "{m:?}");
+        let m = check(&SOLID.replace("Mesh = wave, ", ""));
+        assert!(has(&m, Level::Error, 3, "MeshPart w without Mesh"), "{m:?}");
+    }
+
+    #[test]
+    fn meshpart_unknown_property_errors() {
+        let m = check(&SOLID.replace("Transparency = 0", "Foo = 1"));
+        assert!(has(&m, Level::Error, 3, "MeshPart.Foo does not exist"), "{m:?}");
+    }
+
+    #[test]
+    fn meshpart_anchors_match_part() {
+        let m = check("effect x\nmesh wave = ring()\nMeshPart w on camera { Mesh = wave }");
+        assert!(has(&m, Level::Error, 3, "MeshPart is not on `camera`"), "{m:?}");
+        let m = check("effect x\nmesh wave = ring()\nMeshPart w on root { Mesh = wave }");
+        assert!(m.is_empty(), "{m:?}");
     }
 }
