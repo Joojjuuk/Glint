@@ -1,6 +1,6 @@
 # 0001 — Generate meshes with Sculta
 
-Status: accepted (the integration method will be confirmed by a build test)
+Status: accepted; integration confirmed by a build test (2026-12-09)
 
 ## Context
 Particle-only effects look flat: they have no volume when seen from above or from the side. Solid effects need 3D
@@ -24,3 +24,13 @@ Use Sculta to generate meshes. Glint is released under GPL-3.0-or-later.
 ## Consequences
 - Glint's source is distributed under the GPL.
 - Build time grows with the extra crates.
+
+## Integration (confirmed)
+- `sculta-core` is a git dependency pinned to a commit; it builds on the GNU toolchain with only serde,
+  serde_json, thiserror and smallvec.
+- Glint builds the vertices, faces and UVs itself (u along the length of the shape, v across it), so textures
+  run along an arc. Sculta's own primitives carry no UVs and its `unwrap()` packs an atlas, which does not suit
+  effect textures. Sculta writes the `.glb` (`TEXCOORD_0` keeps Glint's UVs).
+- A `.glb` uploaded as a `Model` arrives as a `MeshPart`; 1 metre in the file is 1 stud.
+- The uploaded mesh id cannot be read back without the Asset Delivery scope, so the exported effect loads the
+  model on the server with `InsertService:LoadAsset` and clones its `MeshPart`.
