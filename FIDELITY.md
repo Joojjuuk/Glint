@@ -1,16 +1,16 @@
-# Fidelidade da prévia (PLANO §7)
+# Preview fidelity (PLAN §7)
 
-🟢 medido no Studio · 🟡 aproximado (a calibrar) · 🔴 não simulado
+🟢 measured in Studio · 🟡 approximate (to calibrate) · 🔴 not simulated
 
-| Propriedade | Estado | Medição |
+| Property | Status | Measurement |
 |---|---|---|
-| ParticleEmitter.Drag | 🟢 | 2026-12-08, Studio, place vazio. Speed 20 e Drag 2, emissão para +X: a partícula parou a ~14,4 studs, o mesmo que dá a fórmula da prévia `v·2^(−Drag·t)` (distância v0/(Drag·ln2)). A outra leitura da doc, meia-vida de Drag segundos, daria 57,7 studs e foi descartada. |
-| SpreadAngle | 🟢 | 2026-12-08, Studio, place vazio, câmera igual à da prévia. ±valor (não ±metade); a componente X gira em torno do eixo X do emissor e a Y em torno de direção × X. Medido em Top e Front; Right/Left ainda 🟡. |
-| Size (largura em studs) | 🟢 | 2026-12-08, Studio, place vazio, câmera igual à da prévia. Size 4 mediu 8 studs de lado: lado = 2·Size. |
-| Orientation (4 modos) | 🟡 | 2026-12-08, Studio, place vazio, câmera igual à da prévia. VelocityPerpendicular com Top fica deitado 🟢; os outros modos sem medida. |
-| LightEmission (mistura) | 🟡 | 2026-12-08, Studio, place vazio, câmera igual à da prévia. Cinza 0,5 sobre o céu: LE0 B1 128, LE1 B1 218, LE1 B3 241, LE0,5 B1 188, LE0 B3 207 (de 255). A prévia faz lerp entre normal e aditiva. |
-| Brightness | 🟢 | 2026-12-08, Studio, place vazio, câmera igual à da prévia. Multiplica a cor em espaço linear com qualquer LightEmission (LE0 B3: 207/255 = srgb(linear(0,5)·3)). |
-| Beam (curva) | 🟢 | 2026-12-08, Studio, place vazio, câmera igual à da prévia. Bézier com CurveSize no sentido +X do attachment confere. |
-| Trail | 🟡 | 2026-12-08, Studio, place vazio, câmera igual à da prévia. Só a forma confere; cor e fade não medidos. |
-| PointLight no chão | 🟡 | 2026-12-08, Studio, place vazio, câmera igual à da prévia. 1 ponto: a prévia ficava ~2,6× mais forte; fator 0,15 → 0,06. Queda linear até Range ainda não medida. |
-| Qualidade gráfica baixa / celular | 🔴 | |
+| ParticleEmitter.Drag | 🟢 | 2026-12-08, Studio, empty place. Speed 20 and Drag 2, emitting toward +X: the particle stopped at ~14.4 studs, the same as the preview formula `v·2^(−Drag·t)` gives (distance v0/(Drag·ln2)). The other reading of the docs, Drag as a half-life in seconds, would give 57.7 studs and was discarded. |
+| SpreadAngle | 🟢 | 2026-12-08, Studio, empty place, camera same as the preview's. ±value (not ±half); the X component rotates around the emitter's X axis and Y around direction × X. Measured in Top and Front; Right/Left still 🟡. |
+| Size (width in studs) | 🟢 | 2026-12-08, Studio, empty place, camera same as the preview's. Size 4 measured 8 studs per side: side = 2·Size. |
+| Orientation (4 modes) | 🟡 | 2026-12-08, Studio, empty place, camera same as the preview's. VelocityPerpendicular with Top lies flat 🟢; the other modes not measured. |
+| LightEmission (blend) | 🟡 | 2026-12-08, Studio, empty place, camera same as the preview's. Gray 0.5 over the sky: LE0 B1 128, LE1 B1 218, LE1 B3 241, LE0.5 B1 188, LE0 B3 207 (out of 255). The preview lerps between normal and additive. |
+| Brightness | 🟢 | 2026-12-08, Studio, empty place, camera same as the preview's. Multiplies the color in linear space with any LightEmission (LE0 B3: 207/255 = srgb(linear(0.5)·3)). |
+| Beam (curve) | 🟢 | 2026-12-08, Studio, empty place, camera same as the preview's. Bezier with CurveSize in the attachment's +X direction matches. |
+| Trail | 🟡 | 2026-12-08, Studio, empty place, camera same as the preview's. Only the shape matches; color and fade not measured. |
+| PointLight on the ground | 🟡 | 2026-12-08, Studio, empty place, camera same as the preview's. 1 point: the preview was ~2.6× stronger; factor 0.15 → 0.06. Linear falloff up to Range not yet measured. |
+| Low graphics quality / mobile | 🔴 | |
